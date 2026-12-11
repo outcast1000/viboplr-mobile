@@ -1,0 +1,57 @@
+# CLAUDE.md
+
+Guidance for Claude Code in this repository.
+
+## What this is
+
+**Vibo Mobile**: an Android app that plays music and video from the user's own **Subsonic** (Navidrome, Gonic, Airsonic) and **Jellyfin** servers, with information plugins and the **Community** plugin built in. It is the mobile companion to the Vibo desktop app, whose source is at `F:\code\viboplr\ViboPLR` (read it freely; never edit it from here unless asked).
+
+- **Design doc:** https://claude.ai/artifact/CsDHWPcksVAuu9NeSc6Gxs. Read it before starting a milestone. When code and doc disagree, ask which one is right.
+- **Stack:** Tauri 2 (Android target), Rust core, React + TypeScript UI, a Kotlin Tauri plugin for playback (Media3 / ExoPlayer).
+
+## Owner decisions (do not re-litigate)
+
+- **Android first.** iOS is a later decision. Avoid Android-only choices where they cost nothing.
+- **Servers only.** No local music folders, no tag writing, no file deletion, no plugin playback sources. The only downloads are offline copies of the user's own server files.
+- **Plugins are information only**, plus the **Community plugin, pre-installed** (bundled in the APK, self-updating from its release feed). Source: `F:\code\viboplr\viboplr-community-plugin`.
+- **Deny what won't work.** A plugin's non-information parts (`streamResolvers`, `downloadProviders`, `searchProviders`, `autoContinue`, `sidebarItems`, `visualizers`, `webSearchProviders`, `contextImageProviders`) and permissions (`system:programs`, `playback:control`, `browse:<host>`) are denied. Every denial fails loudly with the error code `UNSUPPORTED_ON_MOBILE` and the name of what was denied. **Never a silent no-op, never a stub returning empty results**: an empty answer reads as a working feature that found nothing. The plugin's information parts still run (Last.fm, Google and DuckDuckGo all mix both kinds).
+- **Copy, don't share.** Desktop code is copied into this repo, not moved into a shared crate. Every copied file is listed in `UPSTREAM.md` with the desktop commit it came from.
+- **Playback lives in the native service**, not the webview (Android pauses a backgrounded webview's JS). The service owns the upcoming-track window, the position, the scrobble threshold and the play journal. When the webview resumes, it catches up from the service, never the other way round.
+
+## Rules carried over from the desktop app
+
+- **Native menus only:** long-press opens a native bottom sheet, never a JS/CSS popover.
+- **Error logging:** every `catch` logs with `console.error` (or `log::error!` in Rust), with context. No empty catches.
+- **Feedback:** anything that hits the network, writes to disk or takes over 500 ms shows feedback; failures are visible to the user.
+- **Modals** never close on an outside tap; the user dismisses them explicitly.
+- **Scrobble rule:** a track counts once played for half its length or 4 minutes, whichever comes first, and only if it is 30 s or longer (desktop `shouldScrobble`, `src/utils.ts`).
+- **Track matching by metadata** goes through the backend's folded match (`find_track_by_metadata` semantics), never a JS string comparison.
+- **Likes** belong to the song (folded title + artist), stored in the local likes store, as on the desktop.
+
+## Copying from the desktop
+
+1. Copy the file from `F:\code\viboplr\ViboPLR` at the commit recorded in `UPSTREAM.md` (or a newer one; then update its row).
+2. Trim it to what mobile needs; replace desktop-only dependencies (`scanner`, `commands`, `timing`, `image_provider`, `video_frames`) with small local helpers.
+3. Add a header comment: `// Copied from ViboPLR <path> @ <short commit>; trimmed for mobile.`
+4. Update the file's row in `UPSTREAM.md` (status, commit, notes on what was cut).
+5. Bring the matching tests along where they exist (`db/tests.rs`, `src/__tests__/*`).
+
+A fix to a copied file that the desktop also needs: note it under "Back to desktop" in `UPSTREAM.md`. Don't edit the desktop repo unless asked.
+
+## Milestones (see the design doc for detail)
+
+1. **Prove the stack:** Tauri 2 Android build with the copied Rust core; add a server; sync into SQLite; browse; Media3 service plays a queue with the screen off. Gate: 1 hour of playback with the screen off.
+2. **Daily listening:** queue, Now Playing, search, likes, history, radio, Home shelves, scrobble journal, server play reports.
+3. **Plugins and Community:** worker plugin host with the mobile API subset, Community pre-installed, GitHub sign-in via `viboplr://` deep link.
+4. **Offline and first release:** downloads, mobile data quality, cue sheets on Now Playing, shared waveforms, signed APK.
+
+## Git
+
+- Trunk-based: work on `main`.
+- **Never commit or push without an explicit ask.**
+
+## Build & run
+
+Prerequisites (Windows): Android Studio with SDK, Platform-Tools, Build-Tools, Command-line Tools and NDK; `JAVA_HOME` = Android Studio's JBR (JDK 17); `ANDROID_HOME`, `NDK_HOME` set; `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`.
+
+Commands are filled in once the project is scaffolded (`npm run tauri android init`, `npm run tauri android dev`).
