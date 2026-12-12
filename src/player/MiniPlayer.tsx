@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
 import { usePlayback } from "./PlayerContext";
+import { NextIcon, PauseIcon, PlayIcon } from "../ui/icons";
 
 /** Above the tabs while there is a queue. Tap opens Now Playing; a swipe left
  *  or right skips (design doc, Touch rules). */
@@ -47,11 +48,11 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
             <span className="hint">{detail}</span>
           </span>
         </button>
-        <button className="icon" aria-label={p.playingIntent ? "Pause" : "Play"} onClick={() => void p.control("toggle")}>
-          {p.playingIntent ? "⏸" : "▶"}
+        <button className="icon ghost" aria-label={p.playingIntent ? "Pause" : "Play"} onClick={() => void p.control("toggle")}>
+          {p.playingIntent ? <PauseIcon /> : <PlayIcon />}
         </button>
-        <button className="secondary icon" aria-label="Next" onClick={() => void p.control("next")}>
-          ⏭
+        <button className="icon ghost" aria-label="Next" onClick={() => void p.control("next")}>
+          <NextIcon />
         </button>
       </div>
     </footer>

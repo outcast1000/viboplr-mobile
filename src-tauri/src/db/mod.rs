@@ -444,6 +444,7 @@ pub mod collections;
 mod history;
 pub mod likes;
 mod tags;
+mod search;
 mod tracks;
 pub use albums::AlbumFilter;
 pub use tracks::ScannedFileMeta;

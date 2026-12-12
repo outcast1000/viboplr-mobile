@@ -1,0 +1,27 @@
+import { createContext, useContext } from "react";
+import type { Album, Artist, Entity, MediaType, Tag } from "./library/api";
+
+/** A page pushed over a tab. The system back gesture pops it. */
+export type Page =
+  | { kind: "album"; album: Album }
+  | { kind: "artist"; artist: Artist }
+  | { kind: "tag"; tag: Tag }
+  | { kind: "browse"; title: string; entity: Entity; mediaType?: MediaType; sort?: string; sortDir?: "asc" | "desc" }
+  | { kind: "search" }
+  | { kind: "settings" }
+  | { kind: "nowPlaying" }
+  | { kind: "queue" };
+
+export interface Nav {
+  push: (p: Page) => void;
+  /** Close the top page, as the back gesture does. */
+  back: () => void;
+}
+
+export const NavContext = createContext<Nav | null>(null);
+
+export function useNav(): Nav {
+  const nav = useContext(NavContext);
+  if (!nav) throw new Error("useNav outside NavContext");
+  return nav;
+}

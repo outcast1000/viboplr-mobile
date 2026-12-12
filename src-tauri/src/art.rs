@@ -7,6 +7,10 @@
 //! webview spells that `http://vibo-art.localhost/track/<id>/<px>`
 //! (`convertFileSrc`).
 //!
+//! `album/<id>/<px>` and `artist/<id>/<px>` answer with the cover of the
+//! album's (artist's) first track: Subsonic and Jellyfin both hand out a
+//! track's album art, so one cache per track serves all three.
+//!
 //! A track with no artwork answers 404, which the UI shows as its placeholder.
 //! A failed fetch answers 502 and is logged; it is not cached, so the next
 //! view tries again.
@@ -42,16 +46,52 @@ fn http() -> Result<&'static reqwest::blocking::Client, String> {
         .map_err(|e| format!("HTTP client error: {e}"))
 }
 
-/// `/track/<id>/<px>` → (track id, px snapped to `SIZES`).
-fn parse_path(path: &str) -> Option<(i64, u32)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Subject {
+    Track,
+    Album,
+    Artist,
+}
+
+/// `/<track|album|artist>/<id>/<px>` → (subject, id, px snapped to `SIZES`).
+fn parse_path(path: &str) -> Option<(Subject, i64, u32)> {
     let mut parts = path.trim_start_matches('/').split('/');
-    if parts.next()? != "track" {
-        return None;
-    }
+    let subject = match parts.next()? {
+        "track" => Subject::Track,
+        "album" => Subject::Album,
+        "artist" => Subject::Artist,
+        _ => return None,
+    };
     let id = parts.next()?.parse().ok()?;
     let px: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(512);
     let px = SIZES.iter().copied().find(|s| *s >= px).unwrap_or(SIZES[SIZES.len() - 1]);
-    Some((id, px))
+    Some((subject, id, px))
+}
+
+/// The track whose cover stands for the subject; `None` when it has no tracks.
+fn track_for<R: Runtime>(app: &AppHandle<R>, subject: Subject, id: i64) -> Result<Option<i64>, String> {
+    let db = app.state::<AppState>().db.clone();
+    let first_of_album = |album_id: i64| -> Result<Option<i64>, String> {
+        let q = crate::models::TrackQuery { album_id: Some(album_id), limit: Some(1), ..Default::default() };
+        Ok(db.get_tracks(&q).map_err(|e| format!("album {album_id}: {e}"))?.first().map(|t| t.id))
+    };
+    match subject {
+        Subject::Track => Ok(Some(id)),
+        Subject::Album => first_of_album(id),
+        Subject::Artist => {
+            let tracks = db.get_tracks_by_artist(id).map_err(|e| format!("artist {id}: {e}"))?;
+            if let Some(t) = tracks.first() {
+                return Ok(Some(t.id));
+            }
+            // An album-artist-only artist: no track names them, their albums do.
+            let filter = crate::db::AlbumFilter { artist_id: Some(id), ..Default::default() };
+            let albums = db.get_albums(filter, None, Some(1), None).map_err(|e| format!("artist {id} albums: {e}"))?;
+            match albums.first() {
+                Some(a) => first_of_album(a.id),
+                None => Ok(None),
+            }
+        }
+    }
 }
 
 fn cache_file(dir: &Path, track_id: i64, px: u32) -> PathBuf {
@@ -138,11 +178,14 @@ pub fn handle<R: Runtime>(app: AppHandle<R>, request: Request<Vec<u8>>, responde
         let path = request.uri().path().to_string();
         let response = match parse_path(&path) {
             None => respond(StatusCode::BAD_REQUEST, Vec::new()),
-            Some((id, px)) => match cover(&app, id, px) {
+            Some((subject, id, px)) => match track_for(&app, subject, id).and_then(|t| match t {
+                Some(track_id) => cover(&app, track_id, px),
+                None => Ok(None),
+            }) {
                 Ok(Some(bytes)) => respond(StatusCode::OK, bytes),
                 Ok(None) => respond(StatusCode::NOT_FOUND, Vec::new()),
                 Err(e) => {
-                    log::error!("cover for track {id} failed: {e}");
+                    log::error!("cover for {subject:?} {id} failed: {e}");
                     respond(StatusCode::BAD_GATEWAY, Vec::new())
                 }
             },
@@ -156,13 +199,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_track_paths_and_snaps_sizes() {
-        assert_eq!(parse_path("/track/42/512"), Some((42, 512)));
-        assert_eq!(parse_path("/track/42/100"), Some((42, 128)));
-        assert_eq!(parse_path("/track/42/600"), Some((42, 1024)));
-        assert_eq!(parse_path("/track/42/4000"), Some((42, 1024)));
-        assert_eq!(parse_path("/track/42"), Some((42, 512)));
-        assert_eq!(parse_path("/album/42/512"), None);
+    fn parses_subject_paths_and_snaps_sizes() {
+        assert_eq!(parse_path("/track/42/512"), Some((Subject::Track, 42, 512)));
+        assert_eq!(parse_path("/track/42/100"), Some((Subject::Track, 42, 128)));
+        assert_eq!(parse_path("/track/42/600"), Some((Subject::Track, 42, 1024)));
+        assert_eq!(parse_path("/track/42/4000"), Some((Subject::Track, 42, 1024)));
+        assert_eq!(parse_path("/track/42"), Some((Subject::Track, 42, 512)));
+        assert_eq!(parse_path("/album/42/512"), Some((Subject::Album, 42, 512)));
+        assert_eq!(parse_path("/artist/7/128"), Some((Subject::Artist, 7, 128)));
+        assert_eq!(parse_path("/genre/7/128"), None);
         assert_eq!(parse_path("/track/x/512"), None);
     }
 }

@@ -1,0 +1,52 @@
+/** Stroke icons, sized by the surrounding font (1.375em ≈ 22px at 16px). */
+type P = { size?: number };
+
+const svg = (size: number | undefined, children: React.ReactNode, fill = false) => (
+  <svg
+    width={size ?? 22}
+    height={size ?? 22}
+    viewBox="0 0 24 24"
+    fill={fill ? "currentColor" : "none"}
+    stroke={fill ? "none" : "currentColor"}
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {children}
+  </svg>
+);
+
+export const HomeIcon = ({ size }: P) => svg(size, <path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" />);
+export const LibraryIcon = ({ size }: P) => svg(size, <path d="M5 4v16M10 4v16M15 5l4 15" />);
+export const SearchIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-4-4" />
+    </>,
+  );
+export const PersonIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
+    </>,
+  );
+export const BackIcon = ({ size }: P) => svg(size, <path d="M15 5l-7 7 7 7" />);
+export const CloseIcon = ({ size }: P) => svg(size, <path d="M6 6l12 12M18 6 6 18" />);
+export const PlayIcon = ({ size }: P) => svg(size, <path d="M7 4.5v15l13-7.5z" />, true);
+export const PauseIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <rect x="6" y="5" width="4" height="14" rx="1" />
+      <rect x="14" y="5" width="4" height="14" rx="1" />
+    </>,
+    true,
+  );
+export const NextIcon = ({ size }: P) => svg(size, <path d="M16 5h2v14h-2zM4 5v14l11-7z" />, true);
+export const PrevIcon = ({ size }: P) => svg(size, <path d="M6 5h2v14H6zM20 5v14L9 12z" />, true);
+export const QueueIcon = ({ size }: P) => svg(size, <path d="M4 6h16M4 12h10M4 18h10M17 15v6l4-3z" />);

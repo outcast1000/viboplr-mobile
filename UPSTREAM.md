@@ -37,7 +37,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/scanner.rs` (excerpt) | `src-tauri/src/scanner.rs` | d0c97b9e | copied | 1 | Only `VIDEO_EXTENSIONS`, `fix_encoding`, `clean_tag`, `split_genres`, `VIDEO_TAG_NOISE` and their tests, so `crate::scanner::` call sites stay unchanged |
 | `src-tauri/src/image_provider/mod.rs` (excerpt) | `src-tauri/src/image_provider.rs` | d0c97b9e | copied | 1 | Only the `core:` provider ids and `is_core_provider`, which the schema seed uses. The folder and embedded rows are seeded but never resolve on mobile; revisit in milestone 3 |
 | `src-tauri/tests/fixtures/entity-key-fold.json`, `loose-title-key.json` | same | d0c97b9e | copied | 1 | Shared fixtures `db/tests.rs` reads; the TS copies of `likeKeys.ts` and `normalize.ts` must use them too |
-| `src-tauri/src/db/search.rs` | `src-tauri/src/db/search.rs` | d0c97b9e | planned | 2 | |
+| `src-tauri/src/db/search.rs` | `src-tauri/src/db/search.rs` | d0c97b9e | copied | 2 | Code unchanged. Cut the module's own tests of `search_information_values` (12, with the helpers `info_type_ids`, `lyrics_type_id`, `put_lyric`, `terms_search` and the `SYNCED` fixture): they write through the information store (`info_upsert_value`, `info_sync_types`), which isn't copied |
 | `src-tauri/src/db/tags.rs` | `src-tauri/src/db/tags.rs` | d0c97b9e | copied | 1 | Unchanged. Moved up from milestone 2: `db/tracks.rs` needs it |
 | `src-tauri/src/db/likes.rs` | `src-tauri/src/db/likes.rs` | d0c97b9e | copied | 1 | Dropped 3 tests that need `db/playlists.rs`: `test_delete_system_playlist_is_blocked`, `test_migration_creates_system_playlists_on_new_db`, `test_get_playlist_tracks_projects_liked_songs`. Moved up from milestone 2: tracks and albums need it |
 | `src-tauri/src/db/history.rs` | `src-tauri/src/db/history.rs` | d0c97b9e | copied | 1 | Unchanged. Moved up from milestone 2: `db/likes.rs` matches likes to the library through `resolve_history_library` |
@@ -51,7 +51,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/plugin-worker-csp.txt` | `src-tauri/plugin-worker-csp.txt` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/plugin_signing.rs` | `src-tauri/src/plugin_signing.rs` | d0c97b9e | planned | 3 | First-party key only |
 | `src-tauri/src/cue_sheets.rs` | `src-tauri/src/cue_sheets.rs` | d0c97b9e | planned | 3 | Community `cues.*` |
-| `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | copied | 1 | Dropped 68 tests (and the `insert_kind_playlist` helper) that need modules not yet copied (playlists, search, providers, plugin storage, mixes, auto playlists). Re-copy the file whole when those modules arrive |
+| `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | copied | 1 | Re-copied whole with `db/search.rs` (milestone 2). Dropped 46 tests that need modules not yet copied: playlists (`save_playlist*`, `get_playlist*`, reorder/append/remove), the information store (`info_*`, `test_respell_moves_cached_information_values`), image providers, the plugin scheduler, home-shelf picks and mixes (`bench_home_shelf_picks`, `test_pick_forgotten_mixes_groups_by_tag`), the control query, plus the `insert_kind_playlist` helper. Re-copy whole again as those modules arrive |
 
 Not copied: `db/control_query.rs`, `db/publish_servers.rs`, `db/image_failures.rs`, `scanner.rs`, `tag_writer.rs`, `mpv_engine/`, `control_api.rs`, `plugin_programs/`, and everything window-, update- or MCP-related.
 

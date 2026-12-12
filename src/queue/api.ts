@@ -17,7 +17,8 @@ export const playerControl = (action: string, positionMs?: number) =>
 /** A cover through the core's `vibo-art` scheme (art.rs): the server's own
  *  URL carries the credential and never reaches the webview. Android and
  *  Windows webviews spell a custom scheme as `http://<scheme>.localhost`. */
-export function artUrl(trackId: number, px: 128 | 512 | 1024): string {
-  const path = `track/${trackId}/${px}`;
+export type ArtSubject = "track" | "album" | "artist";
+export function artUrl(trackId: number, px: 128 | 512 | 1024, subject: ArtSubject = "track"): string {
+  const path = `${subject}/${trackId}/${px}`;
   return /Android|Windows/.test(navigator.userAgent) ? `http://vibo-art.localhost/${path}` : `vibo-art://localhost/${path}`;
 }

@@ -15,6 +15,7 @@ fn test_db() -> Database {
     Database::new_in_memory().expect("Failed to create in-memory database")
 }
 
+
 #[test]
 fn test_media_type_is_backfilled_from_the_format_and_named_by_a_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -54,6 +55,8 @@ fn test_media_type_is_backfilled_from_the_format_and_named_by_a_server() {
     titles.sort();
     assert_eq!(titles, vec!["Clip", "Clip 2", "Film"]);
 }
+
+
 
 #[test]
 fn test_find_duplicate_groups_normalizes_and_ranks() {
@@ -410,6 +413,64 @@ fn test_added_desc_breaks_same_second_ties_newest_first() {
         })
         .unwrap();
     assert_eq!(newest.iter().map(|t| t.id).collect::<Vec<_>>(), vec![ids[4], ids[3], ids[2]]);
+}
+
+/// The Library's Albums tab "Added" sort. It shares `album_added_at_sql` with
+/// the Home shelf above, and covers BOTH album query paths — the browse list
+/// and the FTS-filtered search, which resolve their sort columns separately
+/// (and under different table aliases), so a field added to one silently does
+/// nothing in the other.
+#[test]
+fn test_search_entity_albums_sort_chain_added() {
+    let db = test_db();
+    let collection_id = test_collection(&db);
+
+    let a1 = db.get_or_create_artist("Artist A").unwrap();
+    let a2 = db.get_or_create_artist("Artist B").unwrap();
+    let alb1 = db.get_or_create_album("Old Album", Some(a1), None).unwrap();
+    let alb2 = db.get_or_create_album("New Album", Some(a2), None).unwrap();
+
+    // Inserted through `upsert_track` (not raw SQL) so the FTS index is
+    // populated — the typed-query assertion below goes through `tracks_fts`.
+    db.upsert_track("file:///old.mp3", "Old Song", Some(a1), Some(alb1), None, None, None, None, None, Some(collection_id), None).unwrap();
+    db.upsert_track("file:///new.mp3", "New Song", Some(a2), Some(alb2), None, None, None, None, None, Some(collection_id), None).unwrap();
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute("UPDATE tracks SET added_at = 1000 WHERE path = 'file:///old.mp3'", []).unwrap();
+        conn.execute("UPDATE tracks SET added_at = 2000 WHERE path = 'file:///new.mp3'", []).unwrap();
+    }
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let added_desc = Some(vec![SortKey { field: "added".to_string(), dir: "desc".to_string() }]);
+
+    // Browse (no query) → list_entity
+    let listed = db.search_entity("", "albums", &TrackQuery {
+        limit: Some(10),
+        sort_chain: added_desc.clone(),
+        ..Default::default()
+    }).unwrap().albums.unwrap();
+    assert_eq!(listed[0].title, "New Album");
+    assert_eq!(listed[1].title, "Old Album");
+
+    // Ascending is the same order reversed, not the default title order.
+    let asc = db.search_entity("", "albums", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![SortKey { field: "added".to_string(), dir: "asc".to_string() }]),
+        ..Default::default()
+    }).unwrap().albums.unwrap();
+    assert_eq!(asc[0].title, "Old Album");
+    assert_eq!(asc[1].title, "New Album");
+
+    // Typed query → the FTS branch (both rows match "album").
+    let searched = db.search_entity("album", "albums", &TrackQuery {
+        limit: Some(10),
+        sort_chain: added_desc,
+        ..Default::default()
+    }).unwrap().albums.unwrap();
+    assert_eq!(searched.len(), 2);
+    assert_eq!(searched[0].title, "New Album");
+    assert_eq!(searched[1].title, "Old Album");
 }
 
 #[test]
@@ -1300,6 +1361,21 @@ fn test_artist_rank() {
     assert_eq!(db.get_artist_rank("New Artist").unwrap(), None);
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 /// The fold is shared with the Vibo Community server (`validate::song_key`
 /// / `norm_segment` there): the same vectors must give the same keys on both.
 #[test]
@@ -1441,6 +1517,22 @@ fn test_playlists_system_kind_column_exists() {
     ).unwrap();
     assert_eq!(kind.as_deref(), Some("test-kind"));
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 #[test]
 fn test_find_track_by_metadata_exact() {
@@ -1663,6 +1755,105 @@ fn test_find_track_by_metadata_no_match() {
 
 // ── search_all tests ────────────────────────────────────────
 
+#[test]
+fn test_search_all_finds_artists_via_fts() {
+    let db = test_db();
+    let a1 = db.get_or_create_artist("Daft Punk").unwrap();
+    let a2 = db.get_or_create_artist("Radiohead").unwrap();
+    insert_track(&db, "music/around.mp3", "Around the World", Some(a1), None);
+    insert_track(&db, "music/creep.mp3", "Creep", Some(a2), None);
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Daft", 10, 10, 10).unwrap();
+    assert_eq!(results.artists.len(), 1);
+    assert_eq!(results.artists[0].name, "Daft Punk");
+}
+
+#[test]
+fn test_search_all_finds_albums_via_fts() {
+    let db = test_db();
+    let artist = db.get_or_create_artist("Pink Floyd").unwrap();
+    let album = db.get_or_create_album("Dark Side of the Moon", Some(artist), Some(1973)).unwrap();
+    insert_track(&db, "music/time.mp3", "Time", Some(artist), Some(album));
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Dark Side", 10, 10, 10).unwrap();
+    assert_eq!(results.albums.len(), 1);
+    assert_eq!(results.albums[0].title, "Dark Side of the Moon");
+}
+
+#[test]
+fn test_search_all_finds_tracks_via_fts() {
+    let db = test_db();
+    let artist = db.get_or_create_artist("Radiohead").unwrap();
+    insert_track(&db, "music/creep.mp3", "Creep", Some(artist), None);
+    insert_track(&db, "music/karma.mp3", "Karma Police", Some(artist), None);
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Karma", 10, 10, 10).unwrap();
+    assert_eq!(results.tracks.len(), 1);
+    assert_eq!(results.tracks[0].title, "Karma Police");
+}
+
+#[test]
+fn test_search_all_empty_query() {
+    let db = test_db();
+    insert_track(&db, "music/song.mp3", "Song", None, None);
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("", 10, 10, 10).unwrap();
+    assert!(results.artists.is_empty());
+    assert!(results.albums.is_empty());
+    assert!(results.tracks.is_empty());
+}
+
+#[test]
+fn test_search_all_respects_limits() {
+    let db = test_db();
+    let artist = db.get_or_create_artist("Artist").unwrap();
+    for i in 0..5 {
+        insert_track(&db, &format!("music/s{i}.mp3"), &format!("Song {i}"), Some(artist), None);
+    }
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Song", 10, 10, 2).unwrap();
+    assert_eq!(results.tracks.len(), 2);
+}
+
+#[test]
+fn test_search_all_diacritics() {
+    let db = test_db();
+    let artist = db.get_or_create_artist("Björk").unwrap();
+    insert_track(&db, "music/joga.mp3", "Jóga", Some(artist), None);
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Bjork", 10, 10, 10).unwrap();
+    assert_eq!(results.artists.len(), 1);
+    assert_eq!(results.artists[0].name, "Björk");
+
+    let results = db.search_all("Joga", 10, 10, 10).unwrap();
+    assert_eq!(results.tracks.len(), 1);
+    assert_eq!(results.tracks[0].title, "Jóga");
+}
+
+#[test]
+fn test_search_all_multi_word() {
+    let db = test_db();
+    let a = db.get_or_create_artist("The National").unwrap();
+    insert_track(&db, "music/bloodbuzz.mp3", "Bloodbuzz Ohio", Some(a), None);
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("The National", 10, 10, 10).unwrap();
+    assert_eq!(results.artists.len(), 1);
+
+    let results = db.search_all("Bloodbuzz Ohio", 10, 10, 10).unwrap();
+    assert_eq!(results.tracks.len(), 1);
+}
+
 // ── FTS path search ─────────────────────────────────────────
 
 #[test]
@@ -1765,6 +1956,24 @@ fn test_disabled_collection_excluded_from_search() {
 
     let count = db.get_track_count().unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn test_disabled_collection_excluded_from_search_all() {
+    let db = test_db();
+    let col = db.add_collection("local", "Disabled", Some("/dis"), None, None, None, None, None).unwrap();
+    let artist = db.get_or_create_artist("Ghost Artist").unwrap();
+    let album = db.get_or_create_album("Ghost Album", Some(artist), None).unwrap();
+    db.upsert_track("ghost.mp3", "Ghost Song", Some(artist), Some(album), None, Some(180.0), Some("mp3"), None, None, Some(col.id), None).unwrap();
+    db.update_collection(col.id, "Disabled", false, 60, false).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let results = db.search_all("Ghost", 10, 10, 10).unwrap();
+    assert!(results.tracks.is_empty());
+    // artist/album track_count is 0 after recompute so they shouldn't appear
+    assert!(results.artists.is_empty());
+    assert!(results.albums.is_empty());
 }
 
 // ── History rank window function tests ───────────────────────
@@ -2069,6 +2278,246 @@ fn seed_bench_db(db: &Database, num_artists: usize, num_albums: usize, num_track
 }
 
 #[test]
+fn test_search_entity_tracks() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let queen_id = db.get_or_create_artist("Queen").unwrap();
+    let other_id = db.get_or_create_artist("Other").unwrap();
+    let album1 = db.get_or_create_album("A Night at the Opera", Some(queen_id), None).unwrap();
+    let album2 = db.get_or_create_album("Album", Some(other_id), None).unwrap();
+    db.upsert_track("file://song1.mp3", "Bohemian Rhapsody", Some(queen_id), Some(album1), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://song2.mp3", "Bohemian Grove", Some(other_id), Some(album2), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://song3.mp3", "Something Else", Some(queen_id), Some(album1), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("bohemian", "tracks", &TrackQuery { limit: Some(10), ..Default::default() }).unwrap();
+    assert_eq!(result.total, 2);
+    assert_eq!(result.tracks.as_ref().unwrap().len(), 2);
+    assert!(result.albums.is_none());
+    assert!(result.artists.is_none());
+}
+
+#[test]
+fn test_search_entity_artists() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let queen_id = db.get_or_create_artist("Queen").unwrap();
+    let qr_id = db.get_or_create_artist("Queensryche").unwrap();
+    let album1 = db.get_or_create_album("Album", Some(queen_id), None).unwrap();
+    let album2 = db.get_or_create_album("Album2", Some(qr_id), None).unwrap();
+    db.upsert_track("file://s1.mp3", "Song", Some(queen_id), Some(album1), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://s2.mp3", "Song2", Some(qr_id), Some(album2), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("queen", "artists", &TrackQuery { limit: Some(10), ..Default::default() }).unwrap();
+    assert_eq!(result.total, 2);
+    assert!(result.artists.is_some());
+    assert!(result.tracks.is_none());
+}
+
+#[test]
+fn test_search_entity_albums() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let a2 = db.get_or_create_artist("Artist2").unwrap();
+    let alb1 = db.get_or_create_album("Dark Side", Some(a1), None).unwrap();
+    let alb2 = db.get_or_create_album("Dark Night", Some(a2), None).unwrap();
+    db.upsert_track("file://s1.mp3", "Song", Some(a1), Some(alb1), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://s2.mp3", "Song2", Some(a2), Some(alb2), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("dark", "albums", &TrackQuery { limit: Some(10), ..Default::default() }).unwrap();
+    assert_eq!(result.total, 2);
+    assert!(result.albums.is_some());
+    assert!(result.tracks.is_none());
+}
+
+#[test]
+fn test_search_entity_pagination() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let band_id = db.get_or_create_artist("Band").unwrap();
+    let album_id = db.get_or_create_album("Album", Some(band_id), None).unwrap();
+    for i in 0..10 {
+        db.upsert_track(&format!("file://rock{}.mp3", i), &format!("Rock Song {}", i), Some(band_id), Some(album_id), None, None, None, None, None, Some(cid), None).unwrap();
+    }
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let page1 = db.search_entity("rock", "tracks", &TrackQuery { limit: Some(3), ..Default::default() }).unwrap();
+    assert_eq!(page1.total, 10);
+    assert_eq!(page1.tracks.as_ref().unwrap().len(), 3);
+
+    let page2 = db.search_entity("rock", "tracks", &TrackQuery { limit: Some(3), offset: Some(3), ..Default::default() }).unwrap();
+    assert_eq!(page2.total, 10);
+    assert_eq!(page2.tracks.as_ref().unwrap().len(), 3);
+
+    let last_page = db.search_entity("rock", "tracks", &TrackQuery { limit: Some(3), offset: Some(9), ..Default::default() }).unwrap();
+    assert_eq!(last_page.total, 10);
+    assert_eq!(last_page.tracks.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn test_search_entity_sort_chain_tracks() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let album = db.get_or_create_album("Album", Some(a1), None).unwrap();
+    let t1 = db.upsert_track("file://a.mp3", "Alpha", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    let _t2 = db.upsert_track("file://b.mp3", "Beta", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    let t3 = db.upsert_track("file://c.mp3", "Charlie", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.toggle_liked("tracks", t1, 1).unwrap();
+    db.toggle_liked("tracks", t3, -1).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("", "tracks", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![
+            SortKey { field: "liked".to_string(), dir: "desc".to_string() },
+            SortKey { field: "title".to_string(), dir: "asc".to_string() },
+        ]),
+        ..Default::default()
+    }).unwrap();
+    let tracks = result.tracks.unwrap();
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks[0].title, "Alpha");   // liked=1
+    assert_eq!(tracks[1].title, "Beta");    // liked=0
+    assert_eq!(tracks[2].title, "Charlie"); // liked=-1
+}
+
+#[test]
+fn test_search_entity_sort_chain_overrides_legacy() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let album = db.get_or_create_album("Album", Some(a1), None).unwrap();
+    db.upsert_track("file://a.mp3", "Alpha", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://b.mp3", "Beta", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("", "tracks", &TrackQuery {
+        limit: Some(10),
+        sort_field: Some("title".to_string()),
+        sort_dir: Some("asc".to_string()),
+        sort_chain: Some(vec![
+            SortKey { field: "title".to_string(), dir: "desc".to_string() },
+        ]),
+        ..Default::default()
+    }).unwrap();
+    let tracks = result.tracks.unwrap();
+    assert_eq!(tracks[0].title, "Beta");  // desc from chain wins
+    assert_eq!(tracks[1].title, "Alpha");
+}
+
+#[test]
+fn test_search_entity_empty_chain_falls_back() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let album = db.get_or_create_album("Album", Some(a1), None).unwrap();
+    db.upsert_track("file://a.mp3", "Alpha", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://b.mp3", "Beta", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("", "tracks", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![]),
+        sort_field: Some("title".to_string()),
+        sort_dir: Some("desc".to_string()),
+        ..Default::default()
+    }).unwrap();
+    let tracks = result.tracks.unwrap();
+    assert_eq!(tracks[0].title, "Beta");  // legacy desc
+    assert_eq!(tracks[1].title, "Alpha");
+}
+
+#[test]
+fn test_search_entity_sort_chain_unknown_field() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let album = db.get_or_create_album("Album", Some(a1), None).unwrap();
+    db.upsert_track("file://a.mp3", "Alpha", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("", "tracks", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![
+            SortKey { field: "nonexistent".to_string(), dir: "asc".to_string() },
+            SortKey { field: "title".to_string(), dir: "asc".to_string() },
+        ]),
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(result.tracks.unwrap().len(), 1);
+}
+
+#[test]
+fn test_search_tracks_inner_sort_chain() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Artist").unwrap();
+    let album = db.get_or_create_album("Album", Some(a1), None).unwrap();
+    let t1 = db.upsert_track("file://a.mp3", "Rock Alpha", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    let _t2 = db.upsert_track("file://b.mp3", "Rock Beta", Some(a1), Some(album), None, None, None, None, None, Some(cid), None).unwrap();
+    db.toggle_liked("tracks", t1, 1).unwrap();
+    db.recompute_counts().unwrap();
+    db.rebuild_fts().unwrap();
+
+    let result = db.search_entity("rock", "tracks", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![
+            SortKey { field: "liked".to_string(), dir: "desc".to_string() },
+            SortKey { field: "title".to_string(), dir: "asc".to_string() },
+        ]),
+        ..Default::default()
+    }).unwrap();
+    let tracks = result.tracks.unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0].title, "Rock Alpha");  // liked=1, sorted first
+    assert_eq!(tracks[1].title, "Rock Beta");   // liked=0
+}
+
+#[test]
+fn test_list_entity_artists_sort_chain_liked() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let a1 = db.get_or_create_artist("Alpha Artist").unwrap();
+    let a2 = db.get_or_create_artist("Beta Artist").unwrap();
+    let alb1 = db.get_or_create_album("Alb1", Some(a1), None).unwrap();
+    let alb2 = db.get_or_create_album("Alb2", Some(a2), None).unwrap();
+    db.upsert_track("file://s1.mp3", "S1", Some(a1), Some(alb1), None, None, None, None, None, Some(cid), None).unwrap();
+    db.upsert_track("file://s2.mp3", "S2", Some(a2), Some(alb2), None, None, None, None, None, Some(cid), None).unwrap();
+    // Liked the way the app does it: the durable store, mirrored by recompute_counts.
+    db.set_entity_like("artist", &likes::build_entity_key("artist", "Beta Artist", None), 1, None, 1).unwrap();
+    db.recompute_counts().unwrap();
+
+    let result = db.search_entity("", "artists", &TrackQuery {
+        limit: Some(10),
+        sort_chain: Some(vec![
+            SortKey { field: "liked".to_string(), dir: "desc".to_string() },
+            SortKey { field: "name".to_string(), dir: "asc".to_string() },
+        ]),
+        ..Default::default()
+    }).unwrap();
+    let artists = result.artists.unwrap();
+    assert_eq!(artists[0].name, "Beta Artist");  // liked=1 first
+    assert_eq!(artists[1].name, "Alpha Artist"); // liked=0
+}
+
+
+
+
+
+
+#[test]
 fn test_sync_error_updates_last_synced_at() {
     let db = test_db();
     let col = db.add_collection("subsonic", "Test", None, Some("http://example.com"), Some("user"), Some("pass"), None, None).unwrap();
@@ -2160,6 +2609,140 @@ fn test_get_top_artists_for_tag_empty_when_no_tracks() {
     };
     let top = db.get_top_artists_for_tag(tag_id, 4).unwrap();
     assert!(top.is_empty());
+}
+
+#[test]
+#[ignore]
+fn bench_search_performance() {
+    let db = test_db();
+
+    let seed_start = std::time::Instant::now();
+    seed_bench_db(&db, 2000, 4000, 20000, 100000);
+    let seed_ms = seed_start.elapsed().as_secs_f64() * 1000.0;
+
+    let queries = &[
+        "Artist 0042",
+        "Track 00100",
+        "Album 0300",
+        "Rock",
+        "Nonexistent Query XYZ",
+        "Art",
+        "trac title",
+        "music/artist_0001",
+    ];
+
+    let mut results: Vec<BenchResult> = Vec::new();
+
+    results.push(BenchResult {
+        name: "seed_database".into(),
+        iterations: 1,
+        rounds: 1,
+        avg_ms: seed_ms,
+        min_ms: seed_ms,
+        max_ms: seed_ms,
+    });
+
+    // search_all benchmarks
+    for q in queries {
+        let r = bench(&format!("search_all(\"{}\")", q), 50, || {
+            let _ = db.search_all(q, 7, 7, 7).unwrap();
+        });
+        results.push(r);
+    }
+
+    // get_tracks FTS benchmarks
+    for q in queries {
+        let r = bench(&format!("get_tracks(\"{}\")", q), 50, || {
+            let _ = db.get_tracks(&TrackQuery {
+                query: Some(q.to_string()),
+                limit: Some(100),
+                ..Default::default()
+            }).unwrap();
+        });
+        results.push(r);
+    }
+
+    // get_tracks without query (paginated browse)
+    results.push(bench("get_tracks(browse, page 1)", 50, || {
+        let _ = db.get_tracks(&TrackQuery {
+            limit: Some(100),
+            offset: Some(0),
+            ..Default::default()
+        }).unwrap();
+    }));
+
+    results.push(bench("get_tracks(browse, page 100)", 50, || {
+        let _ = db.get_tracks(&TrackQuery {
+            limit: Some(100),
+            offset: Some(10000),
+            ..Default::default()
+        }).unwrap();
+    }));
+
+    // History benchmarks
+    results.push(bench("get_history_most_played(50)", 50, || {
+        let _ = db.get_history_most_played(50).unwrap();
+    }));
+
+    results.push(bench("get_history_most_played_since(50)", 50, || {
+        let _ = db.get_history_most_played_since(1700050000, 50, 1).unwrap();
+    }));
+
+    results.push(bench("history_tracks_page(\"track\")", 50, || {
+        let _ = db.history_tracks_page(&HistoryPageQuery { query: Some("track"), limit: 50, ..Default::default() }).unwrap();
+    }));
+
+    results.push(bench("history_artists_page(\"artist\")", 50, || {
+        let _ = db.history_artists_page(&HistoryPageQuery { query: Some("artist"), limit: 50, ..Default::default() }).unwrap();
+    }));
+
+    results.push(bench("history_recent_page(\"track\")", 50, || {
+        let _ = db.history_recent_page(&HistoryPageQuery { query: Some("track"), limit: 50, ..Default::default() }).unwrap();
+    }));
+
+    results.push(bench("get_track_rank", 50, || {
+        let _ = db.get_track_rank("track_0", Some("artist_0")).unwrap();
+    }));
+
+    results.push(bench("get_artist_rank", 50, || {
+        let _ = db.get_artist_rank("Artist 0000").unwrap();
+    }));
+
+    // rebuild/recompute
+    results.push(bench("rebuild_fts", 3, || {
+        db.rebuild_fts().unwrap();
+    }));
+
+    results.push(bench("recompute_counts", 3, || {
+        db.recompute_counts().unwrap();
+    }));
+
+    results.push(bench("get_track_count", 50, || {
+        let _ = db.get_track_count().unwrap();
+    }));
+
+    // Output JSON
+    let json_entries: Vec<String> = results.iter().map(|r| {
+        format!(
+            "    {{\"name\": \"{}\", \"iterations\": {}, \"rounds\": {}, \"avg_ms\": {:.3}, \"min_ms\": {:.3}, \"max_ms\": {:.3}}}",
+            r.name, r.iterations, r.rounds, r.avg_ms, r.min_ms, r.max_ms
+        )
+    }).collect();
+
+    println!("\n--- BENCH_JSON_START ---");
+    println!("{{");
+    println!("  \"results\": [");
+    println!("{}", json_entries.join(",\n"));
+    println!("  ]");
+    println!("}}");
+    println!("--- BENCH_JSON_END ---");
+
+    // Human-readable summary
+    println!("\n{:<50} {:>5} {:>4} {:>10} {:>10} {:>10}", "Benchmark", "Iters", "Rnd", "Avg ms", "Min ms", "Max ms");
+    println!("{}", "-".repeat(93));
+    for r in &results {
+        println!("{:<50} {:>5} {:>4} {:>10.3} {:>10.3} {:>10.3}", r.name, r.iterations, r.rounds, r.avg_ms, r.min_ms, r.max_ms);
+    }
 }
 
 /// The two SQL calls on the startup queue-restore critical path (App.tsx runs
@@ -2874,6 +3457,7 @@ fn test_pick_forgotten_favorites_dedupes_library_copies() {
     seed_old_plays(&db, "A", "Song", 4, 60);
     assert_eq!(db.pick_forgotten_favorites(10).unwrap().len(), 1);
 }
+
 
 /// Pins the query plans the Home picks' speed depends on, rather than timing
 /// them (timing assertions flake — see backend.md): the never-played probe reads
@@ -3604,6 +4188,7 @@ fn test_bulk_update_artist_spelling_wins_over_album_artist_spelling() {
     assert_eq!(db.get_track_by_id(t1).unwrap().artist_name.as_deref(), Some("Mogwai"));
 }
 
+
 #[test]
 fn test_typed_names_are_trimmed_and_blank_clears() {
     let t = |s: &str| FieldUpdate::Set(s.to_string()).trimmed_name();
@@ -3640,6 +4225,94 @@ fn test_path_expr_and_track_select_case_match() {
         );
     }
 }
+
+/// Cost of the Albums "Added" sort, whose ORDER BY is a correlated subquery
+/// over `tracks` (albums carry no `added_at` of their own). Measured against
+/// the plain column sorts on the same data so the overhead is attributable,
+/// and at a deep offset because the sort must rank every album before LIMIT
+/// applies — paging repeats the whole cost.
+#[test]
+#[ignore]
+fn bench_album_added_sort() {
+    let db = test_db();
+    seed_bench_db(&db, 2000, 4000, 20000, 0);
+
+    {
+        let conn = db.conn.lock().unwrap();
+        let added = album_added_at_sql("a");
+        for (label, order) in [
+            ("added only", format!("{added} DESC")),
+            ("artist, added", format!("ar.name ASC, {added} DESC")),
+        ] {
+            let sql = format!(
+                "SELECT a.id FROM albums a LEFT JOIN artists ar ON a.artist_id = ar.id \
+                 WHERE a.track_count > 0 ORDER BY {order} LIMIT 40 OFFSET 0"
+            );
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", sql)).unwrap();
+            let rows: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap()
+                .collect::<SqlResult<Vec<_>>>().unwrap();
+            println!("--- query plan: {} ---", label);
+            for r in rows { println!("  {}", r); }
+        }
+    }
+
+    let mut results: Vec<BenchResult> = Vec::new();
+    for field in ["name", "year", "tracks", "added"] {
+        for (suffix, offset) in [("page1", 0i64), ("page50", 2000i64)] {
+            let r = bench(&format!("albums sort={} {}", field, suffix), 20, || {
+                let _ = db.search_entity("", "albums", &TrackQuery {
+                    limit: Some(40),
+                    offset: Some(offset),
+                    sort_chain: Some(vec![SortKey { field: field.to_string(), dir: "desc".to_string() }]),
+                    ..Default::default()
+                }).unwrap();
+            });
+            results.push(r);
+        }
+    }
+    // Multi-key chains (shift+click appends a key). The subquery is evaluated
+    // once per candidate row while the sorter record is built, so its cost is
+    // the same wherever `added` sits in the chain.
+    println!("--- multi-key chains ---");
+    for (label, chain) in [
+        ("artist,name", vec!["artist", "name"]),
+        ("artist,added", vec!["artist", "added"]),
+        ("added,name", vec!["added", "name"]),
+        ("added,artist,year", vec!["added", "artist", "year"]),
+    ] {
+        let keys: Vec<SortKey> = chain.iter()
+            .map(|f| SortKey { field: f.to_string(), dir: "desc".to_string() })
+            .collect();
+        let r = bench(&format!("albums chain={}", label), 20, || {
+            let _ = db.search_entity("", "albums", &TrackQuery {
+                limit: Some(40),
+                sort_chain: Some(keys.clone()),
+                ..Default::default()
+            }).unwrap();
+        });
+        println!("{:<32} avg {:>8.3} ms", r.name, r.avg_ms);
+    }
+
+    println!("--- timings (4000 albums / 20000 tracks) ---");
+    for r in &results {
+        println!("{:<28} avg {:>8.3} ms  min {:>8.3}  max {:>8.3}", r.name, r.avg_ms, r.min_ms, r.max_ms);
+    }
+
+    // The other half of the cost: an index is paid for on every write, and
+    // ingesting a library is this app's write-heaviest operation by far.
+    println!("--- ingest cost of 20000 tracks (index present vs dropped) ---");
+    for (label, drop_index) in [("with idx_tracks_album_added", false), ("without", true)] {
+        let fresh = test_db();
+        if drop_index {
+            let conn = fresh.conn.lock().unwrap();
+            conn.execute_batch("DROP INDEX IF EXISTS idx_tracks_album_added;").unwrap();
+        }
+        let start = std::time::Instant::now();
+        seed_bench_db(&fresh, 2000, 4000, 20000, 0);
+        println!("{:<30} {:>8.1} ms", label, start.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
 
 /// Tag pages look their tag up by name; the lookup must fold accents and case
 /// like every other one (it used to fold case only).
@@ -3742,6 +4415,7 @@ fn test_history_reads_do_not_wait_for_an_open_write() {
     writer.execute_batch("COMMIT").unwrap();
 }
 
+
 /// The reader is query_only: a write through it must fail rather than slip past
 /// the writer's mutex.
 #[test]
@@ -3751,3 +4425,8 @@ fn test_the_reader_connection_refuses_writes() {
     assert!(err.to_string().to_lowercase().contains("readonly") || err.to_string().contains("read-only")
         || err.to_string().contains("query_only"), "{err}");
 }
+
+
+
+
+

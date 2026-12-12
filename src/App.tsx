@@ -1,22 +1,22 @@
-import { useEffect, useState } from "react";
-import { AlbumList, AlbumView, ArtistList, ArtistView } from "./library/Lists";
-import type { Album, Artist } from "./library/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Home } from "./home/Home";
+import { KindList, AlbumView, ArtistView, TagView } from "./library/Lists";
+import { LibraryPage } from "./library/LibraryPage";
+import { NavContext, type Nav, type Page } from "./nav";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { NoticeBar } from "./player/NoticeBar";
 import { NowPlaying } from "./player/NowPlaying";
 import { PlayerProvider } from "./player/PlayerContext";
 import { QueueScreen } from "./player/QueueScreen";
-import { Servers } from "./servers/Servers";
+import { SearchPage } from "./search/SearchPage";
+import { Settings } from "./settings/Settings";
+import { BackIcon, HomeIcon, LibraryIcon } from "./ui/icons";
 
-type Tab = "albums" | "artists" | "servers";
-type Page =
-  | { kind: "album"; album: Album }
-  | { kind: "artist"; artist: Artist }
-  | { kind: "nowPlaying" }
-  | { kind: "queue" };
+type Tab = "home" | "library";
 
-/** Browse the synced library and play it. Pages push onto browser history so
- *  the system back gesture closes the top one (and never touches playback). */
+/** Two tabs, Home and Library (search lives at the top of Library). Pages
+ *  push onto browser history so the system back gesture closes the top one
+ *  (and never touches playback). */
 export default function App() {
   return (
     <PlayerProvider>
@@ -26,8 +26,10 @@ export default function App() {
 }
 
 function Shell() {
-  const [tab, setTab] = useState<Tab>("albums");
+  const [tab, setTab] = useState<Tab>("home");
   const [stack, setStack] = useState<Page[]>([]);
+  const depth = useRef(0);
+  depth.current = stack.length;
 
   useEffect(() => {
     const onPop = () => setStack((s) => s.slice(0, -1));
@@ -35,48 +37,82 @@ function Shell() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const push = (p: Page) => {
-    window.history.pushState({ depth: stack.length + 1 }, "");
-    setStack((s) => [...s, p]);
-    window.scrollTo(0, 0);
-  };
+  const nav: Nav = useMemo(
+    () => ({
+      push: (p: Page) => {
+        window.history.pushState({ depth: depth.current + 1 }, "");
+        setStack((s) => [...s, p]);
+        window.scrollTo(0, 0);
+      },
+      back: () => window.history.back(),
+    }),
+    [],
+  );
+
   const switchTab = (t: Tab) => {
+    // Library tapped again at its root opens search, as a search tab would.
+    if (t === "library" && tab === "library" && stack.length === 0) {
+      nav.push({ kind: "search" });
+      return;
+    }
     if (stack.length > 0) window.history.go(-stack.length);
     setStack([]);
     setTab(t);
+    window.scrollTo(0, 0);
   };
 
   const top = stack[stack.length - 1];
   const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
+  // Pages other than search carry a back button; search has its own in the field row.
+  const withBack = top && top.kind !== "search" && top.kind !== "nowPlaying";
+
   return (
-    <div className="shell">
-      <main className="app">
-        {top?.kind === "album" && <AlbumView album={top.album} />}
-        {top?.kind === "artist" && (
-          <ArtistView artist={top.artist} onOpenAlbum={(album) => push({ kind: "album", album })} />
-        )}
-        {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => push({ kind: "queue" })} />}
-        {top?.kind === "queue" && <QueueScreen />}
-        {!top && (
-          <>
-            <h1>{tab === "albums" ? "Albums" : tab === "artists" ? "Artists" : "Vibo"}</h1>
-            {tab === "albums" && <AlbumList artistId={null} onOpen={(album) => push({ kind: "album", album })} />}
-            {tab === "artists" && <ArtistList onOpen={(artist) => push({ kind: "artist", artist })} />}
-            {tab === "servers" && <Servers />}
-          </>
-        )}
-      </main>
-      <div className="bottom">
-        <NoticeBar />
-        {!fullPlayer && <MiniPlayer onOpen={() => push({ kind: "nowPlaying" })} />}
-        <nav className="tabs">
-          {(["albums", "artists", "servers"] as const).map((t) => (
-            <button key={t} className={t === tab && !top ? "tab active" : "tab"} onClick={() => switchTab(t)}>
-              {t === "albums" ? "Albums" : t === "artists" ? "Artists" : "Servers"}
+    <NavContext.Provider value={nav}>
+      <div className="shell">
+        {withBack && (
+          <div className="topbar">
+            <button className="icon ghost" aria-label="Back" onClick={nav.back}>
+              <BackIcon />
             </button>
-          ))}
-        </nav>
+            {top.kind === "queue" && <span className="topbar-title">Queue</span>}
+          </div>
+        )}
+        <main className="app">
+          {top?.kind === "album" && <AlbumView album={top.album} />}
+          {top?.kind === "artist" && <ArtistView artist={top.artist} />}
+          {top?.kind === "tag" && <TagView tag={top.tag} />}
+          {top?.kind === "browse" && (
+            <section>
+              <div className="page-head">
+                <h1>{top.title}</h1>
+              </div>
+              <KindList entity={top.entity} mediaType={top.mediaType} sort={top.sort} sortDir={top.sortDir} />
+            </section>
+          )}
+          {top?.kind === "search" && <SearchPage />}
+          {top?.kind === "settings" && <Settings />}
+          {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
+          {top?.kind === "queue" && <QueueScreen />}
+          {!top && tab === "home" && <Home />}
+          {!top && tab === "library" && <LibraryPage />}
+        </main>
+        <div className="bottom">
+          <NoticeBar />
+          {!fullPlayer && <MiniPlayer onOpen={() => nav.push({ kind: "nowPlaying" })} />}
+          {!fullPlayer && (
+            <nav className="tabs" aria-label="Main">
+              <button className={tab === "home" ? "tab active" : "tab"} onClick={() => switchTab("home")}>
+                <HomeIcon />
+                Home
+              </button>
+              <button className={tab === "library" ? "tab active" : "tab"} onClick={() => switchTab("library")}>
+                <LibraryIcon />
+                Library
+              </button>
+            </nav>
+          )}
+        </div>
       </div>
-    </div>
+    </NavContext.Provider>
   );
 }

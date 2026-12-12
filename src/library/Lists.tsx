@@ -1,6 +1,22 @@
 import { useEffect, useState } from "react";
+import { useNav } from "../nav";
+import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
-import { albumTracks, browseAlbums, browseArtists, formatDuration, type Album, type Artist, type Track } from "./api";
+import { PlayIcon } from "../ui/icons";
+import {
+  albumTracks,
+  browseAlbums,
+  formatDuration,
+  searchKind,
+  tagTracks,
+  type Album,
+  type Artist,
+  type Entity,
+  type KindPage,
+  type MediaType,
+  type Tag,
+  type Track,
+} from "./api";
 
 const PAGE = 500;
 
@@ -14,8 +30,8 @@ async function allPages<T>(page: (offset: number, limit: number) => Promise<T[]>
   }
 }
 
-/** Loads once; shows loading, failure and empty states (feedback rule). */
-function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[]): { data: T | null; error: string | null } {
+/** Loads once per `deps`; shows loading, failure and empty states (feedback rule). */
+export function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[]): { data: T | null; error: string | null } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -35,60 +51,17 @@ function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[]): { da
   return { data, error };
 }
 
-function Status({ error, loading, empty }: { error: string | null; loading: boolean; empty: string | false }) {
-  if (error) return <p className="error">{error}</p>;
-  if (loading) return <p className="hint">Loading…</p>;
-  if (empty) return <p className="hint">{empty}</p>;
+export function Status({ error, loading, empty }: { error: string | null; loading: boolean; empty: string | false }) {
+  if (error) return <p className="error pad">{error}</p>;
+  if (loading) return <p className="hint pad">Loading…</p>;
+  if (empty) return <p className="hint pad">{empty}</p>;
   return null;
 }
 
-export function AlbumList({ artistId, onOpen }: { artistId: number | null; onOpen: (a: Album) => void }) {
-  const { data, error } = useLoad(() => allPages((o, l) => browseAlbums(artistId, o, l)), "albums", [artistId]);
-  return (
-    <>
-      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No albums yet. Add a server to sync one."} />
-      <ul className="rows">
-        {data?.map((a) => (
-          <li key={a.id}>
-            <button className="row" onClick={() => onOpen(a)}>
-              <span className="row-title">{a.title}</span>
-              <span className="hint">
-                {[a.artist_name, a.year, `${a.track_count} tracks`].filter(Boolean).join(" · ")}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-export function ArtistList({ onOpen }: { onOpen: (a: Artist) => void }) {
-  const { data, error } = useLoad(() => allPages(browseArtists), "artists", []);
-  return (
-    <>
-      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No artists yet. Add a server to sync one."} />
-      <ul className="rows">
-        {data?.map((a) => (
-          <li key={a.id}>
-            <button className="row" onClick={() => onOpen(a)}>
-              <span className="row-title">{a.name}</span>
-              <span className="hint">
-                {a.track_count > 0 ? `${a.track_count} tracks` : `${a.album_count} albums`}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-export function AlbumView({ album }: { album: Album }) {
-  const { data, error } = useLoad(() => albumTracks(album.id), "album tracks", [album.id]);
+/** Plays a list from one of its tracks; `starting` marks the one on its way. */
+export function usePlayTracks() {
   const playback = usePlayback();
   const [starting, setStarting] = useState<number | null>(null);
-
   async function play(tracks: Track[], index: number) {
     setStarting(tracks[index]?.id ?? null);
     try {
@@ -100,43 +73,253 @@ export function AlbumView({ album }: { album: Album }) {
       setStarting(null);
     }
   }
+  return { play, starting };
+}
+
+/** Tracks, each tap playing the list from there. `numbered` shows track
+ *  numbers (an album) instead of covers. */
+export function TrackRows({ tracks, numbered = false }: { tracks: Track[]; numbered?: boolean }) {
+  const { play, starting } = usePlayTracks();
+  const current = usePlayback().current?.trackId;
+  return (
+    <ul className="list">
+      {tracks.map((t, i) => (
+        <li key={t.id}>
+          <button className={t.id === current ? "item current" : "item"} onClick={() => void play(tracks, i)}>
+            {numbered ? (
+              <span className="num">{t.track_number ?? ""}</span>
+            ) : (
+              <Art trackId={t.id} px={128} className="item-art" />
+            )}
+            <span className="item-text">
+              <span className="item-title">{t.title}</span>
+              <span className="hint">
+                {starting === t.id
+                  ? "Starting…"
+                  : [numbered ? null : t.artist_name, numbered ? null : t.album_title, formatDuration(t.duration_secs)]
+                      .filter(Boolean)
+                      .join(" · ")}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function AlbumRows({ albums }: { albums: Album[] }) {
+  const nav = useNav();
+  return (
+    <ul className="list">
+      {albums.map((a) => (
+        <li key={a.id}>
+          <button className="item" onClick={() => nav.push({ kind: "album", album: a })}>
+            <Art trackId={a.id} subject="album" px={128} className="item-art" />
+            <span className="item-text">
+              <span className="item-title">{a.title}</span>
+              <span className="hint">{[a.artist_name, a.year].filter(Boolean).join(" · ")}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function artistDetail(a: Artist): string {
+  return a.track_count > 0 ? `${a.track_count} tracks` : `${a.album_count} albums`;
+}
+
+export function ArtistRows({ artists }: { artists: Artist[] }) {
+  const nav = useNav();
+  return (
+    <ul className="list">
+      {artists.map((a) => (
+        <li key={a.id}>
+          <button className="item" onClick={() => nav.push({ kind: "artist", artist: a })}>
+            <Art trackId={a.id} subject="artist" px={128} className="item-art round" />
+            <span className="item-text">
+              <span className="item-title">{a.name}</span>
+              <span className="hint">{artistDetail(a)}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function TagRows({ tags }: { tags: Tag[] }) {
+  const nav = useNav();
+  return (
+    <ul className="list">
+      {tags.map((t) => (
+        <li key={t.id}>
+          <button className="item" onClick={() => nav.push({ kind: "tag", tag: t })}>
+            <span className="item-text">
+              <span className="item-title">{t.name}</span>
+              <span className="hint">{t.track_count} tracks</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Albums side by side, scrolled sideways (a Home shelf). */
+export function AlbumShelf({ albums }: { albums: Album[] }) {
+  const nav = useNav();
+  return (
+    <div className="shelf">
+      {albums.map((a) => (
+        <button key={a.id} className="tile" onClick={() => nav.push({ kind: "album", album: a })}>
+          <Art trackId={a.id} subject="album" px={512} className="tile-art" />
+          <span className="tile-title">{a.title}</span>
+          <span className="hint tile-sub">{a.artist_name ?? ""}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One kind of entity, a page at a time with "Show more": a browse list
+ *  (empty query) or a search's "See all". */
+export function KindList({
+  entity,
+  query = "",
+  mediaType,
+  sort,
+  sortDir,
+}: {
+  entity: Entity;
+  query?: string;
+  mediaType?: MediaType;
+  sort?: string;
+  sortDir?: "asc" | "desc";
+}) {
+  const [pages, setPages] = useState<KindPage[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const LIMIT = 100;
+
+  async function load(offset: number, reset: boolean, live: () => boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const page = await searchKind({ query, entity, mediaType, sort, sortDir, offset, limit: LIMIT });
+      if (live()) setPages((p) => (reset ? [page] : [...p, page]));
+    } catch (e) {
+      console.error(`listing ${entity} (query "${query}") failed`, e);
+      if (live()) setError(String(e));
+    } finally {
+      if (live()) setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    let alive = true;
+    setPages([]);
+    void load(0, true, () => alive);
+    return () => {
+      alive = false;
+    };
+  }, [entity, query, mediaType, sort, sortDir]);
+
+  const tracks = pages.flatMap((p) => p.tracks ?? []);
+  const albums = pages.flatMap((p) => p.albums ?? []);
+  const artists = pages.flatMap((p) => p.artists ?? []);
+  const tags = pages.flatMap((p) => p.tags ?? []);
+  const shown = tracks.length + albums.length + artists.length + tags.length;
+  const total = pages[0]?.total ?? 0;
+  const what = mediaType === "video" ? "videos" : entity === "tags" ? "genres" : entity;
+
+  return (
+    <>
+      <Status
+        error={error}
+        loading={busy && pages.length === 0}
+        empty={pages.length > 0 && total === 0 && (query ? `No ${what} match “${query}”.` : `No ${what} yet.`)}
+      />
+      {entity === "tracks" && <TrackRows tracks={tracks} />}
+      {entity === "albums" && <AlbumRows albums={albums} />}
+      {entity === "artists" && <ArtistRows artists={artists} />}
+      {entity === "tags" && <TagRows tags={tags} />}
+      {shown > 0 && shown < total && (
+        <div className="more">
+          <button className="secondary" disabled={busy} onClick={() => void load(shown, false, () => true)}>
+            {busy ? "Loading…" : `Show more (${total - shown} left)`}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function AlbumView({ album }: { album: Album }) {
+  const { data, error } = useLoad(() => albumTracks(album.id), "album tracks", [album.id]);
+  const playback = usePlayback();
+  const { play } = usePlayTracks();
 
   return (
     <section>
-      <h2>{album.title}</h2>
-      <p className="hint">{[album.artist_name, album.year].filter(Boolean).join(" · ")}</p>
-      {data && data.length > 0 && (
-        <div className="actions">
-          <button className="secondary" onClick={() => void playback.addToQueue(data.map((t) => t.id))}>
-            Add to queue
-          </button>
-          <button className="secondary" onClick={() => void playback.playNext(data.map((t) => t.id))}>
-            Play next
-          </button>
-          <button onClick={() => void play(data, 0)}>Play</button>
-        </div>
-      )}
-      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "This album has no tracks."} />
-      <ul className="rows">
-        {data?.map((t, i) => (
-          <li key={t.id}>
-            <button className="row track" onClick={() => void play(data, i)}>
-              <span className="num">{t.track_number ?? ""}</span>
-              <span className="row-title">{t.title}</span>
-              <span className="hint">{starting === t.id ? "Starting…" : formatDuration(t.duration_secs)}</span>
+      <div className="hero">
+        <Art trackId={album.id} subject="album" px={512} className="hero-art" />
+        <h1 className="hero-title">{album.title}</h1>
+        <p className="hint">{[album.artist_name, album.year, `${album.track_count} tracks`].filter(Boolean).join(" · ")}</p>
+        {data && data.length > 0 && (
+          <div className="hero-actions">
+            <button className="secondary" onClick={() => void playback.addToQueue(data.map((t) => t.id))}>
+              Add to queue
             </button>
-          </li>
-        ))}
-      </ul>
+            <button className="secondary" onClick={() => void playback.playNext(data.map((t) => t.id))}>
+              Play next
+            </button>
+            <button className="play-round" aria-label="Play album" onClick={() => void play(data, 0)}>
+              <PlayIcon size={22} />
+            </button>
+          </div>
+        )}
+      </div>
+      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "This album has no tracks."} />
+      {data && <TrackRows tracks={data} numbered />}
     </section>
   );
 }
 
-export function ArtistView({ artist, onOpenAlbum }: { artist: Artist; onOpenAlbum: (a: Album) => void }) {
+export function ArtistView({ artist }: { artist: Artist }) {
+  const { data, error } = useLoad(() => allPages((o, l) => browseAlbums(artist.id, o, l)), "artist albums", [artist.id]);
   return (
     <section>
-      <h2>{artist.name}</h2>
-      <AlbumList artistId={artist.id} onOpen={onOpenAlbum} />
+      <div className="hero">
+        <Art trackId={artist.id} subject="artist" px={512} className="hero-art round" />
+        <h1 className="hero-title">{artist.name}</h1>
+        <p className="hint">{artistDetail(artist)}</p>
+      </div>
+      <h2 className="section-title">Albums</h2>
+      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No albums by this artist."} />
+      {data && <AlbumRows albums={data} />}
+    </section>
+  );
+}
+
+export function TagView({ tag }: { tag: Tag }) {
+  const { data, error } = useLoad(() => tagTracks(tag.id), "genre tracks", [tag.id]);
+  const { play } = usePlayTracks();
+  return (
+    <section>
+      <div className="page-head">
+        <h1>{tag.name}</h1>
+        {data && data.length > 0 && (
+          <button className="play-round" aria-label={`Play ${tag.name}`} onClick={() => void play(data, 0)}>
+            <PlayIcon size={22} />
+          </button>
+        )}
+      </div>
+      <p className="hint pad">{tag.track_count} tracks</p>
+      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No tracks in this genre."} />
+      {data && <TrackRows tracks={data} />}
     </section>
   );
 }
