@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { listServers, removeServer, resyncServer, type ServerSummary, type SyncProgress } from "./api";
 import { AddServer } from "./AddServer";
@@ -8,6 +8,13 @@ function lastSynced(s: ServerSummary): string {
   return `Synced ${new Date(s.last_synced_at * 1000).toLocaleString()}`;
 }
 
+const PROGRESS_REFRESH_MS = 2000;
+
+/** What a server's sync progress counts: Subsonic walks albums, Jellyfin pages tracks. */
+function progressUnit(s: ServerSummary): string {
+  return s.kind === "jellyfin" ? "tracks" : "albums";
+}
+
 export function Servers() {
   const [servers, setServers] = useState<ServerSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -15,6 +22,9 @@ export function Servers() {
   const [rowError, setRowError] = useState<Record<number, string>>({});
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  // Tracks are written album by album during a sync, so the counts are read
+  // again as progress arrives, at most this often.
+  const lastProgressRefresh = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -29,9 +39,14 @@ export function Servers() {
   useEffect(() => {
     void refresh();
     const unlisten = [
-      listen<SyncProgress>("sync-progress", (e) =>
-        setProgress((p) => ({ ...p, [e.payload.collection_id]: e.payload })),
-      ),
+      listen<SyncProgress>("sync-progress", (e) => {
+        setProgress((p) => ({ ...p, [e.payload.collection_id]: e.payload }));
+        const now = Date.now();
+        if (now - lastProgressRefresh.current >= PROGRESS_REFRESH_MS) {
+          lastProgressRefresh.current = now;
+          void refresh();
+        }
+      }),
       listen<{ collectionId: number }>("sync-complete", (e) => {
         setProgress(({ [e.payload.collectionId]: _, ...rest }) => rest);
         void refresh();
@@ -108,7 +123,7 @@ export function Servers() {
                 <div className="sync">
                   <progress max={p?.total || undefined} value={p?.total ? p.synced : undefined} />
                   <span className="hint">
-                    {p?.total ? `Syncing ${p.synced} of ${p.total}` : "Syncing…"}
+                    {p?.total ? `Syncing ${progressUnit(s)} ${p.synced} of ${p.total}` : "Syncing…"}
                   </span>
                 </div>
               ) : (
