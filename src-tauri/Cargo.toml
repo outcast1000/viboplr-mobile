@@ -21,6 +21,20 @@ tauri-plugin-log = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+# Rust core copied from the desktop (same versions and features as there).
+rusqlite = { version = "0.39", features = ["bundled", "functions"] }
+regex = "1"
+chrono = "0.4"
+reqwest = { version = "0.13", features = ["blocking", "json"] }
+md5 = "0.8"
+unicode-normalization = "0.1"
+deunicode = "1"
+encoding_rs = "0.8"
+urlencoding = "2"
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.release]
 lto = true

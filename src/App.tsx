@@ -5,6 +5,8 @@ interface CoreInfo {
   version: string;
   os: string;
   arch: string;
+  collections: number;
+  tracks: number;
 }
 
 /** Milestone 1 placeholder: proves the webview reaches the Rust core. */
@@ -27,9 +29,14 @@ export default function App() {
       {error && <p className="error">Rust core unreachable: {error}</p>}
       {!error && !info && <p>Connecting to the core…</p>}
       {info && (
-        <p>
-          Core {info.version} on {info.os}/{info.arch}
-        </p>
+        <>
+          <p>
+            Core {info.version} on {info.os}/{info.arch}
+          </p>
+          <p>
+            Database open: {info.collections} servers, {info.tracks} tracks
+          </p>
+        </>
       )}
     </main>
   );

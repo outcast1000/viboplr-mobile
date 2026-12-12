@@ -2,7 +2,7 @@
 
 Files copied from the Vibo desktop app (`F:\code\viboplr\ViboPLR`, GitHub `outcast1000/viboplr`), and the desktop commit each copy matches. Use this to port desktop fixes into the copies deliberately.
 
-**Baseline:** `d0c97b9eab5af852d1dd98eb25408e4a151570c2` (v1.0.127-beta.2, 2026-12-09). Nothing has been copied yet.
+**Baseline:** `d0c97b9eab5af852d1dd98eb25408e4a151570c2` (v1.0.127-beta.2, 2026-12-09). The Milestone 1 Rust core was copied on 2026-12-12.
 
 To see what changed upstream in a copied file since its recorded commit:
 
@@ -19,24 +19,28 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 
 | Desktop path | Mobile path | Commit | Status | Milestone | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `src-tauri/src/subsonic.rs` | `src-tauri/src/subsonic.rs` | d0c97b9e | planned | 1 | Needs `error_chain`, `media_server` |
-| `src-tauri/src/jellyfin.rs` | `src-tauri/src/jellyfin.rs` | d0c97b9e | planned | 1 | Replace `scanner` and `commands` calls with local helpers |
-| `src-tauri/src/media_server.rs` | `src-tauri/src/media_server.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/server_detect.rs` | `src-tauri/src/server_detect.rs` | d0c97b9e | planned | 1 | Needs `user_url` |
-| `src-tauri/src/user_url.rs` | `src-tauri/src/user_url.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/error_chain.rs` | `src-tauri/src/error_chain.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/sync.rs` | `src-tauri/src/sync.rs` | d0c97b9e | planned | 1 | Subsonic sync; replace `scanner` helpers |
-| `src-tauri/src/placeholder_names.rs` | `src-tauri/src/placeholder_names.rs` | d0c97b9e | planned | 1 | As is |
-| `src-tauri/src/models.rs` | `src-tauri/src/models.rs` | d0c97b9e | planned | 1 | Cut local-scan and download types |
-| `src-tauri/src/db/mod.rs` | `src-tauri/src/db/mod.rs` | d0c97b9e | planned | 1 | Cut `timing`, `image_provider` hooks; local collection kinds |
-| `src-tauri/src/db/tracks.rs` | `src-tauri/src/db/tracks.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/db/albums.rs` | `src-tauri/src/db/albums.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/db/artists.rs` | `src-tauri/src/db/artists.rs` | d0c97b9e | planned | 1 | |
-| `src-tauri/src/db/collections.rs` | `src-tauri/src/db/collections.rs` | d0c97b9e | planned | 1 | Server collections only |
+| `src-tauri/src/subsonic.rs` | `src-tauri/src/subsonic.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/jellyfin.rs` | `src-tauri/src/jellyfin.rs` | d0c97b9e | copied | 1 | Cut `trickplay_tiles` and the `Trickplay` set (video seek thumbnails; needs `image`) with its test; dropped `test_the_learnt_type_is_saved_on_the_collection` (needs `commands::jellyfin_client_for`). `scanner` calls go to the local excerpt |
+| `src-tauri/src/media_server.rs` | `src-tauri/src/media_server.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/server_detect.rs` | `src-tauri/src/server_detect.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/user_url.rs` | `src-tauri/src/user_url.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/error_chain.rs` | `src-tauri/src/error_chain.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/sync.rs` | `src-tauri/src/sync.rs` | d0c97b9e | copied | 1 | Unchanged; `scanner::split_genres` from the local excerpt |
+| `src-tauri/src/placeholder_names.rs` | `src-tauri/src/placeholder_names.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/models.rs` | `src-tauri/src/models.rs` | d0c97b9e | copied | 1 | Cut `ScanProgress::from_step` and `test_scan_mode_serializes_lowercase` (folder-scan steps). Local-scan types otherwise kept for now |
+| `src-tauri/src/db/mod.rs` | `src-tauri/src/db/mod.rs` | d0c97b9e | copied | 1 | Module list trimmed to the copied modules. Schema, migrations and the `image_providers` seed kept whole, so later modules drop in unchanged. `timing` and `image_provider` are local copies |
+| `src-tauri/src/db/tracks.rs` | `src-tauri/src/db/tracks.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/db/albums.rs` | `src-tauri/src/db/albums.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/db/artists.rs` | `src-tauri/src/db/artists.rs` | d0c97b9e | copied | 1 | Unchanged |
+| `src-tauri/src/db/collections.rs` | `src-tauri/src/db/collections.rs` | d0c97b9e | copied | 1 | Cut `delete_tracks_under_dir`, `delete_track_at_path` and their test (local-folder cleanup after a failed download; see Back to desktop). Local collection kinds otherwise kept for now |
+| `src-tauri/src/timing.rs` | `src-tauri/src/timing.rs` | d0c97b9e | copied | 1 | Unchanged; `db::Database::new` times its startup steps with it, and mobile logs them |
+| `src-tauri/src/scanner.rs` (excerpt) | `src-tauri/src/scanner.rs` | d0c97b9e | copied | 1 | Only `VIDEO_EXTENSIONS`, `fix_encoding`, `clean_tag`, `split_genres`, `VIDEO_TAG_NOISE` and their tests, so `crate::scanner::` call sites stay unchanged |
+| `src-tauri/src/image_provider/mod.rs` (excerpt) | `src-tauri/src/image_provider.rs` | d0c97b9e | copied | 1 | Only the `core:` provider ids and `is_core_provider`, which the schema seed uses. The folder and embedded rows are seeded but never resolve on mobile; revisit in milestone 3 |
+| `src-tauri/tests/fixtures/entity-key-fold.json`, `loose-title-key.json` | same | d0c97b9e | copied | 1 | Shared fixtures `db/tests.rs` reads; the TS copies of `likeKeys.ts` and `normalize.ts` must use them too |
 | `src-tauri/src/db/search.rs` | `src-tauri/src/db/search.rs` | d0c97b9e | planned | 2 | |
-| `src-tauri/src/db/tags.rs` | `src-tauri/src/db/tags.rs` | d0c97b9e | planned | 2 | |
-| `src-tauri/src/db/likes.rs` | `src-tauri/src/db/likes.rs` | d0c97b9e | planned | 2 | |
-| `src-tauri/src/db/history.rs` | `src-tauri/src/db/history.rs` | d0c97b9e | planned | 2 | Radio lives here; cut `scanner` use |
+| `src-tauri/src/db/tags.rs` | `src-tauri/src/db/tags.rs` | d0c97b9e | copied | 1 | Unchanged. Moved up from milestone 2: `db/tracks.rs` needs it |
+| `src-tauri/src/db/likes.rs` | `src-tauri/src/db/likes.rs` | d0c97b9e | copied | 1 | Dropped 3 tests that need `db/playlists.rs`: `test_delete_system_playlist_is_blocked`, `test_migration_creates_system_playlists_on_new_db`, `test_get_playlist_tracks_projects_liked_songs`. Moved up from milestone 2: tracks and albums need it |
+| `src-tauri/src/db/history.rs` | `src-tauri/src/db/history.rs` | d0c97b9e | copied | 1 | Unchanged. Moved up from milestone 2: `db/likes.rs` matches likes to the library through `resolve_history_library` |
 | `src-tauri/src/db/mixes.rs` | `src-tauri/src/db/mixes.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/db/auto_playlists.rs` | `src-tauri/src/db/auto_playlists.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/db/playlists.rs` | `src-tauri/src/db/playlists.rs` | d0c97b9e | planned | 2 | |
@@ -47,7 +51,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/plugin-worker-csp.txt` | `src-tauri/plugin-worker-csp.txt` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/plugin_signing.rs` | `src-tauri/src/plugin_signing.rs` | d0c97b9e | planned | 3 | First-party key only |
 | `src-tauri/src/cue_sheets.rs` | `src-tauri/src/cue_sheets.rs` | d0c97b9e | planned | 3 | Community `cues.*` |
-| `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | planned | 1–2 | Only the tests for copied queries |
+| `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | copied | 1 | Dropped 68 tests (and the `insert_kind_playlist` helper) that need modules not yet copied (playlists, search, providers, plugin storage, mixes, auto playlists). Re-copy the file whole when those modules arrive |
 
 Not copied: `db/control_query.rs`, `db/publish_servers.rs`, `db/image_failures.rs`, `scanner.rs`, `tag_writer.rs`, `mpv_engine/`, `control_api.rs`, `plugin_programs/`, and everything window-, update- or MCP-related.
 
@@ -78,3 +82,5 @@ Fixes made here that the desktop also needs. Port them by hand, then strike them
 
 | Date | Mobile file | Fix | Desktop status |
 | --- | --- | --- | --- |
+| 2026-12-12 | `src-tauri/src/db/collections.rs` (cut on mobile) | `delete_tracks_under_dir` misses forward-slash paths on Windows: a `rel_dir` with no separator ("Album") falls back to `MAIN_SEPARATOR` (`\`), so `test_delete_tracks_under_dir_is_folder_scoped` fails on Windows at d0c97b9e. Pick the separator from the stored paths, or match both | Open |
+| 2026-12-12 | `package.json` | The desktop runs the `tauri` crate 2.13.0 against `@tauri-apps/api` / `cli` 2.12.x. `tauri android build` refuses that mismatch; mobile moved its npm packages to ~2.13.0 | Open |

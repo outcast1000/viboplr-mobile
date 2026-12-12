@@ -1,0 +1,295 @@
+// Copied from ViboPLR src-tauri/src/scanner.rs @ d0c97b9e; trimmed for mobile.
+//
+// Mobile has no folder scanner. This keeps only what the copied server sync
+// and DB code call through `crate::scanner::`: the video container list,
+// tag-string cleaning, genre splitting, and the video tag noise list (used by
+// radio's title words in db/history.rs). Walking folders and reading file tags
+// are desktop-only.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use encoding_rs::{WINDOWS_1251, WINDOWS_1252, WINDOWS_1253, WINDOWS_1254, WINDOWS_1255, WINDOWS_1256};
+
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv",
+];
+
+/// Whether a Latin-1-range string plausibly came from a non-Latin codepage.
+///
+/// Text written in Greek, Cyrillic, Hebrew etc. and mis-read as Latin-1 has
+/// *every* letter above U+007F, because those alphabets live entirely in the
+/// high half of their codepage — garbled samples score 1.00. A genuine Western
+/// name carries only a few accents among ASCII letters: "Björk" scores 0.20,
+/// "Crème Brûlée" 0.27, "Grüße" 0.40. A 0.5 cutoff separates the two with room
+/// to spare.
+///
+/// The extra `high >= 2` condition keeps a lone accented letter ("Ó") from
+/// tripping the ratio on a very short field.
+fn looks_like_codepage_text(s: &str) -> bool {
+    let letters = s.chars().filter(|c| c.is_alphabetic()).count();
+    if letters == 0 {
+        return false;
+    }
+    let high = s
+        .chars()
+        .filter(|c| c.is_alphabetic() && (*c as u32) > 0x7F)
+        .count();
+    high >= 2 && (high * 2) >= letters
+}
+
+/// Fix misencoded tag strings from ID3v1 or Latin-1-declared ID3v2 frames.
+///
+/// Lofty reads non-Unicode tag strings as Latin-1 (ISO 8859-1). If the actual
+/// encoding was a different codepage (e.g. Windows-1253 for Greek, Windows-1251
+/// for Cyrillic), the resulting string will contain garbled Latin characters.
+///
+/// This function detects that case by checking if all characters are ≤ U+00FF
+/// with high-byte characters present, then tries UTF-8 and common Windows
+/// codepages. It picks the decoding that produces the most Unicode letters.
+///
+/// Codepage re-decoding is gated on [`looks_like_codepage_text`]: without that
+/// guard a correctly-encoded Latin-1 name ("Björk") would be "repaired" into
+/// Greek ("Bjφrk"), because the garbled reading scores 0 and *any* codepage
+/// reinterpretation scores at least 1.
+pub(crate) fn fix_encoding(s: &str) -> String {
+    // If the string is pure ASCII, or already contains characters > U+00FF
+    // (i.e. real Unicode from a properly encoded tag), return as-is.
+    let has_high = s.chars().any(|c| c as u32 > 0x7F);
+    if !has_high {
+        return s.to_string();
+    }
+    let all_latin1 = s.chars().all(|c| (c as u32) <= 0x00FF);
+    if !all_latin1 {
+        return s.to_string();
+    }
+
+    // Extract the raw bytes (Latin-1: each char maps 1:1 to a byte)
+    let bytes: Vec<u8> = s.chars().map(|c| c as u8).collect();
+
+    // Try UTF-8 first — many modern taggers write UTF-8 into legacy fields
+    if let Ok(decoded) = std::str::from_utf8(&bytes) {
+        if decoded.chars().any(|c| c as u32 > 0x7F) {
+            return decoded.to_string();
+        }
+    }
+
+    // Only re-decode when the text actually looks like mis-decoded non-Latin
+    // script. A real Latin-1 name has a few accents among ASCII letters and
+    // must be left alone.
+    if !looks_like_codepage_text(s) {
+        return s.to_string();
+    }
+
+    // Try common Windows codepages and pick the best result.
+    // Score = number of chars above U+00FF. The garbled Latin-1 text always
+    // scores 0 (all chars ≤ 0xFF). A correct decoding into Greek, Cyrillic,
+    // etc. scores > 0 because those scripts live above U+00FF.
+    let codepages = [
+        WINDOWS_1253, // Greek
+        WINDOWS_1251, // Cyrillic
+        WINDOWS_1256, // Arabic
+        WINDOWS_1255, // Hebrew
+        WINDOWS_1254, // Turkish
+        WINDOWS_1252, // Western European
+    ];
+
+    let mut best = s.to_string();
+    let mut best_score: usize = 0; // original garbled text always scores 0
+
+    for encoding in &codepages {
+        let (decoded, _, had_errors) = encoding.decode(&bytes);
+        if had_errors {
+            continue;
+        }
+        let score = decoded.chars().filter(|&c| c as u32 > 0xFF).count();
+        if score > best_score {
+            best_score = score;
+            best = decoded.into_owned();
+        }
+    }
+
+    best
+}
+
+/// Normalize one tag string for ingest: repair its encoding, strip the
+/// surrounding whitespace (and the NUL padding some ID3 writers leave), and
+/// treat what's left being empty as "no value". Without the trim, " Artist"
+/// and "Artist " become separate artist/album/tag rows from the same library.
+fn clean_tag(s: &str) -> Option<String> {
+    let fixed = fix_encoding(s);
+    let trimmed = fixed.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Characters that separate several genres inside one genre value.
+const GENRE_SEPARATORS: &[char] = &[',', ';', '|', '/', '\0'];
+
+/// Turn a file's (or a server's) genre values into tag names: every value is
+/// split on [`GENRE_SEPARATORS`], each part cleaned like any tag string, and
+/// repeats dropped (case-insensitively, first spelling kept).
+///
+/// Splitting is load-bearing, not cosmetic: the tag writer stores a track's
+/// whole tag set as one `"A, B"` genre string (`bulk_update_tracks`), and
+/// other taggers use `;`, `/` or `|`. Read back as one value, every edit
+/// minted a new combined tag ("Pop, Rock") on the next scan.
+pub(crate) fn split_genres<I, S>(values: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut out: Vec<String> = Vec::new();
+    for value in values {
+        for part in fix_encoding(value.as_ref()).split(GENRE_SEPARATORS) {
+            if let Some(name) = clean_tag(part) {
+                let folded = name.to_lowercase();
+                if !out.iter().any(|n| n.to_lowercase() == folded) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Noise terms to filter out of video filename tags (case-insensitive).
+pub(crate) static VIDEO_TAG_NOISE: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    HashSet::from([
+        // Resolutions
+        "1080p", "720p", "4k", "2160p", "uhd", "hd", "fhd", "qhd", "480p", "360p",
+        // Codecs
+        "h264", "h265", "hevc", "av1", "vp9", "x264", "x265", "aac", "h.264", "h.265",
+        // Sources
+        "bluray", "bdrip", "webrip", "hdtv", "dvdrip", "web-dl", "brrip",
+        // Other noise
+        "official video", "music video", "mv", "hq", "lq", "official", "video",
+    ])
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clean_tag_trims_and_drops_empty() {
+        assert_eq!(clean_tag("  Radiohead \t"), Some("Radiohead".to_string()));
+        assert_eq!(clean_tag("OK Computer\0\0"), Some("OK Computer".to_string()));
+        assert_eq!(clean_tag("Massive  Attack"), Some("Massive  Attack".to_string()));
+        assert_eq!(clean_tag("   "), None);
+        assert_eq!(clean_tag(""), None);
+    }
+
+    #[test]
+    fn test_split_genres_splits_joined_values() {
+        // What the tag writer itself produces from a track's tag set.
+        assert_eq!(split_genres(["Pop, Rock"]), vec!["Pop", "Rock"]);
+        // Other taggers' separators.
+        assert_eq!(split_genres(["Rock; Metal"]), vec!["Rock", "Metal"]);
+        assert_eq!(
+            split_genres(["Garage Rock|Psychedelic Rock|Rock & Roll"]),
+            vec!["Garage Rock", "Psychedelic Rock", "Rock & Roll"]
+        );
+        assert_eq!(split_genres(["Folk/Rock"]), vec!["Folk", "Rock"]);
+        // Several genre items, repeats folded case-insensitively, first spelling kept.
+        assert_eq!(split_genres(["rock", "Jazz, Rock", " jazz "]), vec!["rock", "Jazz"]);
+        // Blanks and padding vanish; a lone genre is untouched.
+        assert_eq!(split_genres(["Ελληνικό Ροκ\0", " , ;"]), vec!["Ελληνικό Ροκ"]);
+        assert!(split_genres(Vec::<String>::new()).is_empty());
+        assert!(split_genres(None::<&str>).is_empty());
+    }
+
+    #[test]
+    fn test_fix_encoding_ascii_unchanged() {
+        assert_eq!(fix_encoding("Hello World"), "Hello World");
+    }
+
+    #[test]
+    fn test_fix_encoding_real_unicode_unchanged() {
+        // Already proper Unicode (e.g. from a UTF-16 ID3v2 tag) — leave as-is
+        assert_eq!(fix_encoding("Θεοί Του Φόβου"), "Θεοί Του Φόβου");
+    }
+
+    #[test]
+    fn test_fix_encoding_greek_cp1253() {
+        // Simulate: "Θεοί" in Windows-1253 is bytes [0xC8, 0xE5, 0xEF, 0xDF]
+        // Lofty reads them as Latin-1: "Èåïß"
+        let (encoded, _, _) = WINDOWS_1253.encode("Θεοί");
+        let garbled: String = encoded.iter().map(|&b| b as char).collect();
+        assert_eq!(fix_encoding(&garbled), "Θεοί");
+    }
+
+    #[test]
+    fn test_fix_encoding_cyrillic_cp1251() {
+        // Simulate: "Тест" in Windows-1251 (Т=0xD2 is undefined in CP1253, so Greek is skipped)
+        let (encoded, _, _) = WINDOWS_1251.encode("Тест");
+        let garbled: String = encoded.iter().map(|&b| b as char).collect();
+        assert_eq!(fix_encoding(&garbled), "Тест");
+    }
+
+    /// Regression: correctly-encoded Latin-1 accents must survive a scan.
+    ///
+    /// Before the `looks_like_codepage_text` guard, every one of these was
+    /// rewritten into Greek on each rescan — "Björk" became "Bjφrk", "Ótta"
+    /// became "Σtta" — because the correct reading scores 0 and any codepage
+    /// reinterpretation scores higher. Writing the name back through the tag
+    /// editor then fed the same string in again, so the corruption was a loop.
+    #[test]
+    fn test_fix_encoding_latin1_accents_unchanged() {
+        for name in [
+            "Björk",
+            "Sólstafir",
+            "João Gilberto / Stan Getz",
+            "Gabriel Fauré",
+            "Hüsker Dü",
+            "Dälek",
+            "Niccolò Paganini",
+            "Cesária Evora",
+            "Bomba Estéreo",
+            "César Franck",
+            "Celina González",
+            "Ótta",
+            "Ænima",
+            "Crème Brûlée",
+            "Señor (Tales of Yankee Power)",
+            "Má Vlast - Vltava",
+            "Elävä kivi",
+            "Próxima Estación: Esperanza",
+            "Buying Truth (Tack & Förlåt)",
+            "Die Zauberflöte (K. 620) - Overture",
+            "Grüße",
+        ] {
+            assert_eq!(fix_encoding(name), name, "corrupted a valid Latin-1 name");
+        }
+    }
+
+    /// A short all-Greek field still has to be repaired: the ratio guard passes
+    /// it (every letter is high), unlike an accented Latin word.
+    #[test]
+    fn test_fix_encoding_short_greek_still_fixed() {
+        let (encoded, _, _) = WINDOWS_1253.encode("Ναι");
+        let garbled: String = encoded.iter().map(|&b| b as char).collect();
+        assert_eq!(fix_encoding(&garbled), "Ναι");
+    }
+
+    #[test]
+    fn test_looks_like_codepage_text_discriminates() {
+        // Garbled Greek: every letter above U+007F.
+        let (encoded, _, _) = WINDOWS_1253.encode("Στέλιος Καζαντζίδης");
+        let garbled: String = encoded.iter().map(|&b| b as char).collect();
+        assert!(looks_like_codepage_text(&garbled));
+        // Real Latin-1 names: a few accents among ASCII.
+        assert!(!looks_like_codepage_text("Björk"));
+        assert!(!looks_like_codepage_text("Crème Brûlée"));
+        assert!(!looks_like_codepage_text("Grüße"));
+        // A single accented letter must never qualify.
+        assert!(!looks_like_codepage_text("Ó"));
+    }
+
+    #[test]
+    fn test_fix_encoding_utf8_in_latin1() {
+        // Simulate: UTF-8 bytes for "café" read as Latin-1
+        let utf8_bytes = "café".as_bytes();
+        let garbled: String = utf8_bytes.iter().map(|&b| b as char).collect();
+        assert_eq!(fix_encoding(&garbled), "café");
+    }
+}

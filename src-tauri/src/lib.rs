@@ -1,20 +1,58 @@
+// Rust core copied from the desktop app (see UPSTREAM.md).
+pub mod db;
+pub mod error_chain;
+pub mod image_provider;
+pub mod jellyfin;
+pub mod media_server;
+pub mod models;
+pub mod placeholder_names;
+pub mod scanner;
+pub mod server_detect;
+pub mod subsonic;
+pub mod sync;
+pub mod timing;
+pub mod user_url;
+
+use std::sync::Arc;
+
 use serde::Serialize;
+use tauri::Manager;
+
+use db::Database;
+
+/// Shared app state: the one database, opened at startup.
+pub struct AppState {
+    pub db: Arc<Database>,
+}
 
 #[derive(Serialize)]
 struct CoreInfo {
     version: &'static str,
     os: &'static str,
     arch: &'static str,
+    collections: usize,
+    tracks: i64,
 }
 
-/// Milestone 1 smoke check: the webview can reach the Rust core.
+/// Milestone 1 smoke check: the webview reaches the Rust core, and the core
+/// has its SQLite database open.
 #[tauri::command]
-fn core_info() -> CoreInfo {
-    CoreInfo {
+fn core_info(state: tauri::State<'_, AppState>) -> Result<CoreInfo, String> {
+    let collections = state.db.get_collections().map_err(|e| {
+        log::error!("core_info: reading collections failed: {e}");
+        format!("reading collections failed: {e}")
+    })?;
+    let tracks = state.db.get_track_count().map_err(|e| {
+        log::error!("core_info: counting tracks failed: {e}");
+        format!("counting tracks failed: {e}")
+    })?;
+    Ok(CoreInfo {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-    }
+        collections: collections.len(),
+        tracks,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -26,6 +64,19 @@ pub fn run() {
                 .level(log::LevelFilter::Info)
                 .build(),
         )
+        .setup(|app| {
+            let app_dir = app.path().app_data_dir()?;
+            let timer = timing::init_timer();
+            let db = timer.time("Database::new", || Database::new(&app_dir)).map_err(|e| {
+                log::error!("opening the database in {} failed: {e}", app_dir.display());
+                e
+            })?;
+            for entry in timer.get_entries() {
+                log::info!("startup: {} {:.1} ms", entry.label, entry.duration_ms);
+            }
+            app.manage(AppState { db: Arc::new(db) });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![core_info])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
