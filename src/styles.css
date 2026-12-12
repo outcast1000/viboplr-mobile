@@ -13,3 +13,18 @@ body {
 .error {
   color: #d33;
 }
+.detect {
+  display: flex;
+  gap: 8px;
+  margin-top: 24px;
+}
+.detect input {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  padding: 10px 12px;
+}
+.detect button {
+  font-size: 16px;
+  padding: 10px 16px;
+}

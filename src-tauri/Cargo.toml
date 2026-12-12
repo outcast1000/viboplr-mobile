@@ -33,6 +33,14 @@ encoding_rs = "0.8"
 urlencoding = "2"
 getrandom = "0.3"
 
+# Android: reqwest's rustls checks certificates through Android's own trust
+# store (rustls-platform-verifier), which needs the JVM handed to it at startup
+# (android_tls.rs). Same versions reqwest already pulls in.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier = "0.7"
+jni = { version = "0.22", default-features = false }
+ndk-context = "0.1"
+
 [dev-dependencies]
 tempfile = "3"
 

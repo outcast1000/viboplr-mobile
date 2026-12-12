@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Vibo talks to the user's own servers, which are often plain http:// on the
+  home network, or https:// behind a certificate from the user's own CA.
+  So: cleartext is allowed, and the CAs the user installed in Android settings
+  are trusted alongside the system ones. This overrides usesCleartextTraffic
+  (API 24+). rustls-platform-verifier checks certificates through this trust
+  configuration (src-tauri/src/android_tls.rs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

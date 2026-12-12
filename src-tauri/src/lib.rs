@@ -1,4 +1,7 @@
 // Rust core copied from the desktop app (see UPSTREAM.md).
+#[cfg(target_os = "android")]
+mod android_tls;
+mod commands;
 pub mod db;
 pub mod error_chain;
 pub mod image_provider;
@@ -65,6 +68,11 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // Before anything can make an HTTPS request.
+            #[cfg(target_os = "android")]
+            if let Err(e) = android_tls::init() {
+                log::error!("HTTPS will not work: {e}");
+            }
             let app_dir = app.path().app_data_dir()?;
             let timer = timing::init_timer();
             let db = timer.time("Database::new", || Database::new(&app_dir)).map_err(|e| {
@@ -77,7 +85,7 @@ pub fn run() {
             app.manage(AppState { db: Arc::new(db) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_info])
+        .invoke_handler(tauri::generate_handler![core_info, commands::detect_media_server])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
             log::error!("Vibo failed to start: {e}");

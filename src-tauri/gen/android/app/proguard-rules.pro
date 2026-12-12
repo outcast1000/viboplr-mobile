@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# rustls-platform-verifier's Kotlin component is only called through JNI, which
+# the optimizer cannot see (src-tauri/src/android_tls.rs).
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
