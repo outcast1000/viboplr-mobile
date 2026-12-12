@@ -66,6 +66,22 @@ fn jellyfin_client_for<R: Runtime>(app: &AppHandle<R>, db: &Database, id: i64) -
     Ok(client)
 }
 
+/// A signed-in client for either kind of server.
+pub enum ServerClient {
+    Subsonic(SubsonicClient),
+    Jellyfin(JellyfinClient),
+}
+
+/// The stored client for a server, whichever kind it is.
+pub fn client_for<R: Runtime>(app: &AppHandle<R>, db: &Database, id: i64) -> Result<ServerClient, String> {
+    let kind = db.get_collection_by_id(id).map_err(|e| e.to_string())?.kind;
+    match kind.as_str() {
+        "subsonic" => subsonic_client_for(app, db, id).map(ServerClient::Subsonic),
+        "jellyfin" => jellyfin_client_for(app, db, id).map(ServerClient::Jellyfin),
+        other => Err(format!("{other} collections are not servers")),
+    }
+}
+
 /// Sign in to a server, save it (credential encrypted), and start its first
 /// sync in the background. Fails, saving nothing, when the server can't be
 /// reached or the sign-in is refused.
@@ -252,10 +268,9 @@ fn run_sync<R: Runtime>(app: &AppHandle<R>, db: &Arc<Database>, collection_id: i
         let _ = app.emit("sync-progress", SyncProgress { collection: name.clone(), synced, total, collection_id });
     };
     progress(0, 0);
-    let removed = match collection.kind.as_str() {
-        "subsonic" => crate::sync::sync_collection(db, &subsonic_client_for(app, db, collection_id)?, collection_id, progress)?,
-        "jellyfin" => crate::jellyfin::sync_collection(db, &jellyfin_client_for(app, db, collection_id)?, collection_id, progress)?,
-        other => return Err(format!("{other} collections are not servers")),
+    let removed = match client_for(app, db, collection_id)? {
+        ServerClient::Subsonic(c) => crate::sync::sync_collection(db, &c, collection_id, progress)?,
+        ServerClient::Jellyfin(c) => crate::jellyfin::sync_collection(db, &c, collection_id, progress)?,
     };
     let after = db.get_track_count_for_collection(collection_id).unwrap_or(0);
     Ok(((after - before).max(0), removed))

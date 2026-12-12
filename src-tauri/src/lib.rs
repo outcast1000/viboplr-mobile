@@ -6,8 +6,10 @@ pub mod db;
 pub mod error_chain;
 pub mod image_provider;
 pub mod jellyfin;
+mod library;
 pub mod media_server;
 pub mod models;
+mod playback;
 pub mod placeholder_names;
 pub mod scanner;
 pub mod server_detect;
@@ -72,6 +74,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_vibo_secrets::init())
+        .plugin(tauri_plugin_vibo_player::init())
         .setup(|app| {
             // Before anything can make an HTTPS request.
             #[cfg(target_os = "android")]
@@ -99,6 +102,12 @@ pub fn run() {
             servers::list_servers,
             servers::resync_server,
             servers::remove_server,
+            library::browse_artists,
+            library::browse_albums,
+            library::album_tracks,
+            playback::play_tracks,
+            playback::player_control,
+            playback::player_state,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

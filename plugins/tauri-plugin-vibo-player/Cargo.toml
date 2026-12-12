@@ -1,0 +1,17 @@
+[package]
+name = "tauri-plugin-vibo-player"
+version = "0.1.0"
+description = "Vibo Mobile: plays the queue in a Media3 foreground service"
+authors = ["outcast1000"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+links = "tauri-plugin-vibo-player"
+
+[dependencies]
+tauri = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

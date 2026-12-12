@@ -3771,6 +3771,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-vibo-player"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-plugin-vibo-secrets"
 version = "0.1.0"
 dependencies = [
@@ -4301,6 +4312,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-log",
+ "tauri-plugin-vibo-player",
  "tauri-plugin-vibo-secrets",
  "tempfile",
  "unicode-normalization",

@@ -87,7 +87,6 @@ export function Servers() {
 
   return (
     <section className="servers">
-      <h2>Servers</h2>
       {loadError && <p className="error">{loadError}</p>}
       {servers === null && !loadError && <p className="hint">Loading…</p>}
       {servers?.length === 0 && <p className="hint">No servers yet. Add one to start listening.</p>}

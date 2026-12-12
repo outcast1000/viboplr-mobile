@@ -8,8 +8,7 @@
 }
 body {
   margin: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 .app {
   padding: 16px;
@@ -104,4 +103,94 @@ button.add {
 }
 .found {
   font-weight: 600;
+}
+.shell {
+  min-height: 100vh;
+  padding-bottom: 160px;
+}
+.rows {
+  margin: 8px 0;
+}
+.row {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  gap: 2px;
+}
+.row.track {
+  grid-template-columns: 2em 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.num {
+  color: var(--muted);
+  text-align: right;
+}
+.bottom {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: Canvas;
+  border-top: 1px solid var(--line);
+}
+.tabs {
+  display: flex;
+}
+.tab {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 0;
+}
+.tab.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+.mini {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+}
+.mini-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+}
+.mini-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.mini-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.mini-text strong,
+.mini-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.icon {
+  min-width: 44px;
+  padding: 8px;
+}
+.mini-error {
+  margin: 0 12px 8px;
+  font-size: 14px;
 }
