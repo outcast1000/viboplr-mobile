@@ -1,0 +1,28 @@
+[package]
+name = "viboplr-mobile"
+version = "0.1.0"
+description = "Vibo Mobile: plays music and video from your own Subsonic and Jellyfin servers"
+authors = ["outcast1000"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+# The Android build loads the cdylib; staticlib is for a later iOS build;
+# rlib lets `cargo test` and the desktop dev binary link it.
+name = "viboplr_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-log = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
