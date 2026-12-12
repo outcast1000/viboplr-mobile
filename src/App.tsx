@@ -2,15 +2,30 @@ import { useEffect, useState } from "react";
 import { AlbumList, AlbumView, ArtistList, ArtistView } from "./library/Lists";
 import type { Album, Artist } from "./library/api";
 import { MiniPlayer } from "./player/MiniPlayer";
+import { NoticeBar } from "./player/NoticeBar";
+import { NowPlaying } from "./player/NowPlaying";
+import { PlayerProvider } from "./player/PlayerContext";
+import { QueueScreen } from "./player/QueueScreen";
 import { Servers } from "./servers/Servers";
 
 type Tab = "albums" | "artists" | "servers";
-type Page = { kind: "album"; album: Album } | { kind: "artist"; artist: Artist };
+type Page =
+  | { kind: "album"; album: Album }
+  | { kind: "artist"; artist: Artist }
+  | { kind: "nowPlaying" }
+  | { kind: "queue" };
 
-/** Milestone 1 shell: browse the synced library and play it. Pages push onto
- *  browser history so the system back gesture closes the top one (and never
- *  touches playback). */
+/** Browse the synced library and play it. Pages push onto browser history so
+ *  the system back gesture closes the top one (and never touches playback). */
 export default function App() {
+  return (
+    <PlayerProvider>
+      <Shell />
+    </PlayerProvider>
+  );
+}
+
+function Shell() {
   const [tab, setTab] = useState<Tab>("albums");
   const [stack, setStack] = useState<Page[]>([]);
 
@@ -32,6 +47,7 @@ export default function App() {
   };
 
   const top = stack[stack.length - 1];
+  const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
   return (
     <div className="shell">
       <main className="app">
@@ -39,6 +55,8 @@ export default function App() {
         {top?.kind === "artist" && (
           <ArtistView artist={top.artist} onOpenAlbum={(album) => push({ kind: "album", album })} />
         )}
+        {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => push({ kind: "queue" })} />}
+        {top?.kind === "queue" && <QueueScreen />}
         {!top && (
           <>
             <h1>{tab === "albums" ? "Albums" : tab === "artists" ? "Artists" : "Vibo"}</h1>
@@ -49,7 +67,8 @@ export default function App() {
         )}
       </main>
       <div className="bottom">
-        <MiniPlayer />
+        <NoticeBar />
+        {!fullPlayer && <MiniPlayer onOpen={() => push({ kind: "nowPlaying" })} />}
         <nav className="tabs">
           {(["albums", "artists", "servers"] as const).map((t) => (
             <button key={t} className={t === tab && !top ? "tab active" : "tab"} onClick={() => switchTab(t)}>

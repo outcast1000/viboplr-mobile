@@ -1,0 +1,168 @@
+//! Cover art for the webview, through the `vibo-art` URI scheme.
+//!
+//! A server's cover URL carries its credential (Subsonic's auth query,
+//! Jellyfin's token), so the webview never sees one: it asks for
+//! `vibo-art://localhost/track/<track id>/<px>` and the core fetches the
+//! picture, caches it on disk and answers with the bytes. On Android the
+//! webview spells that `http://vibo-art.localhost/track/<id>/<px>`
+//! (`convertFileSrc`).
+//!
+//! A track with no artwork answers 404, which the UI shows as its placeholder.
+//! A failed fetch answers 502 and is logged; it is not cached, so the next
+//! view tries again.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use tauri::http::{Request, Response, StatusCode};
+use tauri::{AppHandle, Manager, Runtime};
+
+use crate::servers::ServerClient;
+use crate::AppState;
+
+pub const SCHEME: &str = "vibo-art";
+
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// Sizes the UI asks for; anything else is rounded up to one of them, so the
+/// cache holds a few files per track, not one per pixel width.
+const SIZES: [u32; 3] = [128, 512, 1024];
+
+fn http() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(FETCH_TIMEOUT)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| format!("HTTP client error: {e}"))
+}
+
+/// `/track/<id>/<px>` → (track id, px snapped to `SIZES`).
+fn parse_path(path: &str) -> Option<(i64, u32)> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    if parts.next()? != "track" {
+        return None;
+    }
+    let id = parts.next()?.parse().ok()?;
+    let px: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(512);
+    let px = SIZES.iter().copied().find(|s| *s >= px).unwrap_or(SIZES[SIZES.len() - 1]);
+    Some((id, px))
+}
+
+fn cache_file(dir: &Path, track_id: i64, px: u32) -> PathBuf {
+    dir.join(format!("track-{track_id}-{px}.img"))
+}
+
+/// The marker left when a track has no artwork, so it isn't asked again.
+fn none_file(dir: &Path, track_id: i64) -> PathBuf {
+    dir.join(format!("track-{track_id}.none"))
+}
+
+/// The cover's bytes, `Ok(None)` when the track has none.
+fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Option<Vec<u8>>, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("art");
+    let cached = cache_file(&dir, track_id, px);
+    if let Ok(bytes) = std::fs::read(&cached) {
+        return Ok(Some(bytes));
+    }
+    if none_file(&dir, track_id).exists() {
+        return Ok(None);
+    }
+
+    let db = app.state::<AppState>().db.clone();
+    let track = db.get_track_by_id(track_id).map_err(|e| format!("track {track_id}: {e}"))?;
+    let remote = crate::queue::remote_id(&track)?.to_string();
+    let collection_id = track.collection_id.ok_or_else(|| format!("track {track_id} has no server"))?;
+    let url = match crate::servers::client_for(app, &db, collection_id)? {
+        ServerClient::Subsonic(c) => Some(c.cover_art_url(&remote, px)),
+        ServerClient::Jellyfin(c) => c.cover_url_for_item(&remote, px, FETCH_TIMEOUT).map_err(|e| e.to_string())?,
+    };
+    let Some(url) = url else {
+        mark_none(&dir, track_id);
+        return Ok(None);
+    };
+
+    // The URL carries the credential: errors are reported without it.
+    let resp = http()?.get(&url).send().map_err(|e| format!("fetching cover failed: {}", e.without_url()))?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        mark_none(&dir, track_id);
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!("the server answered {status} for the cover"));
+    }
+    let is_image = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.starts_with("image/"));
+    let bytes = resp.bytes().map_err(|e| format!("reading cover failed: {}", e.without_url()))?.to_vec();
+    if !is_image || bytes.is_empty() {
+        // Subsonic answers "no art" with a JSON/XML error, not a 404.
+        mark_none(&dir, track_id);
+        return Ok(None);
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&cached, &bytes)) {
+        log::error!("caching cover for track {track_id} failed: {e}");
+    }
+    Ok(Some(bytes))
+}
+
+fn mark_none(dir: &Path, track_id: i64) {
+    if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(none_file(dir, track_id), b"")) {
+        log::error!("recording that track {track_id} has no cover failed: {e}");
+    }
+}
+
+fn respond(status: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
+    let mut builder = Response::builder().status(status).header("Access-Control-Allow-Origin", "*");
+    if status == StatusCode::OK {
+        // Sniffed by the webview; covers are JPEG or PNG.
+        builder = builder.header("Cache-Control", "max-age=86400");
+    }
+    builder.body(body).unwrap_or_else(|e| {
+        log::error!("building the cover response failed: {e}");
+        Response::new(Vec::new())
+    })
+}
+
+/// The scheme's handler: answers on a worker thread, since a fetch can take seconds.
+pub fn handle<R: Runtime>(app: AppHandle<R>, request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    std::thread::spawn(move || {
+        let path = request.uri().path().to_string();
+        let response = match parse_path(&path) {
+            None => respond(StatusCode::BAD_REQUEST, Vec::new()),
+            Some((id, px)) => match cover(&app, id, px) {
+                Ok(Some(bytes)) => respond(StatusCode::OK, bytes),
+                Ok(None) => respond(StatusCode::NOT_FOUND, Vec::new()),
+                Err(e) => {
+                    log::error!("cover for track {id} failed: {e}");
+                    respond(StatusCode::BAD_GATEWAY, Vec::new())
+                }
+            },
+        };
+        responder.respond(response);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_track_paths_and_snaps_sizes() {
+        assert_eq!(parse_path("/track/42/512"), Some((42, 512)));
+        assert_eq!(parse_path("/track/42/100"), Some((42, 128)));
+        assert_eq!(parse_path("/track/42/600"), Some((42, 1024)));
+        assert_eq!(parse_path("/track/42/4000"), Some((42, 1024)));
+        assert_eq!(parse_path("/track/42"), Some((42, 512)));
+        assert_eq!(parse_path("/album/42/512"), None);
+        assert_eq!(parse_path("/track/x/512"), None);
+    }
+}

@@ -190,7 +190,144 @@ button.icon {
   min-width: 44px;
   padding: 8px;
 }
-.mini-error {
-  margin: 0 12px 8px;
+/* Covers */
+.art {
+  display: block;
+  object-fit: cover;
+  background: var(--line);
+  border-radius: 6px;
+}
+.art.placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.mini-art {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.row-art {
+  width: 44px;
+  height: 44px;
+}
+
+/* Mini player */
+.mini-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  touch-action: pan-y;
+}
+
+/* Notices, above the mini player */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
   font-size: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.notice span {
+  flex: 1;
+}
+.notice.error {
+  color: var(--danger);
+}
+
+/* Now Playing */
+.now {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+}
+.now-art {
+  width: min(100%, 60vh);
+  aspect-ratio: 1;
+  justify-self: center;
+  border-radius: 12px;
+  font-size: 64px;
+}
+.now-text h2 {
+  margin: 0;
+}
+.now-text p {
+  margin: 4px 0 0;
+}
+.seek {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.now-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -8px;
+  font-size: 14px;
+}
+.now-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 24px;
+}
+button.icon.big {
+  min-width: 64px;
+  min-height: 64px;
+  border-radius: 50%;
+  font-size: 24px;
+}
+.now-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Queue */
+.queue-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+  background: Canvas;
+  transition: transform 0.15s ease;
+}
+.queue-row.dragging {
+  z-index: 1;
+  transition: none;
+  box-shadow: 0 4px 12px color-mix(in srgb, currentColor 20%, transparent);
+}
+.queue-row.current .row-title {
+  color: var(--accent);
+  font-weight: 600;
+}
+.queue-main {
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  touch-action: pan-y;
+}
+.queue-text {
+  display: grid;
+  min-width: 0;
+}
+.queue-text .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handle {
+  padding: 12px 4px 12px 14px;
+  color: var(--muted);
+  font-size: 20px;
+  touch-action: none;
+  user-select: none;
 }

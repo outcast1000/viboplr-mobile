@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { albumTracks, browseAlbums, browseArtists, formatDuration, playTracks, type Album, type Artist, type Track } from "./api";
+import { usePlayback } from "../player/PlayerContext";
+import { albumTracks, browseAlbums, browseArtists, formatDuration, type Album, type Artist, type Track } from "./api";
 
 const PAGE = 500;
 
@@ -85,20 +86,16 @@ export function ArtistList({ onOpen }: { onOpen: (a: Artist) => void }) {
 
 export function AlbumView({ album }: { album: Album }) {
   const { data, error } = useLoad(() => albumTracks(album.id), "album tracks", [album.id]);
-  const [playError, setPlayError] = useState<string | null>(null);
+  const playback = usePlayback();
   const [starting, setStarting] = useState<number | null>(null);
 
   async function play(tracks: Track[], index: number) {
-    setPlayError(null);
     setStarting(tracks[index]?.id ?? null);
     try {
-      await playTracks(
+      await playback.play(
         tracks.map((t) => t.id),
         index,
       );
-    } catch (e) {
-      console.error("play_tracks failed", album.id, index, e);
-      setPlayError(String(e));
     } finally {
       setStarting(null);
     }
@@ -109,11 +106,16 @@ export function AlbumView({ album }: { album: Album }) {
       <h2>{album.title}</h2>
       <p className="hint">{[album.artist_name, album.year].filter(Boolean).join(" · ")}</p>
       {data && data.length > 0 && (
-        <button className="add" onClick={() => void play(data, 0)}>
-          Play
-        </button>
+        <div className="actions">
+          <button className="secondary" onClick={() => void playback.addToQueue(data.map((t) => t.id))}>
+            Add to queue
+          </button>
+          <button className="secondary" onClick={() => void playback.playNext(data.map((t) => t.id))}>
+            Play next
+          </button>
+          <button onClick={() => void play(data, 0)}>Play</button>
+        </div>
       )}
-      {playError && <p className="error">{playError}</p>}
       <Status error={error} loading={!data && !error} empty={data?.length === 0 && "This album has no tracks."} />
       <ul className="rows">
         {data?.map((t, i) => (

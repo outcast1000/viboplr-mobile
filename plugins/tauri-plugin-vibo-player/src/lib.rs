@@ -12,7 +12,7 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 
 /// The app event every player state change and error is emitted as.
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
-/// title, artist, album, positionMs, durationMs, at}` or
+/// title, artist, album, positionMs, durationMs, repeatMode, at}` or
 /// `{"type":"error", code, message, index, mediaId}`.
 pub const PLAYER_EVENT: &str = "player-event";
 
@@ -73,6 +73,37 @@ impl<R: Runtime> Player<R> {
             serde_json::json!({ "items": items, "index": index, "positionMs": position_ms, "play": play }),
         )
         .map(|_| ())
+    }
+
+    /// Insert `items` before `index` (past the end appends). Playback goes on.
+    pub fn add_items(&self, index: usize, items: &[QueueItem]) -> Result<(), String> {
+        self.call("addItems", serde_json::json!({ "index": index, "items": items })).map(|_| ())
+    }
+
+    /// Remove items `from..to`. Removing the playing one moves on to the next.
+    pub fn remove_items(&self, from: usize, to: usize) -> Result<(), String> {
+        self.call("removeItems", serde_json::json!({ "from": from, "to": to })).map(|_| ())
+    }
+
+    /// Move items `from..to` so the first lands at `new_index` (counted after
+    /// they are taken out, as Media3's `moveMediaItems`).
+    pub fn move_items(&self, from: usize, to: usize, new_index: usize) -> Result<(), String> {
+        self.call("moveItems", serde_json::json!({ "from": from, "to": to, "newIndex": new_index })).map(|_| ())
+    }
+
+    /// Start the item at `index` from its beginning.
+    pub fn play_at(&self, index: usize) -> Result<(), String> {
+        self.call("playAt", serde_json::json!({ "index": index })).map(|_| ())
+    }
+
+    /// `normal`, `repeat-all` or `repeat-one`.
+    pub fn set_repeat_mode(&self, mode: &str) -> Result<(), String> {
+        self.call("setRepeatMode", serde_json::json!({ "mode": mode })).map(|_| ())
+    }
+
+    /// The service's state plus `ids`: its queue order, as media ids.
+    pub fn queue(&self) -> Result<serde_json::Value, String> {
+        self.call("getQueue", serde_json::json!({}))
     }
 
     /// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, or `seek` (with `position_ms`).

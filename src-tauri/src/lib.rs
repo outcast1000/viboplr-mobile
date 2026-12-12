@@ -1,16 +1,18 @@
 // Rust core copied from the desktop app (see UPSTREAM.md).
 #[cfg(target_os = "android")]
 mod android_tls;
+mod art;
 mod commands;
 pub mod db;
 pub mod error_chain;
 pub mod image_provider;
 pub mod jellyfin;
 mod library;
+mod main_playlist;
 pub mod media_server;
 pub mod models;
-mod playback;
 pub mod placeholder_names;
+mod queue;
 pub mod scanner;
 pub mod server_detect;
 mod servers;
@@ -75,6 +77,10 @@ pub fn run() {
         )
         .plugin(tauri_plugin_vibo_secrets::init())
         .plugin(tauri_plugin_vibo_player::init())
+        // Cover art for the webview, fetched by the core (art.rs).
+        .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
+            art::handle(ctx.app_handle().clone(), request, responder)
+        })
         .setup(|app| {
             // Before anything can make an HTTPS request.
             #[cfg(target_os = "android")]
@@ -92,6 +98,9 @@ pub fn run() {
             }
             let db = Arc::new(db);
             app.manage(AppState { db: db.clone(), syncing: Mutex::new(HashSet::new()) });
+            let restored = queue::restore(app.handle());
+            app.manage(queue::QueueState(Mutex::new(restored)));
+            queue::follow_player(app.handle());
             servers::sync_stale_servers(app.handle(), &db);
             Ok(())
         })
@@ -105,9 +114,16 @@ pub fn run() {
             library::browse_artists,
             library::browse_albums,
             library::album_tracks,
-            playback::play_tracks,
-            playback::player_control,
-            playback::player_state,
+            queue::queue_get,
+            queue::queue_play,
+            queue::queue_insert,
+            queue::queue_remove,
+            queue::queue_move,
+            queue::queue_play_at,
+            queue::queue_set_mode,
+            queue::queue_randomize,
+            queue::player_control,
+            queue::player_state,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

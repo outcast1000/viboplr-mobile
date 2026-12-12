@@ -40,6 +40,34 @@ class SetQueueArgs {
 }
 
 @InvokeArg
+class AddItemsArgs {
+    var items: Array<QueueItem> = emptyArray()
+    /** Where they go; past the end appends. */
+    var index: Int = Int.MAX_VALUE
+}
+
+@InvokeArg
+class RangeArgs {
+    /** First item, inclusive. */
+    var from: Int = 0
+    /** Last item, exclusive. */
+    var to: Int = 0
+    /** For moveItems: where the range lands. */
+    var newIndex: Int = 0
+}
+
+@InvokeArg
+class IndexArgs {
+    var index: Int = 0
+}
+
+@InvokeArg
+class RepeatArgs {
+    /** "normal" | "repeat-all" | "repeat-one", the desktop's queue modes. */
+    lateinit var mode: String
+}
+
+@InvokeArg
 class ControlArgs {
     lateinit var action: String
     var positionMs: Long? = null
@@ -79,6 +107,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
                     Player.EVENT_POSITION_DISCONTINUITY,
                     Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
                 )
             ) {
                 send(stateOf(player))
@@ -128,6 +157,14 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         o.put("album", item?.mediaMetadata?.albumTitle?.toString())
         o.put("positionMs", p.currentPosition)
         o.put("durationMs", if (p.duration == androidx.media3.common.C.TIME_UNSET) null else p.duration)
+        o.put(
+            "repeatMode",
+            when (p.repeatMode) {
+                Player.REPEAT_MODE_ALL -> "repeat-all"
+                Player.REPEAT_MODE_ONE -> "repeat-one"
+                else -> "normal"
+            },
+        )
         o.put("at", System.currentTimeMillis())
         return o
     }
@@ -184,21 +221,23 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private fun mediaItemOf(q: QueueItem): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(q.title)
+            .setArtist(q.artist)
+            .setAlbumTitle(q.album)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+        // Never the real URL: it carries the credential (see ArtworkUrls).
+        q.artworkUrl?.let { meta.setArtworkUri(ArtworkUrls.register(q.id, it)) }
+        q.durationMs?.let { meta.setDurationMs(it) }
+        return MediaItem.Builder().setMediaId(q.id).setUri(q.url).setMediaMetadata(meta.build()).build()
+    }
+
     @Command
     fun setQueue(invoke: Invoke) {
         val args = invoke.parseArgs(SetQueueArgs::class.java)
-        val items = args.items.map { q ->
-            val meta = MediaMetadata.Builder()
-                .setTitle(q.title)
-                .setArtist(q.artist)
-                .setAlbumTitle(q.album)
-                .setIsPlayable(true)
-                .setIsBrowsable(false)
-            // Never the real URL: it carries the credential (see ArtworkUrls).
-            q.artworkUrl?.let { meta.setArtworkUri(ArtworkUrls.register(q.id, it)) }
-            q.durationMs?.let { meta.setDurationMs(it) }
-            MediaItem.Builder().setMediaId(q.id).setUri(q.url).setMediaMetadata(meta.build()).build()
-        }
+        val items = args.items.map(::mediaItemOf)
         ArtworkUrls.retainOnly(args.items.map { it.id }.toSet())
         withController(invoke) { c ->
             if (items.isEmpty()) {
@@ -210,6 +249,94 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                 if (args.play) c.play()
             }
             invoke.resolve()
+        }
+    }
+
+    // Queue edits. None of them interrupts the track that is playing: Media3
+    // keeps the current item across insertions, removals and moves. Removing
+    // the current item moves on to the one after it.
+
+    @Command
+    fun addItems(invoke: Invoke) {
+        val args = invoke.parseArgs(AddItemsArgs::class.java)
+        val items = args.items.map(::mediaItemOf)
+        withController(invoke) { c ->
+            c.addMediaItems(args.index.coerceIn(0, c.mediaItemCount), items)
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun removeItems(invoke: Invoke) {
+        val args = invoke.parseArgs(RangeArgs::class.java)
+        withController(invoke) { c ->
+            if (args.from < 0 || args.to > c.mediaItemCount || args.from >= args.to) {
+                invoke.reject("removeItems: range ${args.from}..${args.to} is outside the queue (${c.mediaItemCount})")
+                return@withController
+            }
+            c.removeMediaItems(args.from, args.to)
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun moveItems(invoke: Invoke) {
+        val args = invoke.parseArgs(RangeArgs::class.java)
+        withController(invoke) { c ->
+            val n = c.mediaItemCount
+            if (args.from < 0 || args.to > n || args.from >= args.to || args.newIndex < 0 || args.newIndex > n - (args.to - args.from)) {
+                invoke.reject("moveItems: ${args.from}..${args.to} -> ${args.newIndex} is outside the queue ($n)")
+                return@withController
+            }
+            c.moveMediaItems(args.from, args.to, args.newIndex)
+            invoke.resolve()
+        }
+    }
+
+    /** Start the item at [IndexArgs.index] from its beginning. */
+    @Command
+    fun playAt(invoke: Invoke) {
+        val args = invoke.parseArgs(IndexArgs::class.java)
+        withController(invoke) { c ->
+            if (args.index < 0 || args.index >= c.mediaItemCount) {
+                invoke.reject("playAt: ${args.index} is outside the queue (${c.mediaItemCount})")
+                return@withController
+            }
+            c.seekTo(args.index, 0)
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            c.play()
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun setRepeatMode(invoke: Invoke) {
+        val args = invoke.parseArgs(RepeatArgs::class.java)
+        val mode = when (args.mode) {
+            "normal" -> Player.REPEAT_MODE_OFF
+            "repeat-all" -> Player.REPEAT_MODE_ALL
+            "repeat-one" -> Player.REPEAT_MODE_ONE
+            else -> {
+                invoke.reject("unknown queue mode: ${args.mode}")
+                return
+            }
+        }
+        withController(invoke) { c ->
+            c.repeatMode = mode
+            invoke.resolve()
+        }
+    }
+
+    /** The service's queue order (media ids), with the state, so the core can
+     *  check its copy against the authority. */
+    @Command
+    fun getQueue(invoke: Invoke) {
+        withController(invoke) { c ->
+            val ids = app.tauri.plugin.JSArray()
+            for (i in 0 until c.mediaItemCount) ids.put(c.getMediaItemAt(i).mediaId)
+            val o = stateOf(c)
+            o.put("ids", ids)
+            invoke.resolve(o)
         }
     }
 

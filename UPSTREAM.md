@@ -27,7 +27,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/error_chain.rs` | `src-tauri/src/error_chain.rs` | d0c97b9e | copied | 1 | Unchanged |
 | `src-tauri/src/sync.rs` | `src-tauri/src/sync.rs` | d0c97b9e | copied | 1 | Unchanged; `scanner::split_genres` from the local excerpt |
 | `src-tauri/src/placeholder_names.rs` | `src-tauri/src/placeholder_names.rs` | d0c97b9e | copied | 1 | Unchanged |
-| `src-tauri/src/models.rs` | `src-tauri/src/models.rs` | d0c97b9e | copied | 1 | Cut `ScanProgress::from_step` and `test_scan_mode_serializes_lowercase` (folder-scan steps). Local-scan types otherwise kept for now |
+| `src-tauri/src/models.rs` | `src-tauri/src/models.rs` | d0c97b9e | diverged | 1 | Cut `ScanProgress::from_step` and `test_scan_mode_serializes_lowercase` (folder-scan steps). Local-scan types otherwise kept for now. `MainPlaylistState` gains `position_ms` (defaulted), so a restart resumes inside the track |
 | `src-tauri/src/db/mod.rs` | `src-tauri/src/db/mod.rs` | d0c97b9e | copied | 1 | Module list trimmed to the copied modules. Schema, migrations and the `image_providers` seed kept whole, so later modules drop in unchanged. `timing` and `image_provider` are local copies |
 | `src-tauri/src/db/tracks.rs` | `src-tauri/src/db/tracks.rs` | d0c97b9e | copied | 1 | Unchanged |
 | `src-tauri/src/db/albums.rs` | `src-tauri/src/db/albums.rs` | d0c97b9e | copied | 1 | Unchanged |
@@ -44,7 +44,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/db/mixes.rs` | `src-tauri/src/db/mixes.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/db/auto_playlists.rs` | `src-tauri/src/db/auto_playlists.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/db/playlists.rs` | `src-tauri/src/db/playlists.rs` | d0c97b9e | planned | 2 | |
-| `src-tauri/src/main_playlist.rs` | `src-tauri/src/main_playlist.rs` | d0c97b9e | planned | 2 | Cut `video_frames`, image-provider calls |
+| `src-tauri/src/main_playlist.rs` | `src-tauri/src/main_playlist.rs` | d0c97b9e | copied | 2 | Only `write`, `read` (returns manifest and state, no thumbs), `ensure_dirs`, `atomic_write`, `read_json`. Cut the cover and thumbnail cache (`set_cover`, `set_thumb*`, `remove_thumb`, `existing_thumbs`, `gc`, `track_paths`, `clear`): art comes through the `vibo-art` scheme. Own tests |
 | `src-tauri/src/db/plugin_storage.rs` | `src-tauri/src/db/plugin_storage.rs` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/db/providers.rs` | `src-tauri/src/db/providers.rs` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/plugin_worker.rs` | `src-tauri/src/plugin_worker.rs` | d0c97b9e | planned | 3 | Worker CSP + `NetworkScope` redirect check |
@@ -65,7 +65,8 @@ Not copied: `db/control_query.rs`, `db/publish_servers.rs`, `db/image_failures.r
 | `src/utils/radioOptions.ts` | `src/utils/radioOptions.ts` | d0c97b9e | planned | 2 | |
 | `src/utils/scrobblers.ts` | `src/utils/scrobblers.ts` | d0c97b9e | planned | 2 | |
 | `src/utils.ts` (`shouldScrobble` only) | Kotlin player service | d0c97b9e | planned | 1 | Ported to Kotlin; keep the rule identical |
-| `src/hooks/useQueue.ts` | `src/queue/` | d0c97b9e | planned | 2 | Logic only, rewritten as a store |
+| `src/hooks/useQueue.ts` | `src/queue/rules.ts`, `src-tauri/src/queue.rs` | d0c97b9e | diverged | 2 | Rules only: play-next position, repeat cycle, shuffle with the current first, index shifts on remove and move. The service holds the whole queue and is the authority; the core mirrors it (`queue.rs`) and the webview renders the mirror. Plugin tracks, loading plays, thumbs, play sessions and history are not ported |
+| `src/queueNav.ts` | `src/queue/queueNav.ts` | d0c97b9e | copied | 2 | Unchanged; test copied (`src/__tests__/queueNav.test.ts`) |
 | `src/pluginWorker/host.ts` | `src/pluginWorker/host.ts` | d0c97b9e | planned | 3 | |
 | `src/pluginWorker/runtime.ts` | `src/pluginWorker/runtime.ts` | d0c97b9e | planned | 3 | |
 | `src/pluginWorker/rpc.ts` | `src/pluginWorker/rpc.ts` | d0c97b9e | planned | 3 | |

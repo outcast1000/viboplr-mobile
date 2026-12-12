@@ -33,8 +33,6 @@ export const browseArtists = (offset = 0, limit = 500) => invoke<Artist[]>("brow
 export const browseAlbums = (artistId: number | null, offset = 0, limit = 500) =>
   invoke<Album[]>("browse_albums", { artistId, offset, limit });
 export const albumTracks = (albumId: number) => invoke<Track[]>("album_tracks", { albumId });
-export const playTracks = (trackIds: number[], startIndex: number) =>
-  invoke<void>("play_tracks", { trackIds, startIndex });
 
 export function formatDuration(secs: number | null | undefined): string {
   if (secs == null || !Number.isFinite(secs) || secs <= 0) return "";

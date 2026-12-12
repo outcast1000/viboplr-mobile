@@ -838,6 +838,10 @@ pub struct MainPlaylistState {
     pub queue_index: i32,
     // "normal" | "repeat-all" | "repeat-one"; anything else reads as "normal" (frontend).
     pub queue_mode: String,
+    /// Mobile only: where in the current track playback was, so a restart
+    /// resumes there. Defaulted so a state without it reads as the start.
+    #[serde(default)]
+    pub position_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

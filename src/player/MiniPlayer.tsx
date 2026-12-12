@@ -1,46 +1,59 @@
-import { useState } from "react";
+import { useRef } from "react";
 import { formatDuration } from "../library/api";
-import { playerControl, usePlayer } from "./usePlayer";
+import { Art } from "./Art";
+import { usePlayback } from "./PlayerContext";
 
-export function MiniPlayer() {
-  const { state, positionMs, error, clearError } = usePlayer();
-  const [controlError, setControlError] = useState<string | null>(null);
-  if (!state || state.count === 0) return null;
+/** Above the tabs while there is a queue. Tap opens Now Playing; a swipe left
+ *  or right skips (design doc, Touch rules). */
+export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
+  const p = usePlayback();
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
+  if (!p.current) return null;
 
-  const act = (action: string) => {
-    setControlError(null);
-    clearError();
-    playerControl(action).catch((e) => setControlError(String(e)));
-  };
-  const duration = state.durationMs ?? 0;
-  const pct = duration > 0 ? Math.min(100, (positionMs / duration) * 100) : 0;
-  const loading = state.status === "buffering" && state.playWhenReady;
-  // After the last track the service keeps playWhenReady; offer Play (it starts over).
-  const showPause = state.playWhenReady && state.status !== "ended";
+  const pct = p.durationMs > 0 ? Math.min(100, (p.positionMs / p.durationMs) * 100) : 0;
+  const detail = p.loading
+    ? "Loading…"
+    : [p.current.artist, `${formatDuration(p.positionMs / 1000) || "0:00"} / ${formatDuration(p.durationMs / 1000)}`]
+        .filter(Boolean)
+        .join(" · ");
 
   return (
     <footer className="mini">
       <div className="mini-bar" style={{ width: `${pct}%` }} />
       <div className="mini-body">
-        <div className="mini-text">
-          <strong>{state.title ?? "Unknown track"}</strong>
-          <span className="hint">
-            {loading ? "Loading…" : [state.artist, `${formatDuration(positionMs / 1000) || "0:00"} / ${formatDuration(duration / 1000)}`].filter(Boolean).join(" · ")}
+        <button
+          className="mini-open"
+          onClick={() => {
+            // A swipe isn't a tap.
+            if (swiped.current) swiped.current = false;
+            else onOpen();
+          }}
+          onPointerDown={(e) => (start.current = { x: e.clientX, y: e.clientY })}
+          onPointerUp={(e) => {
+            const s = start.current;
+            start.current = null;
+            if (!s) return;
+            const dx = e.clientX - s.x;
+            if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(e.clientY - s.y)) {
+              swiped.current = true;
+              void p.control(dx < 0 ? "next" : "previous");
+            }
+          }}
+        >
+          <Art trackId={p.current.trackId} px={128} className="mini-art" />
+          <span className="mini-text">
+            <strong>{p.current.title}</strong>
+            <span className="hint">{detail}</span>
           </span>
-        </div>
-        <button className="secondary icon" aria-label="Previous" onClick={() => act("previous")}>
-          ⏮
         </button>
-        <button className="icon" aria-label={showPause ? "Pause" : "Play"} onClick={() => act("toggle")}>
-          {showPause ? "⏸" : "▶"}
+        <button className="icon" aria-label={p.playingIntent ? "Pause" : "Play"} onClick={() => void p.control("toggle")}>
+          {p.playingIntent ? "⏸" : "▶"}
         </button>
-        <button className="secondary icon" aria-label="Next" onClick={() => act("next")}>
+        <button className="secondary icon" aria-label="Next" onClick={() => void p.control("next")}>
           ⏭
         </button>
       </div>
-      {(error || controlError) && (
-        <p className="error mini-error">{controlError ?? `Couldn't play a track (${error?.message}); skipped it.`}</p>
-      )}
     </footer>
   );
 }

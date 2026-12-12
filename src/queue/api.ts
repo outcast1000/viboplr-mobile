@@ -1,0 +1,23 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { QueueMode, QueueView } from "./types";
+
+export const queueGet = () => invoke<QueueView>("queue_get");
+export const queuePlay = (trackIds: number[], startIndex: number) =>
+  invoke<{ view: QueueView; leftOut: number }>("queue_play", { trackIds, startIndex });
+export const queueInsert = (trackIds: number[], position?: number) =>
+  invoke<QueueView>("queue_insert", { trackIds, position: position ?? null });
+export const queueRemove = (keys: string[]) => invoke<QueueView>("queue_remove", { keys });
+export const queueMove = (from: number, to: number) => invoke<QueueView>("queue_move", { from, to });
+export const queuePlayAt = (key: string) => invoke<void>("queue_play_at", { key });
+export const queueSetMode = (mode: QueueMode) => invoke<QueueView>("queue_set_mode", { mode });
+export const queueRandomize = (order: number[]) => invoke<QueueView>("queue_randomize", { order });
+export const playerControl = (action: string, positionMs?: number) =>
+  invoke<void>("player_control", { action, positionMs: positionMs ?? null });
+
+/** A cover through the core's `vibo-art` scheme (art.rs): the server's own
+ *  URL carries the credential and never reaches the webview. Android and
+ *  Windows webviews spell a custom scheme as `http://<scheme>.localhost`. */
+export function artUrl(trackId: number, px: 128 | 512 | 1024): string {
+  const path = `track/${trackId}/${px}`;
+  return /Android|Windows/.test(navigator.userAgent) ? `http://vibo-art.localhost/${path}` : `vibo-art://localhost/${path}`;
+}

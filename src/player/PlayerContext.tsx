@@ -1,0 +1,197 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  playerControl,
+  queueGet,
+  queueInsert,
+  queueMove,
+  queuePlay,
+  queuePlayAt,
+  queueRandomize,
+  queueRemove,
+  queueSetMode,
+} from "../queue/api";
+import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
+import type { QueueEntry, QueueView } from "../queue/types";
+
+/** The playback service's state (`player-event` of type "state"). */
+export interface PlayerState {
+  status: "idle" | "buffering" | "ready" | "ended";
+  playing: boolean;
+  playWhenReady: boolean;
+  index: number;
+  count: number;
+  mediaId: string | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  positionMs: number;
+  durationMs: number | null;
+  repeatMode: string;
+  /** Wall-clock ms when the service read `positionMs`. */
+  at: number;
+}
+
+interface PlayerError {
+  code: string;
+  message: string;
+  mediaId: string | null;
+}
+
+/** A message for the user: a failure, or something they should know. */
+export interface Notice {
+  kind: "error" | "info";
+  text: string;
+}
+
+const EMPTY: QueueView = { entries: [], index: -1, mode: "normal", positionMs: 0, inService: false };
+
+interface Playback {
+  state: PlayerState | null;
+  queue: QueueView;
+  currentIndex: number;
+  current: QueueEntry | null;
+  positionMs: number;
+  durationMs: number;
+  /** Shows Pause (playing or about to); false shows Play. */
+  playingIntent: boolean;
+  loading: boolean;
+  notice: Notice | null;
+  clearNotice: () => void;
+  play: (trackIds: number[], startIndex: number) => Promise<void>;
+  playNext: (trackIds: number[]) => Promise<void>;
+  addToQueue: (trackIds: number[]) => Promise<void>;
+  remove: (keys: string[]) => Promise<void>;
+  move: (from: number, to: number) => Promise<void>;
+  playAt: (key: string) => Promise<void>;
+  cycleMode: () => Promise<void>;
+  shuffle: () => Promise<void>;
+  control: (action: string, positionMs?: number) => Promise<void>;
+}
+
+const Ctx = createContext<Playback | null>(null);
+
+/** The service owns playback; this follows it. On start and whenever the
+ *  webview comes back to the foreground it reads the service's state and the
+ *  queue again: events sent while the webview was paused are missed. */
+export function PlayerProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<PlayerState | null>(null);
+  const [queue, setQueue] = useState<QueueView>(EMPTY);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const catchUp = () => {
+      queueGet()
+        .then(setQueue)
+        .catch((e) => console.error("queue_get failed", e));
+      invoke<PlayerState>("player_state")
+        .then(setState)
+        .catch((e) => console.error("player_state failed", e));
+    };
+    catchUp();
+    const offPlayer = listen<(PlayerState & { type: "state" }) | (PlayerError & { type: "error" })>("player-event", (e) => {
+      if (e.payload.type === "state") {
+        setState(e.payload);
+      } else {
+        console.error("playback error", e.payload);
+        setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
+      }
+    });
+    const offQueue = listen<QueueView>("queue-changed", (e) => setQueue(e.payload));
+    const onVisible = () => document.visibilityState === "visible" && catchUp();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      for (const off of [offPlayer, offQueue]) off.then((f) => f()).catch((e) => console.error("unlisten failed", e));
+    };
+  }, []);
+
+  // Confirmations ("Plays next") fade on their own; errors stay until dismissed.
+  useEffect(() => {
+    if (notice?.kind !== "info") return;
+    const id = window.setTimeout(() => setNotice((n) => (n === notice ? null : n)), 3000);
+    return () => window.clearTimeout(id);
+  }, [notice]);
+
+  // Position ticks only while playing and visible; computed from the last report.
+  useEffect(() => {
+    if (!state?.playing) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state?.playing]);
+
+  const currentIndex = currentIndexOf(queue, state);
+  const current = currentIndex >= 0 ? queue.entries[currentIndex] : null;
+  const live = queue.inService && !!state && state.count > 0;
+  const positionMs = live && state
+    ? state.positionMs + (state.playing ? Math.max(0, now - state.at) : 0)
+    : queue.positionMs;
+  const durationMs = (live ? state?.durationMs : null) ?? (current?.durationSecs ?? 0) * 1000;
+  const playingIntent = live && !!state && state.playWhenReady && state.status !== "ended";
+  const loading = live && !!state && state.status === "buffering" && state.playWhenReady;
+
+  /** Runs an action; a failure becomes a visible notice (feedback rule). */
+  const run = useCallback(async (what: string, f: () => Promise<unknown>) => {
+    setNotice(null);
+    try {
+      await f();
+    } catch (e) {
+      console.error(`${what} failed`, e);
+      setNotice({ kind: "error", text: String(e) });
+    }
+  }, []);
+
+  const value = useMemo<Playback>(() => {
+    const apply = (v: QueueView) => setQueue(v);
+    return {
+      state,
+      queue,
+      currentIndex,
+      current,
+      positionMs: Math.min(positionMs, durationMs || positionMs),
+      durationMs,
+      playingIntent,
+      loading,
+      notice,
+      clearNotice: () => setNotice(null),
+      play: (ids, start) =>
+        run("queue_play", async () => {
+          const r = await queuePlay(ids, start);
+          apply(r.view);
+          if (r.leftOut > 0) {
+            setNotice({ kind: "info", text: `The queue holds ${r.view.entries.length} tracks; ${r.leftOut} were left out.` });
+          }
+        }),
+      playNext: (ids) =>
+        run("queue_insert", async () => {
+          apply(await queueInsert(ids, playNextPosition(currentIndex)));
+          setNotice({ kind: "info", text: ids.length === 1 ? "Plays next" : `${ids.length} tracks play next` });
+        }),
+      addToQueue: (ids) =>
+        run("queue_insert", async () => {
+          apply(await queueInsert(ids));
+          setNotice({ kind: "info", text: ids.length === 1 ? "Added to the queue" : `${ids.length} tracks added to the queue` });
+        }),
+      remove: (keys) => run("queue_remove", async () => apply(await queueRemove(keys))),
+      move: (from, to) => run("queue_move", async () => apply(await queueMove(from, to))),
+      playAt: (key) => run("queue_play_at", () => queuePlayAt(key)),
+      cycleMode: () => run("queue_set_mode", async () => apply(await queueSetMode(nextMode(queue.mode)))),
+      shuffle: () =>
+        run("queue_randomize", async () => {
+          const order = shuffledOrder(queue.entries.length, currentIndex);
+          if (order) apply(await queueRandomize(order));
+        }),
+      control: (action, pos) => run(`player_control ${action}`, () => playerControl(action, pos)),
+    };
+  }, [state, queue, currentIndex, current, positionMs, durationMs, playingIntent, loading, notice, run]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function usePlayback(): Playback {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("usePlayback outside PlayerProvider");
+  return v;
+}
