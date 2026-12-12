@@ -89,12 +89,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       invoke<PlayerState>("player_state")
         .then(setState)
         .catch((e) => console.error("player_state failed", e));
+      // Plays that counted while the webview was paused go into the history.
+      invoke<number>("plays_drain").catch((e) => console.error("plays_drain failed", e));
     };
     catchUp();
-    const offPlayer = listen<(PlayerState & { type: "state" }) | (PlayerError & { type: "error" })>("player-event", (e) => {
+    const offPlayer = listen<(PlayerState & { type: "state" }) | (PlayerError & { type: "error" }) | { type: "played" }>("player-event", (e) => {
       if (e.payload.type === "state") {
         setState(e.payload);
-      } else {
+      } else if (e.payload.type === "error") {
         console.error("playback error", e.payload);
         setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
       }

@@ -12,6 +12,7 @@ mod main_playlist;
 pub mod media_server;
 pub mod models;
 pub mod placeholder_names;
+mod plays;
 mod queue;
 pub mod scanner;
 pub mod server_detect;
@@ -101,6 +102,7 @@ pub fn run() {
             let restored = queue::restore(app.handle());
             app.manage(queue::QueueState(Mutex::new(restored)));
             queue::follow_player(app.handle());
+            plays::follow(app.handle());
             servers::sync_stale_servers(app.handle(), &db);
             Ok(())
         })
@@ -127,6 +129,7 @@ pub fn run() {
             queue::queue_randomize,
             queue::player_control,
             queue::player_state,
+            plays::plays_drain,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

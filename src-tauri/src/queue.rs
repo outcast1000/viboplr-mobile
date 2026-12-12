@@ -23,7 +23,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime};
-use tauri_plugin_vibo_player::{PlayerExt, QueueItem, PLAYER_EVENT};
+use tauri_plugin_vibo_player::{PlayReport, PlayerExt, QueueItem, PLAYER_EVENT};
 
 use crate::models::{BundleManifest, BundleTrack, MainPlaylistState, MixtapeType, Track};
 use crate::servers::ServerClient;
@@ -247,6 +247,31 @@ pub fn remote_id(track: &Track) -> Result<&str, String> {
         .ok_or_else(|| format!("track {} has no server id in its path", track.id))
 }
 
+/// The request that tells the server a play counted: Subsonic's `scrobble`
+/// (a 200 with `"status":"failed"` is a refusal), Jellyfin's "played" with
+/// the pre-10.9 route as its fallback. The service sends it (PlayReporter).
+pub fn play_report(remote_id: &str, client: &ServerClient) -> PlayReport {
+    match client {
+        ServerClient::Subsonic(c) => PlayReport {
+            method: "GET",
+            url: c.scrobble_url(remote_id),
+            headers: HashMap::new(),
+            fallback_url: None,
+            fail_if_body_contains: Some("\"status\":\"failed\"".into()),
+        },
+        ServerClient::Jellyfin(c) => {
+            let (url, fallback, auth) = c.played_request(remote_id);
+            PlayReport {
+                method: "POST",
+                url,
+                headers: HashMap::from([("Authorization".to_string(), auth)]),
+                fallback_url: Some(fallback),
+                fail_if_body_contains: None,
+            }
+        }
+    }
+}
+
 fn queue_item(key: &str, track: &Track, client: &ServerClient) -> Result<QueueItem, String> {
     let id = remote_id(track)?;
     let (url, artwork_url) = match client {
@@ -257,6 +282,8 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient) -> Result<QueueIt
     };
     Ok(QueueItem {
         id: key.to_string(),
+        track_id: track.id,
+        report: Some(play_report(id, client)),
         url,
         title: track.title.clone(),
         artist: track.artist_name.clone(),
@@ -781,5 +808,26 @@ mod tests {
         let b = m.mint_key();
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn subsonic_reports_a_counted_play_with_its_start_time() {
+        let c = crate::subsonic::SubsonicClient::from_stored("https://music.example/", "ann", "tok", Some("salt"), "token");
+        let r = play_report("so ng", &ServerClient::Subsonic(c));
+        assert_eq!(r.method, "GET");
+        assert!(r.url.starts_with("https://music.example/rest/scrobble.view?u=ann&t=tok&s=salt&"), "{}", r.url);
+        assert!(r.url.ends_with("&id=so%20ng&submission=true&time={startedAtMs}"), "{}", r.url);
+        assert_eq!(r.fail_if_body_contains.as_deref(), Some("\"status\":\"failed\""));
+        assert_eq!(r.fallback_url, None);
+    }
+
+    #[test]
+    fn jellyfin_marks_the_item_played_with_the_older_route_as_fallback() {
+        let c = crate::jellyfin::JellyfinClient::from_stored("https://jf.example", "secret", "u1");
+        let r = play_report("item1", &ServerClient::Jellyfin(c));
+        assert_eq!(r.method, "POST");
+        assert_eq!(r.url, "https://jf.example/UserPlayedItems/item1?userId=u1&datePlayed={startedAtIso}");
+        assert_eq!(r.fallback_url.as_deref(), Some("https://jf.example/Users/u1/PlayedItems/item1?datePlayed={startedAtIso}"));
+        assert!(r.headers["Authorization"].contains("Token=\"secret\""));
     }
 }

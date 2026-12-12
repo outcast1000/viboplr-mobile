@@ -34,4 +34,5 @@ dependencies {
     // DataSourceBitmapLoader, wrapped by ArtworkLoader.
     implementation("androidx.media3:media3-datasource:$media3")
     implementation(project(":tauri-android"))
+    testImplementation("junit:junit:4.13.2")
 }

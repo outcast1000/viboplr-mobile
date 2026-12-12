@@ -21,9 +21,22 @@ import app.tauri.plugin.Plugin
 import java.util.concurrent.Executor
 
 @InvokeArg
+class ReportArg {
+    var method: String = "GET"
+    lateinit var url: String
+    var headers: Map<String, String> = emptyMap()
+    var fallbackUrl: String? = null
+    var failIfBodyContains: String? = null
+}
+
+@InvokeArg
 class QueueItem {
     lateinit var id: String
     lateinit var url: String
+    /** The library track: what a counted play is recorded against. */
+    var trackId: Long = 0
+    /** How to tell the server the play counted; none when it isn't reported. */
+    var report: ReportArg? = null
     var title: String = ""
     var artist: String? = null
     var album: String? = null
@@ -74,6 +87,11 @@ class ControlArgs {
 }
 
 @InvokeArg
+class RemoveJournalArgs {
+    var ids: Array<String> = emptyArray()
+}
+
+@InvokeArg
 class EventChannelArgs {
     lateinit var channel: Channel
 }
@@ -97,6 +115,18 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     private var connecting = false
     private val waiting = mutableListOf<Pair<(MediaController) -> Unit, (String) -> Unit>>()
     private var events: Channel? = null
+
+    /** A play counted: the core drains the journal while the app runs. */
+    private val journalListener: () -> Unit = {
+        val ev = JSObject()
+        ev.put("type", "played")
+        main.post { send(ev) }
+    }
+
+    init {
+        PlayJournal.init(activity)
+        PlayJournal.addListener(journalListener)
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, ev: Player.Events) {
@@ -231,6 +261,10 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         // Never the real URL: it carries the credential (see ArtworkUrls).
         q.artworkUrl?.let { meta.setArtworkUri(ArtworkUrls.register(q.id, it)) }
         q.durationMs?.let { meta.setDurationMs(it) }
+        PlayInfos.register(
+            q.id,
+            PlayInfo(q.trackId, q.report?.let { ReportSpec(it.method, it.url, it.headers, it.fallbackUrl, it.failIfBodyContains) }),
+        )
         return MediaItem.Builder().setMediaId(q.id).setUri(q.url).setMediaMetadata(meta.build()).build()
     }
 
@@ -239,6 +273,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(SetQueueArgs::class.java)
         val items = args.items.map(::mediaItemOf)
         ArtworkUrls.retainOnly(args.items.map { it.id }.toSet())
+        PlayInfos.retainOnly(args.items.map { it.id }.toSet())
         withController(invoke) { c ->
             if (items.isEmpty()) {
                 c.stop()
@@ -373,12 +408,29 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         c.play()
     }
 
+    /** Counted plays not yet recorded by the core, oldest first. */
+    @Command
+    fun readJournal(invoke: Invoke) {
+        val o = JSObject()
+        o.put("plays", PlayJournal.read())
+        invoke.resolve(o)
+    }
+
+    /** The core recorded these plays: drop them from the journal. */
+    @Command
+    fun removeJournal(invoke: Invoke) {
+        val args = invoke.parseArgs(RemoveJournalArgs::class.java)
+        PlayJournal.remove(args.ids.toSet())
+        invoke.resolve()
+    }
+
     @Command
     fun getState(invoke: Invoke) {
         withController(invoke) { c -> invoke.resolve(stateOf(c)) }
     }
 
     override fun onDestroy() {
+        PlayJournal.removeListener(journalListener)
         // The service keeps playing; only this activity's connection goes.
         main.post {
             controller?.removeListener(listener)

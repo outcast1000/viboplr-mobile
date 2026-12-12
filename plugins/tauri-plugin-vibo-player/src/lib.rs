@@ -12,19 +12,60 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 
 /// The app event every player state change and error is emitted as.
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
-/// title, artist, album, positionMs, durationMs, repeatMode, at}` or
-/// `{"type":"error", code, message, index, mediaId}`.
+/// title, artist, album, positionMs, durationMs, repeatMode, at}`,
+/// `{"type":"error", code, message, index, mediaId}`, or `{"type":"played"}`
+/// when a play counted and went into the journal ([`Player::read_journal`]).
 pub const PLAYER_EVENT: &str = "player-event";
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "com.alex.viboplr.player";
 
+/// The request that marks a play on the server, sent by the service when the
+/// play counts. `{startedAtMs}` / `{startedAtIso}` in the URLs become the
+/// play's start. **Carries the credential**: never log it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayReport {
+    /// `GET` or `POST` (a POST goes with an empty body).
+    pub method: &'static str,
+    pub url: String,
+    pub headers: std::collections::HashMap<String, String>,
+    /// Tried when `url` answers 404 (an older server's route).
+    pub fallback_url: Option<String>,
+    /// A 2xx whose body contains this is a refusal.
+    pub fail_if_body_contains: Option<String>,
+}
+
+/// One counted play from the service's journal.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalPlay {
+    pub id: String,
+    pub track_id: Option<i64>,
+    #[serde(default)]
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub listened_ms: u64,
+    /// Wall-clock ms when the play started.
+    pub started_at: i64,
+    /// Wall-clock ms when it counted.
+    pub counted_at: i64,
+}
+
 /// One entry handed to the service.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueItem {
-    /// Our track id, as a string (Media3's media id).
+    /// The queue entry's key (Media3's media id).
     pub id: String,
+    /// The library track it plays.
+    pub track_id: i64,
+    /// How the service tells the server the play counted; `None` sends nothing.
+    pub report: Option<PlayReport>,
     /// The stream URL. **Carries the credential**: never log it.
     pub url: String,
     pub title: String,
@@ -109,6 +150,17 @@ impl<R: Runtime> Player<R> {
     /// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, or `seek` (with `position_ms`).
     pub fn control(&self, action: &str, position_ms: Option<u64>) -> Result<(), String> {
         self.call("control", serde_json::json!({ "action": action, "positionMs": position_ms })).map(|_| ())
+    }
+
+    /// Counted plays the core hasn't recorded yet, oldest first.
+    pub fn read_journal(&self) -> Result<Vec<JournalPlay>, String> {
+        let v = self.call("readJournal", serde_json::json!({}))?;
+        serde_json::from_value(v["plays"].clone()).map_err(|e| format!("player: unreadable journal: {e}"))
+    }
+
+    /// Drop recorded plays from the journal.
+    pub fn remove_journal(&self, ids: &[String]) -> Result<(), String> {
+        self.call("removeJournal", serde_json::json!({ "ids": ids })).map(|_| ())
     }
 
     /// The service's current state (the `state` event's payload).

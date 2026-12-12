@@ -2,9 +2,13 @@ package com.alex.viboplr.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,9 +28,48 @@ class PlaybackService : MediaSessionService() {
     }
 
     private var session: MediaSession? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var reporter: PlayReporter? = null
+
+    /**
+     * Counts plays by real listening time (design doc, Playback > Scrobbling):
+     * a counted play goes into the journal and its report to the server, both
+     * from here, so neither waits for the webview.
+     */
+    private val counter = PlayCounter { play -> onCounted(play) }
+    private val countCheck = Runnable { checkCount() }
+
+    private fun onCounted(play: CountedPlay) {
+        val item = currentItemWith(play.mediaId)
+        val meta = item?.mediaMetadata
+        val title = meta?.title?.toString() ?: ""
+        val info = PlayInfos.get(play.mediaId)
+        PlayJournal.append(play, info, title, meta?.artist?.toString(), meta?.albumTitle?.toString())
+        info?.report?.let { reporter?.report(it, play.startedAtMs, title) }
+    }
+
+    private fun currentItemWith(mediaId: String): MediaItem? =
+        session?.player?.currentMediaItem?.takeIf { it.mediaId == mediaId }
+
+    /** Re-arm the timer for when the current play will count. */
+    private fun checkCount() {
+        main.removeCallbacks(countCheck)
+        val player = session?.player ?: return
+        if (player.duration != C.TIME_UNSET) counter.setDuration(player.duration)
+        val wait = counter.check(SystemClock.elapsedRealtime(), System.currentTimeMillis()) ?: return
+        // A little past the threshold, so the check lands on the far side of it.
+        main.postDelayed(countCheck, wait + 250)
+    }
+
+    private fun beginCount(item: MediaItem?) {
+        counter.begin(item?.mediaId, item?.mediaMetadata?.durationMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        checkCount()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        PlayJournal.init(this)
+        reporter = PlayReporter(this).also { it.start() }
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -47,6 +90,25 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) skipsInARow = 0
+                counter.playing(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+                checkCount()
+            }
+
+            /** Each new item, and each repeat of one, is a new play. A queue
+             *  edit that keeps the current item is not. */
+            private var countedId: String? = null
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val id = mediaItem?.mediaId
+                if (id != countedId || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    countedId = id
+                    beginCount(mediaItem)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // The duration is known once the item is ready.
+                if (playbackState == Player.STATE_READY) checkCount()
             }
 
             // A track that can't be played is skipped (design doc, Playback >
@@ -86,6 +148,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(countCheck)
+        reporter?.stop()
+        reporter = null
         session?.run {
             player.release()
             release()

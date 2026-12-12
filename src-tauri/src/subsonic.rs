@@ -415,6 +415,13 @@ impl SubsonicClient {
         Ok(())
     }
 
+    /// Mobile: the URL `scrobble` would call for a counted play, for the
+    /// playback service to send itself (design doc, Playback). `time` is left
+    /// as `{startedAtMs}` for the service to fill in. **Carries the credential.**
+    pub fn scrobble_url(&self, song_id: &str) -> String {
+        self.api_url(&format!("scrobble.view&id={}&submission=true&time={{startedAtMs}}", urlencoding::encode(song_id)))
+    }
+
     pub fn stream_url(&self, track_id: &str) -> String {
         format!("{}/rest/stream.view?id={}&{}", self.base_url, track_id, self.auth_params)
     }

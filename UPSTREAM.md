@@ -19,8 +19,8 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 
 | Desktop path | Mobile path | Commit | Status | Milestone | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `src-tauri/src/subsonic.rs` | `src-tauri/src/subsonic.rs` | d0c97b9e | copied | 1 | Unchanged |
-| `src-tauri/src/jellyfin.rs` | `src-tauri/src/jellyfin.rs` | d0c97b9e | copied | 1 | Cut `trickplay_tiles` and the `Trickplay` set (video seek thumbnails; needs `image`) with its test; dropped `test_the_learnt_type_is_saved_on_the_collection` (needs `commands::jellyfin_client_for`). `scanner` calls go to the local excerpt |
+| `src-tauri/src/subsonic.rs` | `src-tauri/src/subsonic.rs` | d0c97b9e | diverged | 1 | Adds `scrobble_url` (milestone 2): the URL `scrobble` calls for a counted play, with `time={startedAtMs}`, for the playback service to send itself |
+| `src-tauri/src/jellyfin.rs` | `src-tauri/src/jellyfin.rs` | d0c97b9e | diverged | 1 | Cut `trickplay_tiles` and the `Trickplay` set (video seek thumbnails; needs `image`) with its test; dropped `test_the_learnt_type_is_saved_on_the_collection` (needs `commands::jellyfin_client_for`). `scanner` calls go to the local excerpt. Adds `played_request` (milestone 2): the URL, older-route fallback and Authorization header `mark_played` uses, with `datePlayed={startedAtIso}`, for the playback service to send itself |
 | `src-tauri/src/media_server.rs` | `src-tauri/src/media_server.rs` | d0c97b9e | copied | 1 | Unchanged |
 | `src-tauri/src/server_detect.rs` | `src-tauri/src/server_detect.rs` | d0c97b9e | copied | 1 | Unchanged |
 | `src-tauri/src/user_url.rs` | `src-tauri/src/user_url.rs` | d0c97b9e | copied | 1 | Unchanged |

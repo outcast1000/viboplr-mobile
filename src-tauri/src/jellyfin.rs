@@ -1066,6 +1066,20 @@ impl JellyfinClient {
         Ok(())
     }
 
+    /// Mobile: the request `mark_played` sends — its URL, the older route's,
+    /// and the Authorization header — for the playback service to send itself
+    /// (design doc, Playback). `datePlayed` is left as `{startedAtIso}` for the
+    /// service to fill in. **Carries the credential.**
+    pub fn played_request(&self, item_id: &str) -> (String, String, String) {
+        let id = urlencoding::encode(item_id);
+        let user = urlencoding::encode(&self.user_id);
+        (
+            format!("{}/UserPlayedItems/{}?userId={}&datePlayed={{startedAtIso}}", self.base_url, id, user),
+            format!("{}/Users/{}/PlayedItems/{}?datePlayed={{startedAtIso}}", self.base_url, user, id),
+            auth_header(Some(&self.token), None),
+        )
+    }
+
     /// End this token's session on the server (`POST /Sessions/Logout`), so a
     /// token Vibo no longer uses doesn't stay valid in the user's device list.
     /// Best-effort: a failure is logged, never returned.
