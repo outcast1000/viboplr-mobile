@@ -3,7 +3,7 @@
 
 /// Runs blocking work (the server clients are blocking reqwest) off the async
 /// runtime's threads.
-async fn run_blocking<T: Send + 'static>(
+pub(crate) async fn run_blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| {

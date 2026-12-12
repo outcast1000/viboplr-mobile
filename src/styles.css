@@ -1,6 +1,10 @@
 :root {
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --accent: #6c4cf1;
+  --danger: #d33;
+  --muted: color-mix(in srgb, currentColor 60%, transparent);
+  --line: color-mix(in srgb, currentColor 15%, transparent);
 }
 body {
   margin: 0;
@@ -8,23 +12,96 @@ body {
     env(safe-area-inset-left);
 }
 .app {
-  padding: 24px 16px;
+  padding: 16px;
+}
+h1 {
+  margin: 8px 0 16px;
+}
+h2 {
+  margin: 0 0 8px;
+}
+.hint {
+  color: var(--muted);
+  font-size: 14px;
 }
 .error {
-  color: #d33;
+  color: var(--danger);
 }
-.detect {
+ul {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0;
+}
+.server {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.server-head {
   display: flex;
+  justify-content: space-between;
   gap: 8px;
-  margin-top: 24px;
 }
-.detect input {
-  flex: 1;
-  min-width: 0;
+.kind {
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.sync {
+  display: grid;
+  gap: 4px;
+}
+.sync progress {
+  width: 100%;
+}
+label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+input {
   font-size: 16px;
   padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
 }
-.detect button {
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.actions span {
+  flex-basis: 100%;
+}
+button {
   font-size: 16px;
-  padding: 10px 16px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: none;
+  background: var(--accent);
+  color: white;
+}
+button.secondary {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line);
+}
+button.danger {
+  background: var(--danger);
+}
+button:disabled {
+  opacity: 0.5;
+}
+button.add {
+  width: 100%;
+}
+.found {
+  font-weight: 600;
 }

@@ -11,21 +11,25 @@ pub mod models;
 pub mod placeholder_names;
 pub mod scanner;
 pub mod server_detect;
+mod servers;
 pub mod subsonic;
 pub mod sync;
 pub mod timing;
 pub mod user_url;
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::Manager;
 
 use db::Database;
 
-/// Shared app state: the one database, opened at startup.
+/// Shared app state: the one database, opened at startup, and which servers
+/// are syncing right now.
 pub struct AppState {
     pub db: Arc<Database>,
+    pub syncing: Mutex<HashSet<i64>>,
 }
 
 #[derive(Serialize)]
@@ -67,6 +71,7 @@ pub fn run() {
                 .level(log::LevelFilter::Info)
                 .build(),
         )
+        .plugin(tauri_plugin_vibo_secrets::init())
         .setup(|app| {
             // Before anything can make an HTTPS request.
             #[cfg(target_os = "android")]
@@ -82,10 +87,19 @@ pub fn run() {
             for entry in timer.get_entries() {
                 log::info!("startup: {} {:.1} ms", entry.label, entry.duration_ms);
             }
-            app.manage(AppState { db: Arc::new(db) });
+            let db = Arc::new(db);
+            app.manage(AppState { db: db.clone(), syncing: Mutex::new(HashSet::new()) });
+            servers::sync_stale_servers(app.handle(), &db);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_info, commands::detect_media_server])
+        .invoke_handler(tauri::generate_handler![
+            core_info,
+            commands::detect_media_server,
+            servers::add_server,
+            servers::list_servers,
+            servers::resync_server,
+            servers::remove_server,
+        ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
             log::error!("Vibo failed to start: {e}");

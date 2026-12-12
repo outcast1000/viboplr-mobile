@@ -3771,6 +3771,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-vibo-secrets"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-runtime"
 version = "2.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4292,6 +4301,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-log",
+ "tauri-plugin-vibo-secrets",
  "tempfile",
  "unicode-normalization",
  "urlencoding",

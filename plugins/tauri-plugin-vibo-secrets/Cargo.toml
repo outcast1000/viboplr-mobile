@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-vibo-secrets"
+version = "0.1.0"
+description = "Vibo Mobile: encrypts server credentials with a key held in Android Keystore"
+authors = ["outcast1000"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+links = "tauri-plugin-vibo-secrets"
+
+[dependencies]
+tauri = "2"
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
