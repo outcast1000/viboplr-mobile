@@ -1,4 +1,4 @@
-// Copied from ViboPLR src-tauri/src/db/likes.rs @ d0c97b9e; trimmed for mobile.
+// Copied from ViboPLR src-tauri/src/db/likes.rs @ d0c97b9e; unchanged.
 // Durable like/dislike store for tracks, artists, albums, tags.
 // Shared types/helpers live in db/mod.rs; these are inherent impl Database methods.
 use super::*;
@@ -631,6 +631,34 @@ mod tests {
     }
 
     #[test]
+    fn test_get_playlist_tracks_projects_liked_songs() {
+        let db = test_db();
+        db.ensure_system_playlists().unwrap();
+        db.set_entity_like("track", "track:a:song1", 1, Some(r#"{"title":"Song1","artist_name":"A","source":"ext://1"}"#), 100).unwrap();
+        db.set_entity_like("track", "track:b:song2", 1, Some(r#"{"title":"Song2","artist_name":"B","source":"ext://2"}"#), 200).unwrap();
+        db.set_entity_like("track", "track:c:song3", -1, Some(r#"{"title":"Song3","artist_name":"C","source":"ext://3"}"#), 150).unwrap();
+
+        let liked_id: i64 = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row("SELECT id FROM playlists WHERE system_kind='liked'", [], |r| r.get(0)).unwrap()
+        };
+        let tracks = db.get_playlist_tracks(liked_id).unwrap();
+        assert_eq!(tracks.len(), 2);
+        // Ordered by updated_at DESC → Song2 (200) before Song1 (100).
+        assert_eq!(tracks[0].title, "Song2");
+        assert_eq!(tracks[0].source.as_deref(), Some("ext://2"));
+        assert_eq!(tracks[1].title, "Song1");
+
+        let disliked_id: i64 = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row("SELECT id FROM playlists WHERE system_kind='disliked'", [], |r| r.get(0)).unwrap()
+        };
+        let dtracks = db.get_playlist_tracks(disliked_id).unwrap();
+        assert_eq!(dtracks.len(), 1);
+        assert_eq!(dtracks[0].title, "Song3");
+    }
+
+    #[test]
     fn test_reconcile_track_likes_from_entity_likes() {
         let db = test_db();
         let artist = db.get_or_create_artist("Björk").unwrap();
@@ -804,4 +832,27 @@ mod tests {
         assert_eq!(db.get_artist_by_id(artist).unwrap().unwrap().liked, 1, "artist mirror set via per-row mirror");
     }
 
+    #[test]
+    fn test_migration_creates_system_playlists_on_new_db() {
+        let db = Database::new_in_memory().unwrap();
+        let playlists = db.get_playlists().unwrap();
+        let kinds: Vec<Option<String>> = playlists.iter().map(|p| p.system_kind.clone()).collect();
+        assert!(kinds.contains(&Some("liked".to_string())));
+        assert!(kinds.contains(&Some("disliked".to_string())));
+    }
+
+    #[test]
+    fn test_delete_system_playlist_is_blocked() {
+        let db = test_db();
+        db.ensure_system_playlists().unwrap();
+        let liked_id: i64 = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row("SELECT id FROM playlists WHERE system_kind='liked'", [], |r| r.get(0)).unwrap()
+        };
+        let result = db.delete_playlist(liked_id);
+        assert!(result.is_err(), "deleting a system playlist must error");
+        let conn = db.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM playlists WHERE id=?1", params![liked_id], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
 }

@@ -1372,9 +1372,94 @@ fn test_artist_rank() {
 
 
 
+#[test]
+fn test_save_and_get_playlist() {
+    let db = test_db();
+    let id = db.save_playlist("Discover Weekly 15 Apr 2026", Some("spotify-playlist://abc123"), None, None, None).unwrap();
+    assert!(id > 0);
 
+    let playlists = db.get_playlists().unwrap();
+    let user_playlists: Vec<_> = playlists.iter().filter(|p| p.system_kind.is_none()).collect();
+    assert_eq!(user_playlists.len(), 1);
+    assert_eq!(user_playlists[0].name, "Discover Weekly 15 Apr 2026");
+    assert_eq!(user_playlists[0].source.as_deref(), Some("spotify-playlist://abc123"));
+    assert_eq!(user_playlists[0].track_count, 0);
+}
 
+#[test]
+fn test_update_collection_connection_moves_playlist_sources() {
+    let db = test_db();
+    let col = db.add_collection("subsonic", "Nav", None, Some("https://old.example.com/"), Some("me"), Some("tok"), Some("salt"), Some("token")).unwrap();
+    let playlist_id = db.save_playlist("P", None, None, None, None).unwrap();
+    db.save_playlist_tracks(playlist_id, &[
+        ("A", None, None, None, Some("subsonic://old.example.com/abc"), None),
+        ("B", None, None, None, Some("subsonic://old.example.com.evil/xyz"), None),
+        ("C", None, None, None, Some("file:///music/c.mp3"), None),
+    ]).unwrap();
 
+    db.update_collection_connection(col.id, "http://new.example.com:4533", "you", "tok2", None, "plaintext").unwrap();
+    let updated = db.get_collection_by_id(col.id).unwrap();
+    assert_eq!(updated.url.as_deref(), Some("http://new.example.com:4533"));
+    assert_eq!(updated.username.as_deref(), Some("you"));
+    let creds = db.get_collection_credentials(col.id).unwrap();
+    assert_eq!(creds.password_token, "tok2");
+    assert_eq!(creds.salt, None);
+    assert_eq!(creds.auth_method, "plaintext");
+
+    let moved = db.rewrite_playlist_source_prefix("subsonic://old.example.com/", "subsonic://new.example.com:4533/").unwrap();
+    assert_eq!(moved, 1);
+    let sources: Vec<Option<String>> = db.get_playlist_tracks(playlist_id).unwrap().into_iter().map(|t| t.source).collect();
+    assert_eq!(sources, vec![
+        Some("subsonic://new.example.com:4533/abc".to_string()),
+        Some("subsonic://old.example.com.evil/xyz".to_string()),
+        Some("file:///music/c.mp3".to_string()),
+    ]);
+}
+
+#[test]
+fn test_save_playlist_tracks() {
+    let db = test_db();
+    let playlist_id = db.save_playlist("Test Playlist", None, None, None, None).unwrap();
+
+    db.save_playlist_tracks(playlist_id, &[
+        ("Song A", Some("Artist A"), Some("Album A"), Some(210.0), Some("spotify-track://1"), None),
+        ("Song B", Some("Artist B"), None, Some(180.0), Some("file:///music/b.flac"), None),
+    ]).unwrap();
+
+    let tracks = db.get_playlist_tracks(playlist_id).unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0].position, 0);
+    assert_eq!(tracks[0].title, "Song A");
+    assert_eq!(tracks[0].artist_name.as_deref(), Some("Artist A"));
+    assert_eq!(tracks[1].position, 1);
+    assert_eq!(tracks[1].title, "Song B");
+}
+
+#[test]
+fn test_update_playlist_track_metadata() {
+    let db = test_db();
+    let playlist_id = db.save_playlist("Test Playlist", None, None, None, None).unwrap();
+    db.save_playlist_tracks(playlist_id, &[
+        ("Artist - Song (Official Video) [HD]", None, None, Some(200.0), Some("ytdlp://abc"), None),
+    ]).unwrap();
+    let track_id = db.get_playlist_tracks(playlist_id).unwrap()[0].id;
+
+    db.update_playlist_track_metadata(track_id, "Song", Some("Artist"), Some("Album")).unwrap();
+
+    let t = &db.get_playlist_tracks(playlist_id).unwrap()[0];
+    assert_eq!(t.title, "Song");
+    assert_eq!(t.artist_name.as_deref(), Some("Artist"));
+    assert_eq!(t.album_name.as_deref(), Some("Album"));
+    // Other columns are untouched.
+    assert_eq!(t.source.as_deref(), Some("ytdlp://abc"));
+    assert_eq!(t.duration_secs, Some(200.0));
+
+    // Clearing artist/album (None) persists as NULL.
+    db.update_playlist_track_metadata(track_id, "Song", None, None).unwrap();
+    let t = &db.get_playlist_tracks(playlist_id).unwrap()[0];
+    assert_eq!(t.artist_name, None);
+    assert_eq!(t.album_name, None);
+}
 
 /// The fold is shared with the Vibo Community server (`validate::song_key`
 /// / `norm_segment` there): the same vectors must give the same keys on both.
@@ -1518,21 +1603,351 @@ fn test_playlists_system_kind_column_exists() {
     assert_eq!(kind.as_deref(), Some("test-kind"));
 }
 
+#[test]
+fn test_delete_playlist_cascades() {
+    let db = test_db();
+    let playlist_id = db.save_playlist("To Delete", None, None, None, None).unwrap();
+    db.save_playlist_tracks(playlist_id, &[
+        ("Song", None, None, None, None, None),
+    ]).unwrap();
+    assert_eq!(db.get_playlist_tracks(playlist_id).unwrap().len(), 1);
 
+    db.delete_playlist(playlist_id).unwrap();
+    let user_playlists: Vec<_> = db.get_playlists().unwrap().into_iter().filter(|p| p.system_kind.is_none()).collect();
+    assert_eq!(user_playlists.len(), 0);
+    assert_eq!(db.get_playlist_tracks(playlist_id).unwrap().len(), 0);
+}
 
+/// Insert a playlist row with an arbitrary system_kind (the public API only
+/// creates user playlists; liked/disliked come from ensure_system_playlists
+/// and auto mixes from the generator).
+fn insert_kind_playlist(db: &Database, name: &str, kind: &str) -> i64 {
+    let conn = db.conn.lock().unwrap();
+    conn.execute(
+        "INSERT INTO playlists (name, system_kind) VALUES (?1, ?2)",
+        params![name, kind],
+    ).unwrap();
+    conn.last_insert_rowid()
+}
 
+#[test]
+fn test_append_continues_positions_and_skips_duplicates() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("Song A", Some("Artist A"), None, None, Some("file:///a.mp3"), None),
+        ("Song B", Some("Artist B"), None, None, Some("file:///b.mp3"), None),
+        ("Song C", Some("Artist C"), None, None, None, None),
+    ]).unwrap();
 
+    let (inserted, skipped) = db.append_playlist_tracks(id, &[
+        ("Song A renamed", None, None, None, Some("file:///a.mp3"), None), // dup by source
+        ("Song D", Some("Artist D"), None, Some(120.0), Some("file:///d.mp3"), None),
+        ("song c", Some("ARTIST C"), None, None, None, None),              // dup by title+artist, case-insensitive
+        ("Song E", Some("Artist E"), None, None, None, None),
+    ], false).unwrap();
 
+    assert_eq!(skipped, 2);
+    // (payload index, row id) pairs: only the non-duplicates, at their input indices.
+    assert_eq!(inserted.len(), 2);
+    assert_eq!(inserted[0].0, 1);
+    assert_eq!(inserted[1].0, 3);
 
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(tracks.len(), 5);
+    assert_eq!(tracks[3].title, "Song D");
+    assert_eq!(tracks[3].position, 3);
+    assert_eq!(tracks[4].title, "Song E");
+    assert_eq!(tracks[4].position, 4);
+}
 
+#[test]
+fn test_append_dedups_within_one_batch() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    let (inserted, skipped) = db.append_playlist_tracks(id, &[
+        ("Song A", Some("Artist"), None, None, Some("file:///a.mp3"), None),
+        ("Song A", Some("Artist"), None, None, Some("file:///a.mp3"), None),
+    ], false).unwrap();
+    assert_eq!(inserted.len(), 1);
+    assert_eq!(skipped, 1);
+}
 
+#[test]
+fn test_append_allow_duplicates_inserts_everything() {
+    // The "add anyway" confirmation path: the same song can be added twice.
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("Song A", Some("Artist"), None, None, Some("file:///a.mp3"), None),
+    ]).unwrap();
 
+    let (inserted, skipped) = db.append_playlist_tracks(id, &[
+        ("Song A", Some("Artist"), None, None, Some("file:///a.mp3"), None),
+        ("Song A", Some("Artist"), None, None, Some("file:///a.mp3"), None),
+    ], true).unwrap();
+    assert_eq!(inserted.len(), 2);
+    assert_eq!(skipped, 0);
 
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks.iter().map(|t| t.position).collect::<Vec<_>>(), vec![0, 1, 2]);
+}
 
+#[test]
+fn test_playlist_mutations_reject_system_and_auto_playlists() {
+    let db = test_db();
+    let auto_id = insert_kind_playlist(&db, "Daily Mix", "auto:daily-mix:someone");
+    let liked_id = db.get_playlists().unwrap().into_iter()
+        .find(|p| p.system_kind.as_deref() == Some("liked")).unwrap().id;
 
+    for pid in [auto_id, liked_id] {
+        assert!(db.append_playlist_tracks(pid, &[("S", None, None, None, None, None)], false).is_err());
+        assert!(db.remove_playlist_tracks(pid, &[1]).is_err());
+        assert!(db.reorder_playlist_tracks(pid, &[]).is_err());
+        assert!(db.update_playlist_meta(pid, "New Name", None).is_err());
+        assert!(db.set_user_playlist_image(pid, None).is_err());
+    }
 
+    // And a missing playlist is an error, not a silent no-op.
+    assert!(db.append_playlist_tracks(999_999, &[("S", None, None, None, None, None)], false).is_err());
+}
 
+#[test]
+fn test_remove_renumbers_positions_contiguously() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("A", None, None, None, None, None),
+        ("B", None, None, None, None, Some("/img/b.jpg")),
+        ("C", None, None, None, None, None),
+        ("D", None, None, None, None, Some("/img/d.jpg")),
+        ("E", None, None, None, None, None),
+    ]).unwrap();
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    let (b_id, d_id) = (tracks[1].id, tracks[3].id);
 
+    let images = db.remove_playlist_tracks(id, &[b_id, d_id]).unwrap();
+    let mut images_sorted = images.clone();
+    images_sorted.sort();
+    assert_eq!(images_sorted, vec!["/img/b.jpg".to_string(), "/img/d.jpg".to_string()]);
+
+    let remaining = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(remaining.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["A", "C", "E"]);
+    assert_eq!(remaining.iter().map(|t| t.position).collect::<Vec<_>>(), vec![0, 1, 2]);
+
+    // Appending after a remove continues from the new max position.
+    let (inserted, _) = db.append_playlist_tracks(id, &[("F", None, None, None, None, None)], false).unwrap();
+    assert_eq!(inserted.len(), 1);
+    let after = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(after[3].title, "F");
+    assert_eq!(after[3].position, 3);
+}
+
+#[test]
+fn test_reorder_applies_permutation() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("A", None, None, None, None, None),
+        ("B", None, None, None, None, None),
+        ("C", None, None, None, None, None),
+    ]).unwrap();
+    let ids: Vec<i64> = db.get_playlist_tracks(id).unwrap().iter().map(|t| t.id).collect();
+
+    db.reorder_playlist_tracks(id, &[ids[2], ids[0], ids[1]]).unwrap();
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["C", "A", "B"]);
+    assert_eq!(tracks.iter().map(|t| t.position).collect::<Vec<_>>(), vec![0, 1, 2]);
+}
+
+#[test]
+fn test_reorder_rejects_wrong_id_set() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("A", None, None, None, None, None),
+        ("B", None, None, None, None, None),
+    ]).unwrap();
+    let ids: Vec<i64> = db.get_playlist_tracks(id).unwrap().iter().map(|t| t.id).collect();
+
+    // Missing an id, containing a foreign id, or duplicating one: all rejected.
+    assert!(db.reorder_playlist_tracks(id, &[ids[0]]).is_err());
+    assert!(db.reorder_playlist_tracks(id, &[ids[0], 999_999]).is_err());
+    assert!(db.reorder_playlist_tracks(id, &[ids[0], ids[0]]).is_err());
+
+    // Positions untouched after the rejections.
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
+    assert_eq!(tracks.iter().map(|t| t.position).collect::<Vec<_>>(), vec![0, 1]);
+}
+
+#[test]
+fn test_reorder_reverse_50_rows_never_trips_unique() {
+    // The two-phase renumber (negate all, then assign 0..n-1) is what keeps a
+    // large permutation from colliding with UNIQUE(playlist_id, position).
+    let db = test_db();
+    let id = db.save_playlist("Big", None, None, None, None).unwrap();
+    let titles: Vec<String> = (0..50).map(|i| format!("T{i}")).collect();
+    let rows: Vec<(&str, Option<&str>, Option<&str>, Option<f64>, Option<&str>, Option<&str>)> =
+        titles.iter().map(|t| (t.as_str(), None, None, None, None, None)).collect();
+    db.save_playlist_tracks(id, &rows).unwrap();
+
+    let mut ids: Vec<i64> = db.get_playlist_tracks(id).unwrap().iter().map(|t| t.id).collect();
+    ids.reverse();
+    db.reorder_playlist_tracks(id, &ids).unwrap();
+
+    let tracks = db.get_playlist_tracks(id).unwrap();
+    assert_eq!(tracks[0].title, "T49");
+    assert_eq!(tracks[49].title, "T0");
+    assert_eq!(tracks.iter().map(|t| t.position).collect::<Vec<_>>(), (0..50).collect::<Vec<i64>>());
+}
+
+#[test]
+fn test_playlist_mutations_bump_updated_at() {
+    // updated_at ranks the "Add to Playlist" submenu by recent use: every
+    // incremental mutation stamps it; creation alone leaves it NULL.
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    let get = |db: &Database| db.get_playlists().unwrap().into_iter().find(|p| p.id == id).unwrap().updated_at;
+    assert_eq!(get(&db), None);
+
+    let clear = |db: &Database| {
+        let conn = db.conn.lock().unwrap();
+        conn.execute("UPDATE playlists SET updated_at = NULL WHERE id = ?1", params![id]).unwrap();
+    };
+
+    db.append_playlist_tracks(id, &[("A", None, None, None, None, None)], false).unwrap();
+    assert!(get(&db).is_some(), "append must bump updated_at");
+    clear(&db);
+
+    // An all-duplicates append changes nothing and must not bump.
+    db.append_playlist_tracks(id, &[("A", None, None, None, None, None)], false).unwrap();
+    assert_eq!(get(&db), None, "no-op append must not bump updated_at");
+
+    db.append_playlist_tracks(id, &[("B", None, None, None, None, None)], false).unwrap();
+    clear(&db);
+    let ids: Vec<i64> = db.get_playlist_tracks(id).unwrap().iter().map(|t| t.id).collect();
+    db.reorder_playlist_tracks(id, &[ids[1], ids[0]]).unwrap();
+    assert!(get(&db).is_some(), "reorder must bump updated_at");
+    clear(&db);
+
+    db.remove_playlist_tracks(id, &[ids[0]]).unwrap();
+    assert!(get(&db).is_some(), "remove must bump updated_at");
+    clear(&db);
+
+    db.update_playlist_meta(id, "Renamed", None).unwrap();
+    assert!(get(&db).is_some(), "meta edit must bump updated_at");
+    clear(&db);
+
+    db.set_user_playlist_image(id, Some("/imgs/x.jpg")).unwrap();
+    assert!(get(&db).is_some(), "cover change must bump updated_at");
+}
+
+#[test]
+fn test_update_playlist_meta() {
+    let db = test_db();
+    let id = db.save_playlist("Old Name", None, None, Some("old desc"), None).unwrap();
+    db.update_playlist_meta(id, "New Name", Some("new desc")).unwrap();
+    let pl = db.get_playlists().unwrap().into_iter().find(|p| p.id == id).unwrap();
+    assert_eq!(pl.name, "New Name");
+    assert_eq!(pl.description.as_deref(), Some("new desc"));
+
+    // Clearing the description stores NULL, not an empty string.
+    db.update_playlist_meta(id, "New Name", None).unwrap();
+    let pl = db.get_playlists().unwrap().into_iter().find(|p| p.id == id).unwrap();
+    assert_eq!(pl.description, None);
+}
+
+#[test]
+fn test_set_user_playlist_image() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.set_user_playlist_image(id, Some("/imgs/cover.jpg")).unwrap();
+    let pl = db.get_playlists().unwrap().into_iter().find(|p| p.id == id).unwrap();
+    assert_eq!(pl.image_path.as_deref(), Some("/imgs/cover.jpg"));
+
+    db.set_user_playlist_image(id, None).unwrap();
+    let pl = db.get_playlists().unwrap().into_iter().find(|p| p.id == id).unwrap();
+    assert_eq!(pl.image_path, None);
+}
+
+#[test]
+fn test_save_playlist_description_and_metadata() {
+    let db = test_db();
+    let meta_json = r#"{"spotifyId":"abc123","section":"Made for You","sourceDate":"2026-05-03T10:00:00Z"}"#;
+    let id = db.save_playlist(
+        "Discover Weekly",
+        Some("spotify://playlists/abc123"),
+        None,
+        Some("Your weekly mixtape of fresh music"),
+        Some(meta_json),
+    ).unwrap();
+
+    let playlists = db.get_playlists().unwrap();
+    let user_playlists: Vec<_> = playlists.iter().filter(|p| p.system_kind.is_none()).collect();
+    assert_eq!(user_playlists.len(), 1);
+    let pl = user_playlists[0];
+    assert_eq!(pl.id, id);
+    assert_eq!(pl.name, "Discover Weekly");
+    assert_eq!(pl.source.as_deref(), Some("spotify://playlists/abc123"));
+    assert_eq!(pl.description.as_deref(), Some("Your weekly mixtape of fresh music"));
+    assert_eq!(pl.metadata.as_deref(), Some(meta_json));
+}
+
+#[test]
+fn test_save_playlist_description_and_metadata_nullable() {
+    let db = test_db();
+    let id = db.save_playlist("Empty Playlist", None, None, None, None).unwrap();
+
+    let playlists = db.get_playlists().unwrap();
+    let pl = playlists.iter().find(|p| p.id == id).unwrap();
+    assert!(pl.description.is_none());
+    assert!(pl.metadata.is_none());
+}
+
+#[test]
+fn test_playlist_mixtape_import_roundtrip() {
+    let db = test_db();
+    // Simulate what the mixtape import does: extract source/description from
+    // a flat metadata map, save to DB, then verify everything is retrievable.
+    let manifest_metadata: std::collections::HashMap<String, String> = [
+        ("source".to_string(), "spotify://playlists/abc123".to_string()),
+        ("description".to_string(), "Your weekly mixtape".to_string()),
+        ("Section".to_string(), "Made for You".to_string()),
+        ("sourceDate".to_string(), "2026-05-03T10:00:00Z".to_string()),
+    ].into_iter().collect();
+
+    let source = manifest_metadata.get("source").cloned();
+    let description = manifest_metadata.get("description").cloned();
+    let rest_meta: std::collections::HashMap<&str, &str> = manifest_metadata.iter()
+        .filter(|(k, _)| k.as_str() != "source" && k.as_str() != "description")
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let metadata_json = if rest_meta.is_empty() { None } else { serde_json::to_string(&rest_meta).ok() };
+
+    let id = db.save_playlist(
+        "Discover Weekly",
+        source.as_deref(),
+        None,
+        description.as_deref(),
+        metadata_json.as_deref(),
+    ).unwrap();
+
+    let playlists = db.get_playlists().unwrap();
+    let pl = playlists.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(pl.name, "Discover Weekly");
+    assert_eq!(pl.source.as_deref(), Some("spotify://playlists/abc123"));
+    assert_eq!(pl.description.as_deref(), Some("Your weekly mixtape"));
+
+    // Verify the remaining metadata was stored as JSON with both keys
+    let meta: serde_json::Value = serde_json::from_str(pl.metadata.as_ref().unwrap()).unwrap();
+    assert_eq!(meta["Section"], "Made for You");
+    assert_eq!(meta["sourceDate"], "2026-05-03T10:00:00Z");
+    // source and description should NOT be in the JSON blob
+    assert!(meta.get("source").is_none());
+    assert!(meta.get("description").is_none());
+}
 
 #[test]
 fn test_find_track_by_metadata_exact() {
@@ -3458,6 +3873,28 @@ fn test_pick_forgotten_favorites_dedupes_library_copies() {
     assert_eq!(db.pick_forgotten_favorites(10).unwrap().len(), 1);
 }
 
+#[test]
+fn test_pick_forgotten_mixes_groups_by_tag() {
+    let db = test_db();
+    let cid = test_collection(&db);
+    let jazz = db.get_or_create_tag("Jazz").unwrap();
+    let rock = db.get_or_create_tag("Rock").unwrap();
+    for i in 0..14 {
+        let artist = format!("Artist {i}");
+        let aid = db.get_or_create_artist(&artist).unwrap();
+        let alb = db.get_or_create_album("Album", Some(aid), None).unwrap();
+        let title = format!("Song {i}");
+        let tid = db.upsert_track(&format!("file://s{i}.mp3"), &title, Some(aid), Some(alb), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
+        db.add_track_tag(tid, if i < 8 { jazz } else { rock }).unwrap();
+        seed_old_plays(&db, &artist, &title, 3, 45);
+    }
+    db.recompute_counts().unwrap();
+    let mixes = db.pick_forgotten_mixes(4, 20).unwrap();
+    let tags: Vec<Option<&str>> = mixes.iter().map(|m| m.tag.as_deref()).collect();
+    assert_eq!(tags, vec![Some("Jazz"), Some("Rock")]);
+    assert_eq!(mixes[0].tracks.len(), 8);
+    assert_eq!(mixes[1].tracks.len(), 6);
+}
 
 /// Pins the query plans the Home picks' speed depends on, rather than timing
 /// them (timing assertions flake — see backend.md): the never-played probe reads
@@ -4313,6 +4750,24 @@ fn bench_album_added_sort() {
     }
 }
 
+/// Home shelf picks against the bench library (20k tracks, 100k plays). Run with
+/// `cargo test bench_home_shelf_picks -- --ignored --nocapture`. Every Home
+/// shelf has a 5s budget and they all run at once, so these must stay far below it.
+#[test]
+#[ignore]
+fn bench_home_shelf_picks() {
+    let db = test_db();
+    seed_bench_db(&db, 2000, 4000, 20000, 100000);
+    let results = vec![
+        bench("pick_never_played_tracks(20)", 10, || { let _ = db.pick_never_played_tracks(20).unwrap(); }),
+        bench("pick_forgotten_favorites(20)", 10, || { let _ = db.pick_forgotten_favorites(20).unwrap(); }),
+        bench("pick_forgotten_mixes(6, 20)", 10, || { let _ = db.pick_forgotten_mixes(6, 20).unwrap(); }),
+        bench("get_history_most_played_since(0, 20)", 10, || { let _ = db.get_history_most_played_since(0, 20, 2).unwrap(); }),
+    ];
+    for r in &results {
+        println!("{:<45} avg {:>8.2} ms  min {:>8.2}  max {:>8.2}", r.name, r.avg_ms, r.min_ms, r.max_ms);
+    }
+}
 
 /// Tag pages look their tag up by name; the lookup must fold accents and case
 /// like every other one (it used to fold case only).
@@ -4415,6 +4870,47 @@ fn test_history_reads_do_not_wait_for_an_open_write() {
     writer.execute_batch("COMMIT").unwrap();
 }
 
+/// Auto-continue (asked near every track's end), radio and the Home shelf
+/// samples read on the reader too, so a scan's open write can't stall them.
+#[test]
+fn test_playback_and_home_reads_do_not_wait_for_an_open_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::new(dir.path()).unwrap());
+    let artist = db.get_or_create_artist("Band").unwrap();
+    for title in ["One", "Two", "Three"] {
+        insert_track(&db, &format!("band/{title}.mp3"), title, Some(artist), None);
+    }
+    db.record_play_by_metadata("One", Some("Band")).unwrap();
+    db.set_entity_like("track", "track:band:two", 1, Some(r#"{"name":"Two","artist_name":"Band"}"#), 1)
+        .unwrap();
+
+    let writer = db.conn.lock().unwrap();
+    writer.execute_batch("BEGIN; INSERT INTO artists (name) VALUES ('Uncommitted');").unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader_db = db.clone();
+    std::thread::spawn(move || {
+        let d = &reader_db;
+        let next = d.get_auto_continue_track("random", "One", Some("Band"), None, &[]).unwrap();
+        let station = d.build_radio_for_track("One", Some("Band"), 3, &RadioOptions::default()).unwrap();
+        let counts = (
+            station.len(),
+            d.pick_never_played_tracks(10).unwrap().len(),
+            d.pick_liked_entities("track", "recent", 10).unwrap().len(),
+        );
+        // These answer; with one play and no tags there is nothing to suggest.
+        let answered = d.pick_radio_seeds(3, &[]).is_ok() && d.pick_forgotten_mixes(2, 5).is_ok();
+        tx.send((next.map(|t| t.title), counts, answered)).unwrap();
+    });
+    let (next, counts, answered) = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("a playback or Home read waited on the writer");
+    assert!(next.is_some_and(|t| t != "One"), "auto-continue picks another track");
+    assert_eq!(counts, (3, 2, 1));
+    assert!(answered);
+
+    writer.execute_batch("COMMIT").unwrap();
+}
 
 /// The reader is query_only: a write through it must fail rather than slip past
 /// the writer's mutex.

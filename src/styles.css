@@ -932,3 +932,29 @@ button.small-btn {
   background: #5a3a1a;
   color: var(--accent);
 }
+/* Home shelves */
+.shelf-sub {
+  margin: -6px 16px 10px;
+  font-size: 13px;
+}
+.mix-art {
+  position: relative;
+  display: block;
+}
+.mix-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 24px 10px 8px;
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+.quick-art.icon-art {
+  border-radius: 0;
+  color: #ecedef;
+}

@@ -8,6 +8,7 @@ pub mod error_chain;
 pub mod image_provider;
 pub mod jellyfin;
 mod history;
+mod home;
 mod library;
 mod likes;
 mod main_playlist;
@@ -131,6 +132,9 @@ pub fn run() {
             likes::menu_show,
             radio::build_radio_station,
             radio::pick_radio_seeds,
+            home::home_mixes,
+            home::pick_forgotten_mixes,
+            home::your_lists,
             queue::queue_get,
             queue::queue_play,
             queue::queue_insert,
