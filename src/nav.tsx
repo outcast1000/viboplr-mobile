@@ -9,6 +9,7 @@ export type Page =
   | { kind: "browse"; title: string; entity: Entity; mediaType?: MediaType; sort?: string; sortDir?: "asc" | "desc" }
   | { kind: "search"; query?: string }
   | { kind: "history" }
+  | { kind: "liked" }
   | { kind: "settings" }
   | { kind: "nowPlaying" }
   | { kind: "queue" };

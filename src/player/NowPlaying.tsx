@@ -2,7 +2,8 @@ import { useState } from "react";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
 import { usePlayback } from "./PlayerContext";
-import { CheckIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { CheckIcon, HeartIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { setTrackLike, useTrackLiked } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
 
 const MODE_LABEL = { normal: "Repeat off", "repeat-all": "Repeat all", "repeat-one": "Repeat one" } as const;
@@ -12,6 +13,11 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const p = usePlayback();
   // While the thumb is held the bar shows where it is, not where playback is.
   const [dragMs, setDragMs] = useState<number | null>(null);
+  const song = p.current
+    ? { title: p.current.title, artist: p.current.artist, album: p.current.album, durationSecs: p.current.durationSecs }
+    : null;
+  const liked = useTrackLiked(song);
+  const [liking, setLiking] = useState(false);
   if (!p.current) {
     return <p className="hint">Nothing is playing.</p>;
   }
@@ -35,9 +41,28 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         </button>
       </div>
       <Art trackId={p.current.trackId} px={1024} className="now-art" />
-      <div className="now-text">
-        <h2>{p.current.title}</h2>
-        <p className="hint">{[p.current.artist, p.current.album].filter(Boolean).join(" · ")}</p>
+      <div className="now-title-row">
+        <div className="now-text">
+          <h2>{p.current.title}</h2>
+          <p className="hint">{[p.current.artist, p.current.album].filter(Boolean).join(" · ")}</p>
+        </div>
+        <button
+          className={liked ? "icon ghost heart on" : "icon ghost heart"}
+          aria-label={liked ? "Remove from Liked songs" : "Add to Liked songs"}
+          aria-pressed={liked === true}
+          disabled={liked == null || liking}
+          onClick={() => {
+            setLiking(true);
+            setTrackLike(song!, !liked)
+              .catch((e) => {
+                console.error(`liking "${song!.title}" failed`, e);
+                p.showNotice({ kind: "error", text: `Saving the like failed: ${String(e)}` });
+              })
+              .finally(() => setLiking(false));
+          }}
+        >
+          <HeartIcon size={28} filled={liked === true} />
+        </button>
       </div>
       <div className="seek-wrap">
       <input

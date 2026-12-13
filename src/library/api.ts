@@ -29,6 +29,8 @@ export interface Track {
   duration_secs: number | null;
   media_type: "audio" | "video";
   collection_name: string | null;
+  /** 1 liked, -1 disliked, 0 neither (mirrored from the likes store). */
+  liked: number;
 }
 
 export const browseArtists = (offset = 0, limit = 500) => invoke<Artist[]>("browse_artists", { offset, limit });
@@ -88,6 +90,8 @@ export const searchKind = (q: KindQuery) =>
     limit: q.limit ?? 100,
   });
 export const tagTracks = (tagId: number) => invoke<Track[]>("tag_tracks", { tagId });
+export const albumById = (albumId: number) => invoke<Album | null>("album_by_id", { albumId });
+export const artistById = (artistId: number) => invoke<Artist | null>("artist_by_id", { artistId });
 
 export function formatDuration(secs: number | null | undefined): string {
   if (secs == null || !Number.isFinite(secs) || secs <= 0) return "";

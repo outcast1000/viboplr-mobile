@@ -9,6 +9,7 @@ pub mod image_provider;
 pub mod jellyfin;
 mod history;
 mod library;
+mod likes;
 mod main_playlist;
 pub mod media_server;
 pub mod models;
@@ -78,6 +79,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_vibo_secrets::init())
+        .plugin(tauri_plugin_vibo_menu::init())
         .plugin(tauri_plugin_vibo_player::init())
         // Cover art for the webview, fetched by the core (art.rs).
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
@@ -120,6 +122,12 @@ pub fn run() {
             library::search_library,
             library::search_kind,
             library::tag_tracks,
+            library::album_by_id,
+            library::artist_by_id,
+            likes::set_entity_like_state,
+            likes::get_track_like_states,
+            likes::liked_tracks,
+            likes::menu_show,
             queue::queue_get,
             queue::queue_play,
             queue::queue_insert,

@@ -216,3 +216,29 @@ mod tests {
         assert_eq!(pick_top("x", &results(vec![], vec![])), None);
     }
 }
+
+/// One album by id (a track's "Go to album").
+#[tauri::command]
+pub async fn album_by_id(state: State<'_, AppState>, album_id: i64) -> Result<Option<Album>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.get_album_by_id(album_id).map_err(|e| {
+            log::error!("album_by_id({album_id}) failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}
+
+/// One artist by id (a track's "Go to artist").
+#[tauri::command]
+pub async fn artist_by_id(state: State<'_, AppState>, artist_id: i64) -> Result<Option<Artist>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.get_artist_by_id(artist_id).map_err(|e| {
+            log::error!("artist_by_id({artist_id}) failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}

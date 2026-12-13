@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
-import { PlayIcon } from "../ui/icons";
+import { MoreIcon, PlayIcon } from "../ui/icons";
+import { longPress } from "../ui/menu";
+import { useMenus, type MenuTrack } from "./menus";
 import {
   albumTracks,
   browseAlbums,
@@ -78,14 +80,31 @@ export function usePlayTracks() {
 
 /** Tracks, each tap playing the list from there. `numbered` shows track
  *  numbers (an album) instead of covers. */
+export function menuTrack(t: Track): MenuTrack {
+  return {
+    trackId: t.id,
+    title: t.title,
+    artist: t.artist_name,
+    album: t.album_title,
+    durationSecs: t.duration_secs,
+    albumId: t.album_id,
+    artistId: t.artist_id,
+  };
+}
+
 export function TrackRows({ tracks, numbered = false }: { tracks: Track[]; numbered?: boolean }) {
   const { play, starting } = usePlayTracks();
   const current = usePlayback().current?.trackId;
+  const menus = useMenus();
   return (
     <ul className="list">
       {tracks.map((t, i) => (
-        <li key={t.id}>
-          <button className={t.id === current ? "item current" : "item"} onClick={() => void play(tracks, i)}>
+        <li key={t.id} className="item-with-action">
+          <button
+            className={t.id === current ? "item current" : "item"}
+            onClick={() => void play(tracks, i)}
+            {...longPress(() => void menus.track(menuTrack(t)))}
+          >
             {numbered ? (
               <span className="num">{t.track_number ?? ""}</span>
             ) : (
@@ -102,6 +121,9 @@ export function TrackRows({ tracks, numbered = false }: { tracks: Track[]; numbe
               </span>
             </span>
           </button>
+          <button className="icon ghost" aria-label={`More for ${t.title}`} onClick={() => void menus.track(menuTrack(t))}>
+            <MoreIcon size={20} />
+          </button>
         </li>
       ))}
     </ul>
@@ -110,11 +132,12 @@ export function TrackRows({ tracks, numbered = false }: { tracks: Track[]; numbe
 
 export function AlbumRows({ albums }: { albums: Album[] }) {
   const nav = useNav();
+  const menus = useMenus();
   return (
     <ul className="list">
       {albums.map((a) => (
         <li key={a.id}>
-          <button className="item" onClick={() => nav.push({ kind: "album", album: a })}>
+          <button className="item" onClick={() => nav.push({ kind: "album", album: a })} {...longPress(() => void menus.album(a))}>
             <Art trackId={a.id} subject="album" px={128} className="item-art" />
             <span className="item-text">
               <span className="item-title">{a.title}</span>
@@ -171,10 +194,11 @@ export function TagRows({ tags }: { tags: Tag[] }) {
 /** Albums side by side, scrolled sideways (a Home shelf). */
 export function AlbumShelf({ albums }: { albums: Album[] }) {
   const nav = useNav();
+  const menus = useMenus();
   return (
     <div className="shelf">
       {albums.map((a) => (
-        <button key={a.id} className="tile" onClick={() => nav.push({ kind: "album", album: a })}>
+        <button key={a.id} className="tile" onClick={() => nav.push({ kind: "album", album: a })} {...longPress(() => void menus.album(a))}>
           <Art trackId={a.id} subject="album" px={512} className="tile-art" />
           <span className="tile-title">{a.title}</span>
           <span className="hint tile-sub">{a.artist_name ?? ""}</span>

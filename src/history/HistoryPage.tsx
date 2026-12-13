@@ -3,6 +3,8 @@ import { formatDuration } from "../library/api";
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
+import { useMenus } from "../library/menus";
+import { longPress } from "../ui/menu";
 import {
   historyArtistsPage,
   historyRecentPage,
@@ -141,6 +143,7 @@ function TrackHistory({
   detail: (r: HistoryEntry | HistoryMostPlayed) => string;
 }) {
   const playback = usePlayback();
+  const menus = useMenus();
   const [starting, setStarting] = useState<number | null>(null);
   const current = playback.current?.trackId;
 
@@ -171,6 +174,15 @@ function TrackHistory({
               className={playable && r.display_track_id === current ? "item current" : "item"}
               disabled={!playable}
               onClick={() => void play(i)}
+              {...longPress(() =>
+                void menus.track({
+                  trackId: r.display_track_id,
+                  title: r.display_title,
+                  artist: r.display_artist,
+                  album: r.display_album,
+                  durationSecs: r.display_duration_secs,
+                }),
+              )}
             >
               {ranked && <span className="num">{(r as HistoryMostPlayed).rank}</span>}
               <Art trackId={r.display_track_id} px={128} className="item-art" />

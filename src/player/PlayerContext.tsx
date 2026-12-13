@@ -61,6 +61,8 @@ interface Playback {
   loading: boolean;
   notice: Notice | null;
   clearNotice: () => void;
+  /** Show a message above the mini player (errors stay until dismissed). */
+  showNotice: (n: Notice) => void;
   play: (trackIds: number[], startIndex: number) => Promise<void>;
   playNext: (trackIds: number[]) => Promise<void>;
   addToQueue: (trackIds: number[]) => Promise<void>;
@@ -160,6 +162,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       loading,
       notice,
       clearNotice: () => setNotice(null),
+      showNotice: (n: Notice) => setNotice(n),
       play: (ids, start) =>
         run("queue_play", async () => {
           const r = await queuePlay(ids, start);

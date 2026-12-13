@@ -2,7 +2,8 @@ import { useState } from "react";
 import { flushReports, historyPlayCount, pendingReports } from "../history/api";
 import { playsLabel } from "../history/historyView";
 import { useNav, type Page } from "../nav";
-import { HistoryIcon, SearchIcon } from "../ui/icons";
+import { HeartIcon, HistoryIcon, SearchIcon } from "../ui/icons";
+import { likedTracks, useLikesChanged } from "../likes/api";
 import { searchKind } from "./api";
 import { AlbumShelf, Status, useLoad } from "./Lists";
 
@@ -93,6 +94,7 @@ function HistoryRow() {
   const waiting = pending.data ?? 0;
   return (
     <ul className="list yours">
+      <LikedRow />
       <li className="item-with-action">
         <button className="item" onClick={() => nav.push({ kind: "history" })}>
           <span className="item-art icon-art">
@@ -116,5 +118,26 @@ function HistoryRow() {
         )}
       </li>
     </ul>
+  );
+}
+
+function LikedRow() {
+  const nav = useNav();
+  const [tick, setTick] = useState(0);
+  useLikesChanged(() => setTick((t) => t + 1), []);
+  const liked = useLoad(() => likedTracks(), "liked songs", [tick]);
+  const n = liked.data?.length;
+  return (
+    <li>
+      <button className="item" onClick={() => nav.push({ kind: "liked" })}>
+        <span className="item-art icon-art liked-art">
+          <HeartIcon filled />
+        </span>
+        <span className="item-text">
+          <span className="item-title">Liked songs</span>
+          <span className="hint">{liked.error ? "Couldn't read your likes" : n == null ? " " : `${n} ${n === 1 ? "song" : "songs"}`}</span>
+        </span>
+      </button>
+    </li>
   );
 }

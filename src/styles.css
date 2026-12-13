@@ -899,3 +899,36 @@ button.small-btn {
 .list.yours {
   margin-top: 12px;
 }
+
+/* Long press opens a native menu: no text selection or browser callout. */
+.item,
+.tile,
+.quick-tile,
+.top-open {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.item-with-action > .icon {
+  color: var(--muted);
+  flex: none;
+}
+.heart {
+  color: var(--muted);
+}
+.heart.on {
+  color: var(--accent);
+}
+.now-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.now-title-row .now-text {
+  flex: 1;
+  min-width: 0;
+}
+.icon-art.liked-art {
+  background: #5a3a1a;
+  color: var(--accent);
+}
