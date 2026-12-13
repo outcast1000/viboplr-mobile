@@ -707,6 +707,28 @@ pub async fn player_show_video<R: Runtime>(app: AppHandle<R>) -> Result<(), Stri
     crate::commands::run_blocking(move || logged("player_show_video", app.player().show_video())).await
 }
 
+/// Where Now Playing keeps room for the video's picture (CSS pixels of the
+/// webview), or `None` to hide it.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct VideoRect {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Lay the service's video picture over `rect` on Now Playing, or hide it.
+#[tauri::command]
+pub async fn player_inline_video<R: Runtime>(app: AppHandle<R>, rect: Option<VideoRect>) -> Result<(), String> {
+    crate::commands::run_blocking(move || {
+        logged(
+            "player_inline_video",
+            app.player().set_inline_video(rect.map(|r| (r.left, r.top, r.width, r.height))),
+        )
+    })
+    .await
+}
+
 /// The service's current state, for the webview to catch up from when it
 /// starts or comes back to the foreground.
 #[tauri::command]

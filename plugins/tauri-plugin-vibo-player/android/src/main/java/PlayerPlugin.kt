@@ -99,6 +99,15 @@ class RemoveJournalArgs {
 }
 
 @InvokeArg
+class InlineVideoArgs {
+    /** The webview's rectangle for the picture, in CSS pixels; none hides it. */
+    var left: Double? = null
+    var top: Double? = null
+    var width: Double = 0.0
+    var height: Double = 0.0
+}
+
+@InvokeArg
 class EventChannelArgs {
     lateinit var channel: Channel
 }
@@ -124,6 +133,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     private var events: Channel? = null
     /** The app's activity is in front (a video may open over it). */
     private var resumed = true
+    private val inline = InlineVideo(activity) { VideoActivity.start(activity) }
 
     /** A play counted: the core drains the journal while the app runs. */
     private val journalListener: () -> Unit = {
@@ -485,6 +495,26 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    /** Show the video's picture over a rectangle of the webview (Now
+     *  Playing), or hide it when no rectangle is given. */
+    @Command
+    fun setInlineVideo(invoke: Invoke) {
+        val args = invoke.parseArgs(InlineVideoArgs::class.java)
+        val left = args.left
+        val top = args.top
+        if (left == null || top == null || args.width <= 0 || args.height <= 0) {
+            main.post {
+                inline.hide()
+                invoke.resolve()
+            }
+            return
+        }
+        withController(invoke) { c ->
+            inline.show(c, left, top, args.width, args.height)
+            invoke.resolve()
+        }
+    }
+
     /** Open the picture of the video playing now. */
     @Command
     fun showVideo(invoke: Invoke) {
@@ -503,6 +533,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onResume() {
         resumed = true
+        // Back from full screen: the picture comes back to Now Playing.
+        main.post { controller?.let { inline.attach(it) } }
         super.onResume()
     }
 
@@ -521,6 +553,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         PlayJournal.removeListener(journalListener)
         // The service keeps playing; only this activity's connection goes.
         main.post {
+            inline.destroy()
             controller?.removeListener(listener)
             controller?.release()
             controller = null

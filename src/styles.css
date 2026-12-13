@@ -990,3 +990,10 @@ button.watch {
   align-self: center;
   margin: 8px auto 0;
 }
+/* Room for the native video surface (InlineVideo); black until it lands. */
+.now-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 12px;
+}

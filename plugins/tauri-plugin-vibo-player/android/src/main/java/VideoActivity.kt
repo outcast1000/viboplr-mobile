@@ -89,7 +89,7 @@ class VideoActivity : Activity() {
                     return@addListener
                 }
                 c.addListener(listener)
-                view.player = c
+                if (resumed) view.player = c
             } catch (ex: Exception) {
                 Log.e(TAG, "video: connecting to the playback service failed", ex)
                 finish()
@@ -97,8 +97,24 @@ class VideoActivity : Activity() {
         }, MoreExecutors.directExecutor())
     }
 
+    private var resumed = false
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        controller?.let { view.player = it }
+    }
+
+    // The surface goes back on pause, not stop: the app's screen resumes
+    // (and takes it for Now Playing) before this one stops.
+    override fun onPause() {
+        resumed = false
+        view.player = null
+        super.onPause()
+    }
+
     override fun onStop() {
-        // Hand the surface back: the service plays on with sound only.
+        // The service plays on (sound only, or on Now Playing's picture).
         view.player = null
         controller?.removeListener(listener)
         future?.let { MediaController.releaseFuture(it) }

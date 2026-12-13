@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
+import { InlineVideo } from "./InlineVideo";
 import { usePlayback } from "./PlayerContext";
 import { CheckIcon, HeartIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
 import { setTrackLike, useTrackLiked } from "../likes/api";
@@ -47,11 +48,15 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           </svg>
         </button>
       </div>
-      <Art trackId={p.current.trackId} px={1024} className="now-art" />
-      {isVideo && (
-        <button className="watch" onClick={() => void watch()}>
-          Watch video
-        </button>
+      {isVideo ? (
+        <>
+          <InlineVideo />
+          <button className="secondary watch" onClick={() => void watch()}>
+            Full screen
+          </button>
+        </>
+      ) : (
+        <Art trackId={p.current.trackId} px={1024} className="now-art" />
       )}
       <div className="now-title-row">
         <div className="now-text">

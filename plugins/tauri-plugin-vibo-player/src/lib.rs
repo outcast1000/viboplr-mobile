@@ -192,6 +192,16 @@ impl<R: Runtime> Player<R> {
     }
 
     /// The service's current state (the `state` event's payload).
+    /// Show the video's picture over `rect` (left, top, width, height in the
+    /// webview's CSS pixels), or hide it with `None`.
+    pub fn set_inline_video(&self, rect: Option<(f64, f64, f64, f64)>) -> Result<(), String> {
+        let payload = match rect {
+            Some((left, top, width, height)) => serde_json::json!({ "left": left, "top": top, "width": width, "height": height }),
+            None => serde_json::json!({}),
+        };
+        self.call("setInlineVideo", payload).map(|_| ())
+    }
+
     /// Open the full-screen picture of the video playing now.
     pub fn show_video(&self) -> Result<(), String> {
         self.call("showVideo", serde_json::json!({})).map(|_| ())
