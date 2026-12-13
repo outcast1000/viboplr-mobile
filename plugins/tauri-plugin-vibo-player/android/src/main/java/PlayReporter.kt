@@ -113,6 +113,15 @@ object PlayReporter {
         }
     }
 
+    /** How many reports wait to be sent (0 while reporting is off). */
+    fun pendingCount(): Int =
+        try {
+            worker.submit<Int> { if (isEnabled()) load().size else 0 }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (ex: Exception) {
+            Log.e(TAG, "counting the waiting play reports failed", ex)
+            0
+        }
+
     /** Try every waiting report again. */
     fun flush() {
         worker.execute { if (isEnabled()) sendAll() }

@@ -1,5 +1,8 @@
+import { useState } from "react";
+import { flushReports, historyPlayCount, pendingReports } from "../history/api";
+import { playsLabel } from "../history/historyView";
 import { useNav, type Page } from "../nav";
-import { SearchIcon } from "../ui/icons";
+import { HistoryIcon, SearchIcon } from "../ui/icons";
 import { searchKind } from "./api";
 import { AlbumShelf, Status, useLoad } from "./Lists";
 
@@ -46,6 +49,7 @@ export function LibraryPage() {
         </div>
       ) : (
         <>
+          <HistoryRow />
           <h2 className="section-title">Browse</h2>
           <div className="chips wrap">
             {BROWSE.map((b) => (
@@ -60,5 +64,57 @@ export function LibraryPage() {
         </>
       )}
     </section>
+  );
+}
+
+/** History: how many plays it holds, and the server play reports still
+ *  waiting to be sent (only while reporting is on), with a Retry. */
+function HistoryRow() {
+  const nav = useNav();
+  const plays = useLoad(historyPlayCount, "history play count", []);
+  const [pendingKey, setPendingKey] = useState(0);
+  const pending = useLoad(pendingReports, "waiting play reports", [pendingKey]);
+  const [retrying, setRetrying] = useState(false);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await flushReports();
+      // The sends run in the background; look again once they've had a moment.
+      await new Promise((r) => setTimeout(r, 2000));
+    } catch (e) {
+      console.error("retrying the play reports failed", e);
+    } finally {
+      setRetrying(false);
+      setPendingKey((k) => k + 1);
+    }
+  }
+
+  const waiting = pending.data ?? 0;
+  return (
+    <ul className="list yours">
+      <li className="item-with-action">
+        <button className="item" onClick={() => nav.push({ kind: "history" })}>
+          <span className="item-art icon-art">
+            <HistoryIcon />
+          </span>
+          <span className="item-text">
+            <span className="item-title">History</span>
+            {waiting > 0 ? (
+              <span className="hint warn">
+                {waiting} {waiting === 1 ? "play" : "plays"} waiting to send to your server
+              </span>
+            ) : (
+              <span className="hint">{plays.error ? "Couldn't read the history" : plays.data != null ? playsLabel(plays.data) : " "}</span>
+            )}
+          </span>
+        </button>
+        {waiting > 0 && (
+          <button className="secondary small-btn" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? "Sending…" : "Retry"}
+          </button>
+        )}
+      </li>
+    </ul>
   );
 }

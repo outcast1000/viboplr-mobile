@@ -361,6 +361,10 @@ fn sync_with_service<R: Runtime>(app: &AppHandle<R>, q: &mut Queue) -> Result<()
         app.player().set_repeat_mode(&q.mode)?;
         q.index = index as i32;
         q.in_service = true;
+        // The webview follows the service only while the view says it holds
+        // the queue (`inService`); without this it kept the saved position and
+        // a paused state after a cold start's first play.
+        changed(app, q);
         return Ok(());
     }
     let state = app.player().queue()?;
@@ -460,7 +464,7 @@ pub fn follow_player<R: Runtime>(app: &AppHandle<R>) {
                     // The service lost its queue (stopped and cleared from the
                     // notification): it gets it back on the next play.
                     q.in_service = false;
-                    save(&app, q, false);
+                    changed(&app, q);
                     return Ok(());
                 }
                 if let Some(id) = ev["mediaId"].as_str() {

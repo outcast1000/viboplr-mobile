@@ -17,9 +17,9 @@ const DEBOUNCE_MS = 150;
 
 /** Search over the phone's copy of every server: results as you type,
  *  grouped by kind, with recent searches before the first letter. */
-export function SearchPage() {
+export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
   const nav = useNav();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialQuery);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<Kind>("all");
   const [results, setResults] = useState<SearchResults | null>(null);
@@ -29,7 +29,10 @@ export function SearchPage() {
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
 
-  useEffect(() => input.current?.focus(), []);
+  // Opened with a query (an artist from History): show its results, keyboard down.
+  useEffect(() => {
+    if (!initialQuery) input.current?.focus();
+  }, []);
 
   // Wait for a pause in typing, then search; an older answer never replaces a newer one.
   useEffect(() => {

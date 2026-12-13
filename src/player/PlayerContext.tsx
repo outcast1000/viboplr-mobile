@@ -29,6 +29,8 @@ export interface PlayerState {
   positionMs: number;
   durationMs: number | null;
   repeatMode: string;
+  /** The item playing now has counted as a play (in the history). */
+  counted?: boolean;
   /** Wall-clock ms when the service read `positionMs`. */
   at: number;
 }

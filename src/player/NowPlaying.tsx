@@ -2,7 +2,8 @@ import { useState } from "react";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
 import { usePlayback } from "./PlayerContext";
-import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { CheckIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { countThresholdSecs } from "../queue/rules";
 
 const MODE_LABEL = { normal: "Repeat off", "repeat-all": "Repeat all", "repeat-one": "Repeat one" } as const;
 
@@ -15,6 +16,9 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
     return <p className="hint">Nothing is playing.</p>;
   }
   const shown = dragMs ?? p.positionMs;
+  const counted = p.state?.counted === true && p.state.mediaId === p.current.key;
+  const threshold = countThresholdSecs(p.durationMs > 0 ? p.durationMs / 1000 : p.current.durationSecs);
+  const markPct = threshold != null && p.durationMs > 0 ? (threshold * 1000 * 100) / p.durationMs : null;
   const commit = () => {
     if (dragMs == null) return;
     void p.control("seek", dragMs);
@@ -35,6 +39,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <h2>{p.current.title}</h2>
         <p className="hint">{[p.current.artist, p.current.album].filter(Boolean).join(" · ")}</p>
       </div>
+      <div className="seek-wrap">
       <input
         className="seek"
         type="range"
@@ -48,6 +53,8 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         onPointerUp={commit}
         onKeyUp={commit}
       />
+        {markPct != null && !counted && <span className="count-mark" style={{ left: `${markPct}%` }} title="The play counts here" />}
+      </div>
       <div className="now-times hint">
         <span>{formatDuration(shown / 1000) || "0:00"}</span>
         <span>{p.loading ? "Loading…" : formatDuration(p.durationMs / 1000)}</span>
@@ -63,6 +70,12 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           <NextIcon size={28} />
         </button>
       </div>
+      {counted && (
+        <span className="counted" role="status">
+          <CheckIcon size={16} />
+          Counted · in your history
+        </span>
+      )}
       <div className="now-actions">
         <button
           className={p.queue.mode === "normal" ? "secondary" : ""}

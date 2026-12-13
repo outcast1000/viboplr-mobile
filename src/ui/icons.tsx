@@ -50,3 +50,12 @@ export const PauseIcon = ({ size }: P) =>
 export const NextIcon = ({ size }: P) => svg(size, <path d="M16 5h2v14h-2zM4 5v14l11-7z" />, true);
 export const PrevIcon = ({ size }: P) => svg(size, <path d="M6 5h2v14H6zM20 5v14L9 12z" />, true);
 export const QueueIcon = ({ size }: P) => svg(size, <path d="M4 6h16M4 12h10M4 18h10M17 15v6l4-3z" />);
+export const HistoryIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>,
+  );
+export const CheckIcon = ({ size }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);

@@ -45,6 +45,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/db/auto_playlists.rs` | `src-tauri/src/db/auto_playlists.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/db/playlists.rs` | `src-tauri/src/db/playlists.rs` | d0c97b9e | planned | 2 | |
 | `src-tauri/src/main_playlist.rs` | `src-tauri/src/main_playlist.rs` | d0c97b9e | copied | 2 | Only `write`, `read` (returns manifest and state, no thumbs), `ensure_dirs`, `atomic_write`, `read_json`. Cut the cover and thumbnail cache (`set_cover`, `set_thumb*`, `remove_thumb`, `existing_thumbs`, `gc`, `track_paths`, `clear`): art comes through the `vibo-art` scheme. Own tests |
+| `src-tauri/src/commands/history.rs` | `src-tauri/src/history.rs` | d0c97b9e | copied | 2 | Only `history_recent_page`, `history_tracks_page`, `history_artists_page` and `get_history_play_count`, run on the core's blocking pool; errors are logged |
 | `src-tauri/src/db/plugin_storage.rs` | `src-tauri/src/db/plugin_storage.rs` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/db/providers.rs` | `src-tauri/src/db/providers.rs` | d0c97b9e | planned | 3 | |
 | `src-tauri/src/plugin_worker.rs` | `src-tauri/src/plugin_worker.rs` | d0c97b9e | planned | 3 | Worker CSP + `NetworkScope` redirect check |
@@ -64,7 +65,8 @@ Not copied: `db/control_query.rs`, `db/publish_servers.rs`, `db/image_failures.r
 | `src/utils/normalize.ts` | `src/utils/normalize.ts` | d0c97b9e | planned | 2 | Pinned to Rust by `loose-title-key.json` fixture: copy both |
 | `src/utils/radioOptions.ts` | `src/utils/radioOptions.ts` | d0c97b9e | planned | 2 | |
 | `src/utils/scrobblers.ts` | `src/utils/scrobblers.ts` | d0c97b9e | planned | 2 | |
-| `src/utils.ts` (`shouldScrobble` only) | Kotlin player service | d0c97b9e | planned | 1 | Ported to Kotlin; keep the rule identical |
+| `src/utils.ts` (`shouldScrobble` only) | `plugins/tauri-plugin-vibo-player/android/src/main/java/PlayCounter.kt` (`ScrobbleRule`), `src/queue/rules.ts` (`countThresholdSecs`) | d0c97b9e | diverged | 2 | Ported to Kotlin, where the service counts real listening time against it; the TS copy only places Now Playing's mark. Keep the rule identical in both |
+| `src/utils/historyView.ts` | `src/history/historyView.ts` | d0c97b9e | copied | 2 | Only the tabs, ranges, `rangeSinceTs` and `playsLabel`; cut the persisted settings and `historyQueueTrack`. Adds `playedAgo`. Tests copied to match (`src/__tests__/historyView.test.ts`) |
 | `src/hooks/useQueue.ts` | `src/queue/rules.ts`, `src-tauri/src/queue.rs` | d0c97b9e | diverged | 2 | Rules only: play-next position, repeat cycle, shuffle with the current first, index shifts on remove and move. The service holds the whole queue and is the authority; the core mirrors it (`queue.rs`) and the webview renders the mirror. Plugin tracks, loading plays, thumbs, play sessions and history are not ported |
 | `src/queueNav.ts` | `src/queue/queueNav.ts` | d0c97b9e | copied | 2 | Unchanged; test copied (`src/__tests__/queueNav.test.ts`) |
 | `src/pluginWorker/host.ts` | `src/pluginWorker/host.ts` | d0c97b9e | planned | 3 | |

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
+import { countThresholdSecs, currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueView } from "../queue/types";
 
 const entry = (key: string) => ({ key, trackId: 1, title: key, artist: null, album: null, durationSecs: null });
@@ -61,5 +61,15 @@ describe("dropIndex", () => {
   it("stays inside the queue", () => {
     expect(dropIndex(0, -500, 50, 6)).toBe(0);
     expect(dropIndex(5, 500, 50, 6)).toBe(5);
+  });
+});
+
+describe("countThresholdSecs", () => {
+  it("is half the track or 4 minutes, and nothing under 30 s", () => {
+    expect(countThresholdSecs(null)).toBeNull();
+    expect(countThresholdSecs(29)).toBeNull();
+    expect(countThresholdSecs(30)).toBe(15);
+    expect(countThresholdSecs(200)).toBe(100);
+    expect(countThresholdSecs(600)).toBe(240);
   });
 });

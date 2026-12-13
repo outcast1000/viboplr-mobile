@@ -109,6 +109,30 @@ pub async fn plays_report_set<R: Runtime>(app: AppHandle<R>, enabled: bool) -> R
     .await
 }
 
+/// Library's History row: play reports still waiting to be sent.
+#[tauri::command]
+pub async fn plays_pending_reports<R: Runtime>(app: AppHandle<R>) -> Result<u64, String> {
+    crate::commands::run_blocking(move || {
+        app.player().pending_reports().map_err(|e| {
+            log::error!("plays_pending_reports failed: {e}");
+            e
+        })
+    })
+    .await
+}
+
+/// Retry: send the waiting play reports now.
+#[tauri::command]
+pub async fn plays_flush_reports<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    crate::commands::run_blocking(move || {
+        app.player().flush_reports().map_err(|e| {
+            log::error!("plays_flush_reports failed: {e}");
+            e
+        })
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

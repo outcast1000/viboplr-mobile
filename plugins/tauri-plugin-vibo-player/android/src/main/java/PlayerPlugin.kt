@@ -125,7 +125,11 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     private val journalListener: () -> Unit = {
         val ev = JSObject()
         ev.put("type", "played")
-        main.post { send(ev) }
+        main.post {
+            send(ev)
+            // Now Playing's "counted" mark rides on the state.
+            controller?.let { send(stateOf(it)) }
+        }
     }
 
     init {
@@ -201,6 +205,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                 else -> "normal"
             },
         )
+        o.put("counted", PlayCountState.isCounted(item?.mediaId))
         o.put("at", System.currentTimeMillis())
         return o
     }
@@ -426,6 +431,22 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     fun setReportPlays(invoke: Invoke) {
         val args = invoke.parseArgs(EnabledArgs::class.java)
         PlayReporter.setEnabled(args.enabled)
+        invoke.resolve()
+    }
+
+    /** Play reports waiting to be sent, and a way to try them again now. */
+    @Command
+    fun getPendingReports(invoke: Invoke) {
+        Thread {
+            val o = JSObject()
+            o.put("count", PlayReporter.pendingCount())
+            invoke.resolve(o)
+        }.start()
+    }
+
+    @Command
+    fun flushReports(invoke: Invoke) {
+        PlayReporter.flush()
         invoke.resolve()
     }
 

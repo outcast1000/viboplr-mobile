@@ -12,7 +12,8 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 
 /// The app event every player state change and error is emitted as.
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
-/// title, artist, album, positionMs, durationMs, repeatMode, at}`,
+/// title, artist, album, positionMs, durationMs, repeatMode, counted, at}`
+/// (`counted`: the item playing now has counted as a play),
 /// `{"type":"error", code, message, index, mediaId}`, or `{"type":"played"}`
 /// when a play counted and went into the journal ([`Player::read_journal`]).
 pub const PLAYER_EVENT: &str = "player-event";
@@ -161,6 +162,17 @@ impl<R: Runtime> Player<R> {
     /// Turn reporting on or off; off also drops the reports still waiting.
     pub fn set_report_plays(&self, enabled: bool) -> Result<(), String> {
         self.call("setReportPlays", serde_json::json!({ "enabled": enabled })).map(|_| ())
+    }
+
+    /// How many play reports wait to be sent (0 while reporting is off).
+    pub fn pending_reports(&self) -> Result<u64, String> {
+        let v = self.call("getPendingReports", serde_json::json!({}))?;
+        v["count"].as_u64().ok_or_else(|| "player: getPendingReports answered without `count`".to_string())
+    }
+
+    /// Try the waiting play reports again now.
+    pub fn flush_reports(&self) -> Result<(), String> {
+        self.call("flushReports", serde_json::json!({})).map(|_| ())
     }
 
     /// Counted plays the core hasn't recorded yet, oldest first.

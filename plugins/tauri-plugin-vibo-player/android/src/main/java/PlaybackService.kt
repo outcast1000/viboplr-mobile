@@ -39,6 +39,7 @@ class PlaybackService : MediaSessionService() {
     private val countCheck = Runnable { checkCount() }
 
     private fun onCounted(play: CountedPlay) {
+        PlayCountState.markCounted(play.mediaId)
         val item = currentItemWith(play.mediaId)
         val meta = item?.mediaMetadata
         val title = meta?.title?.toString() ?: ""
@@ -61,6 +62,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun beginCount(item: MediaItem?) {
+        PlayCountState.begin(item?.mediaId)
         counter.begin(item?.mediaId, item?.mediaMetadata?.durationMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())
         checkCount()
     }

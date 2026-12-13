@@ -7,6 +7,7 @@ pub mod db;
 pub mod error_chain;
 pub mod image_provider;
 pub mod jellyfin;
+mod history;
 mod library;
 mod main_playlist;
 pub mod media_server;
@@ -130,8 +131,14 @@ pub fn run() {
             queue::player_control,
             queue::player_state,
             plays::plays_drain,
+            history::history_recent_page,
+            history::history_tracks_page,
+            history::history_artists_page,
+            history::get_history_play_count,
             plays::plays_report_get,
             plays::plays_report_set,
+            plays::plays_pending_reports,
+            plays::plays_flush_reports,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

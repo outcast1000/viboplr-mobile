@@ -30,3 +30,11 @@ export function currentIndexOf(view: QueueView, service: { count: number; mediaI
   }
   return view.entries.length === 0 ? -1 : Math.min(Math.max(view.index, 0), view.entries.length - 1);
 }
+
+/** Where a play counts, in seconds of listening: the desktop's `shouldScrobble`
+ *  rule (half the track or 4 minutes, whichever comes first; never under 30 s).
+ *  The service does the counting; this places Now Playing's mark. */
+export function countThresholdSecs(durationSecs: number | null | undefined): number | null {
+  if (durationSecs == null || !(durationSecs >= 30)) return null;
+  return Math.min(durationSecs * 0.5, 240);
+}

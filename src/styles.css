@@ -831,3 +831,71 @@ body::before {
 .switch:disabled {
   opacity: 0.5;
 }
+
+/* History */
+.segmented {
+  display: flex;
+  gap: 4px;
+  margin: 0 16px 8px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--surface);
+}
+.seg {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.seg.on {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+.item:disabled {
+  opacity: 0.55;
+}
+.hint.warn {
+  color: var(--warn);
+}
+button.small-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+/* Now Playing: where the play counts, and whether it has */
+.seek-wrap {
+  position: relative;
+}
+.count-mark {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin-top: -6px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.counted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+}
+.counted svg {
+  color: #4ade80;
+}
+.list.yours {
+  margin-top: 12px;
+}

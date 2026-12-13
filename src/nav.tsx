@@ -7,7 +7,8 @@ export type Page =
   | { kind: "artist"; artist: Artist }
   | { kind: "tag"; tag: Tag }
   | { kind: "browse"; title: string; entity: Entity; mediaType?: MediaType; sort?: string; sortDir?: "asc" | "desc" }
-  | { kind: "search" }
+  | { kind: "search"; query?: string }
+  | { kind: "history" }
   | { kind: "settings" }
   | { kind: "nowPlaying" }
   | { kind: "queue" };

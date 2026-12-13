@@ -91,3 +91,25 @@ class PlayCounter(private val onCounted: (CountedPlay) -> Unit) {
         return if (playingSince != null) threshold - listened else null
     }
 }
+
+/**
+ * Whether the item playing now has counted, for Now Playing's mark. Written by
+ * the service, read by the plugin's state events (same process).
+ */
+object PlayCountState {
+    @Volatile var mediaId: String? = null
+        private set
+    @Volatile var counted: Boolean = false
+        private set
+
+    fun begin(mediaId: String?) {
+        this.mediaId = mediaId
+        counted = false
+    }
+
+    fun markCounted(mediaId: String) {
+        if (this.mediaId == mediaId) counted = true
+    }
+
+    fun isCounted(mediaId: String?): Boolean = mediaId != null && mediaId == this.mediaId && counted
+}

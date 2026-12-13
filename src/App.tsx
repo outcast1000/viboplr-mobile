@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HistoryPage } from "./history/HistoryPage";
 import { Home } from "./home/Home";
 import { KindList, AlbumView, ArtistView, TagView } from "./library/Lists";
 import { LibraryPage } from "./library/LibraryPage";
@@ -89,7 +90,8 @@ function Shell() {
               <KindList entity={top.entity} mediaType={top.mediaType} sort={top.sort} sortDir={top.sortDir} />
             </section>
           )}
-          {top?.kind === "search" && <SearchPage />}
+          {top?.kind === "search" && <SearchPage initialQuery={top.query} />}
+          {top?.kind === "history" && <HistoryPage />}
           {top?.kind === "settings" && <Settings />}
           {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
           {top?.kind === "queue" && <QueueScreen />}
