@@ -16,6 +16,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Recognises Navidrome's placeholder covers by their bytes (cover_check.rs).
+sha2 = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-vibo-secrets = { path = "../plugins/tauri-plugin-vibo-secrets" }

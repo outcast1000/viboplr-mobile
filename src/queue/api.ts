@@ -18,7 +18,11 @@ export const playerControl = (action: string, positionMs?: number) =>
  *  URL carries the credential and never reaches the webview. Android and
  *  Windows webviews spell a custom scheme as `http://<scheme>.localhost`. */
 export type ArtSubject = "track" | "album" | "artist";
+/** Bumped when covers the webview already cached (a day, see art.rs) must be
+ *  asked for again: 2 = Navidrome placeholders are no longer covers. */
+const ART_VERSION = 2;
+
 export function artUrl(trackId: number, px: 128 | 512 | 1024, subject: ArtSubject = "track"): string {
-  const path = `${subject}/${trackId}/${px}`;
+  const path = `${subject}/${trackId}/${px}?v=${ART_VERSION}`;
   return /Android|Windows/.test(navigator.userAgent) ? `http://vibo-art.localhost/${path}` : `vibo-art://localhost/${path}`;
 }

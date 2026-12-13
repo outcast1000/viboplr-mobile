@@ -12,6 +12,8 @@
 //! track's album art, so one cache per track serves all three.
 //!
 //! A track with no artwork answers 404, which the UI shows as its placeholder.
+//! A server's own placeholder (Navidrome's stock disc) counts as no artwork
+//! (`cover_check`), as on the desktop.
 //! A failed fetch answers 502 and is logged; it is not cached, so the next
 //! view tries again.
 
@@ -108,7 +110,15 @@ fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Optio
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("art");
     let cached = cache_file(&dir, track_id, px);
     if let Ok(bytes) = std::fs::read(&cached) {
-        return Ok(Some(bytes));
+        // Cached before placeholders were recognised: drop it for good.
+        if !crate::cover_check::is_navidrome_placeholder(&bytes) {
+            return Ok(Some(bytes));
+        }
+        if let Err(e) = std::fs::remove_file(&cached) {
+            log::error!("removing the cached placeholder of track {track_id} failed: {e}");
+        }
+        mark_none(&dir, track_id);
+        return Ok(None);
     }
     if none_file(&dir, track_id).exists() {
         return Ok(None);
@@ -137,14 +147,17 @@ fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Optio
     if !status.is_success() {
         return Err(format!("the server answered {status} for the cover"));
     }
-    let is_image = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| t.starts_with("image/"));
+    let header = |name: reqwest::header::HeaderName| {
+        resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
+    };
+    let (content_type, cache_control) = (header(reqwest::header::CONTENT_TYPE), header(reqwest::header::CACHE_CONTROL));
     let bytes = resp.bytes().map_err(|e| format!("reading cover failed: {}", e.without_url()))?.to_vec();
-    if !is_image || bytes.is_empty() {
-        // Subsonic answers "no art" with a JSON/XML error, not a 404.
+    // Subsonic answers "no art" with a JSON/XML error, and Navidrome with its
+    // stock image: neither is a cover.
+    if let Err(why) =
+        crate::cover_check::classify_cover_response(status.as_u16(), content_type.as_deref(), cache_control.as_deref(), &bytes)
+    {
+        log::info!("track {track_id} has no cover: {why}");
         mark_none(&dir, track_id);
         return Ok(None);
     }

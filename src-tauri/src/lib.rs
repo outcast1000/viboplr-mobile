@@ -3,6 +3,7 @@
 mod android_tls;
 mod art;
 mod commands;
+mod cover_check;
 pub mod db;
 pub mod error_chain;
 pub mod image_provider;
