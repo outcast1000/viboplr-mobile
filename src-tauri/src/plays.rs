@@ -86,6 +86,29 @@ pub async fn plays_drain<R: Runtime>(app: AppHandle<R>) -> Result<u64, String> {
     .await
 }
 
+/// Settings: whether counted plays are reported to the user's servers.
+#[tauri::command]
+pub async fn plays_report_get<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    crate::commands::run_blocking(move || {
+        app.player().report_plays().map_err(|e| {
+            log::error!("plays_report_get failed: {e}");
+            e
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plays_report_set<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+    crate::commands::run_blocking(move || {
+        app.player().set_report_plays(enabled).map_err(|e| {
+            log::error!("plays_report_set({enabled}) failed: {e}");
+            e
+        })
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

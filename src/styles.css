@@ -427,9 +427,20 @@ button.icon.small {
   min-height: 36px;
   padding: 0;
 }
+/* The status bar's strip stays opaque, so sticky bars don't slide under its icons. */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--bg);
+  z-index: 3;
+}
 .topbar {
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -502,7 +513,7 @@ button.icon.small {
 }
 .search-head {
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -766,4 +777,57 @@ button.icon.small {
 .now-head {
   display: flex;
   margin: 0 -12px;
+}
+
+/* Settings */
+.setting {
+  padding: 0 16px;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  font-size: 16px;
+}
+.setting-text {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.setting-text .hint {
+  line-height: 1.4;
+}
+.switch {
+  appearance: none;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: #3a3d46;
+  position: relative;
+  transition: background 0.15s ease;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.15s ease;
+}
+.switch:checked {
+  background: var(--accent);
+}
+.switch:checked::after {
+  transform: translateX(20px);
+  background: var(--on-accent);
+}
+.switch:disabled {
+  opacity: 0.5;
 }

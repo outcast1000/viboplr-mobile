@@ -29,7 +29,6 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private val main = Handler(Looper.getMainLooper())
-    private var reporter: PlayReporter? = null
 
     /**
      * Counts plays by real listening time (design doc, Playback > Scrobbling):
@@ -45,7 +44,7 @@ class PlaybackService : MediaSessionService() {
         val title = meta?.title?.toString() ?: ""
         val info = PlayInfos.get(play.mediaId)
         PlayJournal.append(play, info, title, meta?.artist?.toString(), meta?.albumTitle?.toString())
-        info?.report?.let { reporter?.report(it, play.startedAtMs, title) }
+        info?.report?.let { PlayReporter.report(it, play.startedAtMs, title) }
     }
 
     private fun currentItemWith(mediaId: String): MediaItem? =
@@ -69,7 +68,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         PlayJournal.init(this)
-        reporter = PlayReporter(this).also { it.start() }
+        PlayReporter.init(this)
+        PlayReporter.start()
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -149,8 +149,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         main.removeCallbacks(countCheck)
-        reporter?.stop()
-        reporter = null
+        PlayReporter.stop()
         session?.run {
             player.release()
             release()

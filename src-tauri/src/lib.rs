@@ -130,6 +130,8 @@ pub fn run() {
             queue::player_control,
             queue::player_state,
             plays::plays_drain,
+            plays::plays_report_get,
+            plays::plays_report_set,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

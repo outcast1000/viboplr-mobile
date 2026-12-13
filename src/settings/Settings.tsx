@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Servers } from "../servers/Servers";
 
-/** Settings, opened from the avatar on Home. Servers for now; accounts
- *  (Last.fm, Community), playback and data use join it later. */
+/** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
+ *  and data use join it later. */
 export function Settings() {
   return (
     <section>
@@ -12,6 +14,61 @@ export function Settings() {
       <div className="pad-x">
         <Servers />
       </div>
+      <h2 className="section-title">Listening</h2>
+      <ReportPlays />
     </section>
+  );
+}
+
+/** Whether the playback service tells the server a play counted. Off by default. */
+function ReportPlays() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    invoke<boolean>("plays_report_get")
+      .then(setEnabled)
+      .catch((e) => {
+        console.error("reading the play-report setting failed", e);
+        setError(String(e));
+      });
+  }, []);
+
+  async function change(next: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke("plays_report_set", { enabled: next });
+      setEnabled(next);
+    } catch (e) {
+      console.error(`turning play reports ${next ? "on" : "off"} failed`, e);
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="setting">
+      <label className="setting-row">
+        <span className="setting-text">
+          <span className="item-title">Report plays to your servers</span>
+          <span className="hint">
+            When a play counts (half the track or 4 minutes), tell the server it was played, so its play counts and recently
+            played stay up to date. Plays that can't be sent wait until the phone is back online.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          className="switch"
+          checked={enabled ?? false}
+          disabled={enabled == null || busy}
+          onChange={(e) => void change(e.currentTarget.checked)}
+        />
+      </label>
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }

@@ -152,6 +152,17 @@ impl<R: Runtime> Player<R> {
         self.call("control", serde_json::json!({ "action": action, "positionMs": position_ms })).map(|_| ())
     }
 
+    /// Whether the service reports counted plays to the server (off by default).
+    pub fn report_plays(&self) -> Result<bool, String> {
+        let v = self.call("getReportPlays", serde_json::json!({}))?;
+        v["enabled"].as_bool().ok_or_else(|| "player: getReportPlays answered without `enabled`".to_string())
+    }
+
+    /// Turn reporting on or off; off also drops the reports still waiting.
+    pub fn set_report_plays(&self, enabled: bool) -> Result<(), String> {
+        self.call("setReportPlays", serde_json::json!({ "enabled": enabled })).map(|_| ())
+    }
+
     /// Counted plays the core hasn't recorded yet, oldest first.
     pub fn read_journal(&self) -> Result<Vec<JournalPlay>, String> {
         let v = self.call("readJournal", serde_json::json!({}))?;

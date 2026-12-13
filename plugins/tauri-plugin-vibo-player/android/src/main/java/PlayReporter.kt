@@ -26,30 +26,59 @@ import java.util.concurrent.Executors
  * each new report; one older than [MAX_AGE_MS] is dropped. A refusal (the
  * server answers 4xx, or Subsonic's `"status":"failed"`) is not retried.
  *
+ * Off until the user turns it on in Settings ([isEnabled]).
+ *
  * Requests carry the credential: URLs and headers are never logged.
  */
-class PlayReporter(context: Context) {
-    private companion object {
-        const val TAG = "ViboPlayer"
-        const val FILE = "play-reports.json"
-        const val MAX_AGE_MS = 14L * 24 * 3600 * 1000
-        const val MAX_PENDING = 2_000
-        const val TIMEOUT_MS = 15_000
-    }
+object PlayReporter {
+    private const val TAG = "ViboPlayer"
+    private const val FILE = "play-reports.json"
+    private const val PREFS = "vibo-player"
+    private const val PREF_ENABLED = "reportPlaysToServer"
+    private const val MAX_AGE_MS = 14L * 24 * 3600 * 1000
+    private const val MAX_PENDING = 2_000
+    private const val TIMEOUT_MS = 15_000
 
-    private val file = File(context.applicationContext.filesDir, FILE)
-    /** One thread: file access and sends never overlap. */
-    private val worker = Executors.newSingleThreadExecutor()
-    private val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+    private lateinit var app: Context
+    private lateinit var file: File
+    /** One thread for the process: file access and sends never overlap. */
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vibo-play-reports").apply { isDaemon = true } }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             flush()
         }
     }
 
+    @Synchronized
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        file = File(app.filesDir, FILE)
+    }
+
+    /**
+     * Whether counted plays are reported to the server: the user's choice in
+     * Settings, off until they turn it on. Read at the moment a play counts.
+     */
+    fun isEnabled(): Boolean = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, false)
+
+    /** Turning it off also drops the reports still waiting: none is sent after. */
+    fun setEnabled(enabled: Boolean) {
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ENABLED, enabled).apply()
+        if (enabled) {
+            flush()
+        } else {
+            worker.execute {
+                if (file.exists() && !file.delete()) Log.e(TAG, "dropping the waiting play reports failed")
+            }
+        }
+    }
+
+    private fun connectivity(): ConnectivityManager? = app.getSystemService(ConnectivityManager::class.java)
+
     fun start() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) connectivity?.registerDefaultNetworkCallback(networkCallback)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) connectivity()?.registerDefaultNetworkCallback(networkCallback)
         } catch (ex: Exception) {
             Log.e(TAG, "watching the network for waiting play reports failed; they go with the next play", ex)
         }
@@ -58,16 +87,16 @@ class PlayReporter(context: Context) {
 
     fun stop() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) connectivity?.unregisterNetworkCallback(networkCallback)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) connectivity()?.unregisterNetworkCallback(networkCallback)
         } catch (ex: Exception) {
             Log.e(TAG, "stopping the network watch failed", ex)
         }
-        worker.shutdown()
     }
 
     /** Queue the report for a play that started at [startedAtMs], and send what is waiting. */
     fun report(spec: ReportSpec, startedAtMs: Long, title: String) {
         worker.execute {
+            if (!isEnabled()) return@execute
             val pending = load()
             val o = JSONObject()
             o.put("id", UUID.randomUUID().toString())
@@ -86,11 +115,7 @@ class PlayReporter(context: Context) {
 
     /** Try every waiting report again. */
     fun flush() {
-        try {
-            worker.execute { sendAll() }
-        } catch (ex: java.util.concurrent.RejectedExecutionException) {
-            // Stopped: the service is going; the reports wait for the next start.
-        }
+        worker.execute { if (isEnabled()) sendAll() }
     }
 
     private enum class Outcome { SENT, RETRY, REFUSED }

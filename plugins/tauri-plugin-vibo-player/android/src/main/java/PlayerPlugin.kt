@@ -87,6 +87,11 @@ class ControlArgs {
 }
 
 @InvokeArg
+class EnabledArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
 class RemoveJournalArgs {
     var ids: Array<String> = emptyArray()
 }
@@ -126,6 +131,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     init {
         PlayJournal.init(activity)
         PlayJournal.addListener(journalListener)
+        PlayReporter.init(activity)
     }
 
     private val listener = object : Player.Listener {
@@ -406,6 +412,21 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             Player.STATE_ENDED -> c.seekToDefaultPosition(0)
         }
         c.play()
+    }
+
+    /** Whether counted plays are reported to the server (Settings; off by default). */
+    @Command
+    fun getReportPlays(invoke: Invoke) {
+        val o = JSObject()
+        o.put("enabled", PlayReporter.isEnabled())
+        invoke.resolve(o)
+    }
+
+    @Command
+    fun setReportPlays(invoke: Invoke) {
+        val args = invoke.parseArgs(EnabledArgs::class.java)
+        PlayReporter.setEnabled(args.enabled)
+        invoke.resolve()
     }
 
     /** Counted plays not yet recorded by the core, oldest first. */
