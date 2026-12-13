@@ -92,8 +92,29 @@ export function menuTrack(t: Track): MenuTrack {
   };
 }
 
-export function TrackRows({ tracks, numbered = false }: { tracks: Track[]; numbered?: boolean }) {
-  const { play, starting } = usePlayTracks();
+/** Tracks, each tap playing the list from there — or, with `onPlay`, doing
+ *  what the caller says (search starts a radio station from the track). */
+export function TrackRows({
+  tracks,
+  numbered = false,
+  onPlay,
+}: {
+  tracks: Track[];
+  numbered?: boolean;
+  onPlay?: (t: Track) => Promise<unknown>;
+}) {
+  const { play: playList, starting: listStarting } = usePlayTracks();
+  const [ownStarting, setOwnStarting] = useState<number | null>(null);
+  const starting = onPlay ? ownStarting : listStarting;
+  const play = async (list: Track[], i: number) => {
+    if (!onPlay) return playList(list, i);
+    setOwnStarting(list[i].id);
+    try {
+      await onPlay(list[i]);
+    } finally {
+      setOwnStarting(null);
+    }
+  };
   const current = usePlayback().current?.trackId;
   const menus = useMenus();
   return (
@@ -216,12 +237,14 @@ export function KindList({
   mediaType,
   sort,
   sortDir,
+  onPlayTrack,
 }: {
   entity: Entity;
   query?: string;
   mediaType?: MediaType;
   sort?: string;
   sortDir?: "asc" | "desc";
+  onPlayTrack?: (t: Track) => Promise<unknown>;
 }) {
   const [pages, setPages] = useState<KindPage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -266,7 +289,7 @@ export function KindList({
         loading={busy && pages.length === 0}
         empty={pages.length > 0 && total === 0 && (query ? `No ${what} match “${query}”.` : `No ${what} yet.`)}
       />
-      {entity === "tracks" && <TrackRows tracks={tracks} />}
+      {entity === "tracks" && <TrackRows tracks={tracks} onPlay={onPlayTrack} />}
       {entity === "albums" && <AlbumRows albums={albums} />}
       {entity === "artists" && <ArtistRows artists={artists} />}
       {entity === "tags" && <TagRows tags={tags} />}

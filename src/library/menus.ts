@@ -2,6 +2,7 @@ import { setTrackLike, trackLiked, type SongRef } from "../likes/api";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { showMenu } from "../ui/menu";
+import { useRadio } from "../radio/radio";
 import { albumById, albumTracks, artistById, type Album } from "./api";
 
 /** A track as a menu needs it: what to queue, the song its like belongs to,
@@ -17,6 +18,7 @@ export interface MenuTrack extends SongRef {
 export function useMenus() {
   const nav = useNav();
   const playback = usePlayback();
+  const startRadio = useRadio();
 
   const fail = (what: string, e: unknown) => {
     console.error(`${what} failed`, e);
@@ -35,6 +37,7 @@ export function useMenus() {
       choice = await showMenu(t.title, [t.artist, t.album].filter(Boolean).join(" · ") || null, [
         { id: "next", label: "Play next", disabled: t.trackId == null },
         { id: "queue", label: "Add to queue", disabled: t.trackId == null },
+        { id: "radio", label: "Start radio" },
         { id: "like", label: liked ? "Remove from Liked songs" : "Add to Liked songs" },
         { id: "album", label: "Go to album", disabled: t.albumId == null },
         { id: "artist", label: "Go to artist", disabled: t.artistId == null },
@@ -48,6 +51,9 @@ export function useMenus() {
           return await playback.playNext([t.trackId!]);
         case "queue":
           return await playback.addToQueue([t.trackId!]);
+        case "radio":
+          await startRadio(t);
+          return;
         case "like":
           await setTrackLike(t, !liked);
           return playback.showNotice({ kind: "info", text: liked ? "Removed from Liked songs" : "Added to Liked songs" });

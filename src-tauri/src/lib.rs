@@ -16,6 +16,7 @@ pub mod models;
 pub mod placeholder_names;
 mod plays;
 mod queue;
+mod radio;
 pub mod scanner;
 pub mod server_detect;
 mod servers;
@@ -128,6 +129,8 @@ pub fn run() {
             likes::get_track_like_states,
             likes::liked_tracks,
             likes::menu_show,
+            radio::build_radio_station,
+            radio::pick_radio_seeds,
             queue::queue_get,
             queue::queue_play,
             queue::queue_insert,

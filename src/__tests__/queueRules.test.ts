@@ -73,3 +73,12 @@ describe("countThresholdSecs", () => {
     expect(countThresholdSecs(600)).toBe(240);
   });
 });
+
+import { stationQueue } from "../radio/radio";
+describe("stationQueue", () => {
+  it("plays the station's library tracks in order, the seed first", () => {
+    const t = (id: number) => ({ id }) as never;
+    expect(stationQueue({ seedInLibrary: true, tracks: [t(7), t(3), t(9)] })).toEqual([7, 3, 9]);
+    expect(stationQueue({ seedInLibrary: false, tracks: [] })).toEqual([]);
+  });
+});

@@ -4,6 +4,7 @@ import { AlbumShelf, ArtistRows, artistDetail, KindList, TrackRows, usePlayTrack
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
 import { BackIcon, CloseIcon, PlayIcon, SearchIcon } from "../ui/icons";
+import { useRadio } from "../radio/radio";
 import { addRecent, loadRecents, removeRecent, saveRecents, type Recent } from "./recents";
 
 type Kind = "all" | "tracks" | "albums" | "artists" | "videos";
@@ -19,6 +20,7 @@ const DEBOUNCE_MS = 150;
  *  grouped by kind, with recent searches before the first letter. */
 export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
   const nav = useNav();
+  const startRadio = useRadio();
   const [text, setText] = useState(initialQuery);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<Kind>("all");
@@ -156,7 +158,12 @@ export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
       )}
       {query && active && (
         <div onClickCapture={() => remember({ kind: "query", text: query })}>
-          <KindList entity={active.entity} mediaType={active.mediaType} query={query} />
+          <KindList
+            entity={active.entity}
+            mediaType={active.mediaType}
+            query={query}
+            onPlayTrack={(t) => startRadio({ title: t.title, artist: t.artist_name })}
+          />
         </div>
       )}
     </section>
@@ -219,6 +226,7 @@ function AllResults({
   onPlayed: () => void;
 }) {
   const { artists, albums, tracks, top } = results;
+  const startRadio = useRadio();
   if (artists.length + albums.length + tracks.length === 0) {
     return <p className="hint pad">Nothing on your servers matches “{query}”.</p>;
   }
@@ -230,7 +238,7 @@ function AllResults({
         <>
           <SectionHead title="Tracks" more={tracks.length > 5 ? () => onSeeAll("tracks") : undefined} count={counts.tracks} />
           <div onClickCapture={onPlayed}>
-            <TrackRows tracks={tracksShown} />
+            <TrackRows tracks={tracksShown} onPlay={(t) => startRadio({ title: t.title, artist: t.artist_name })} />
           </div>
         </>
       )}
@@ -281,6 +289,7 @@ function TopCard({
   onPlayed: () => void;
 }) {
   const { play } = usePlayTracks();
+  const startRadio = useRadio();
   const [busy, setBusy] = useState(false);
   let label: string, title: string, sub: string, open: () => void, playIt: (() => Promise<void>) | null;
   if (top.kind === "artist") {
@@ -297,8 +306,9 @@ function TopCard({
     if (i < 0) return null;
     const t = results.tracks[i];
     [label, title, sub] = [t.media_type === "video" ? "Video" : "Track", t.title, [t.artist_name, t.album_title].filter(Boolean).join(" · ")];
-    open = () => void play(results.tracks, i).then(onPlayed);
-    playIt = () => play(results.tracks, i);
+    // A track found by search starts a radio station from it (it plays first).
+    open = () => void startRadio({ title: t.title, artist: t.artist_name }).then(onPlayed);
+    playIt = () => startRadio({ title: t.title, artist: t.artist_name }).then(() => undefined);
   }
   const subject = top.kind;
   return (
