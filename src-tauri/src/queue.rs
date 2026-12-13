@@ -290,6 +290,7 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient) -> Result<QueueIt
         album: track.album_title.clone(),
         artwork_url,
         duration_ms: track.duration_secs.filter(|d| *d > 0.0).map(|d| (d * 1000.0) as u64),
+        video: track.media_type == "video",
     })
 }
 
@@ -697,6 +698,13 @@ pub async fn player_control<R: Runtime>(app: AppHandle<R>, action: String, posit
         }))
     })
     .await
+}
+
+/// Open the full-screen picture of the video playing now (Now Playing's
+/// Watch button; a video that starts while the app is in front opens it itself).
+#[tauri::command]
+pub async fn player_show_video<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    crate::commands::run_blocking(move || logged("player_show_video", app.player().show_video())).await
 }
 
 /// The service's current state, for the webview to catch up from when it

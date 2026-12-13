@@ -958,3 +958,35 @@ button.small-btn {
   border-radius: 0;
   color: #ecedef;
 }
+label.check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+}
+label.check input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+label.check .hint {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+select {
+  font: inherit;
+  font-size: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+}
+.ok {
+  color: var(--accent);
+}
+button.watch {
+  align-self: center;
+  margin: 8px auto 0;
+}

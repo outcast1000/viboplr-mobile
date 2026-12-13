@@ -42,6 +42,8 @@ class QueueItem {
     var album: String? = null
     var artworkUrl: String? = null
     var durationMs: Long? = null
+    /** Shown on [VideoActivity]'s surface. */
+    var video: Boolean = false
 }
 
 @InvokeArg
@@ -120,6 +122,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     private var connecting = false
     private val waiting = mutableListOf<Pair<(MediaController) -> Unit, (String) -> Unit>>()
     private var events: Channel? = null
+    /** The app's activity is in front (a video may open over it). */
+    private var resumed = true
 
     /** A play counted: the core drains the journal while the app runs. */
     private val journalListener: () -> Unit = {
@@ -151,6 +155,19 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                 )
             ) {
                 send(stateOf(player))
+            }
+            if (ev.contains(Player.EVENT_TRACKS_CHANGED)) {
+                Tracks.unplayableSound(player.currentTracks)?.let { what ->
+                    val w = JSObject()
+                    w.put("type", "warning")
+                    w.put("message", "The sound of \"${player.currentMediaItem?.mediaMetadata?.title ?: "this video"}\" ($what) can't be played on this phone")
+                    w.put("mediaId", player.currentMediaItem?.mediaId)
+                    send(w)
+                }
+            }
+            // A video that starts while the app is in front opens its picture.
+            if (ev.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && resumed && player.playWhenReady && VideoActivity.isVideo(player.currentMediaItem)) {
+                VideoActivity.start(activity)
             }
         }
 
@@ -206,6 +223,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             },
         )
         o.put("counted", PlayCountState.isCounted(item?.mediaId))
+        o.put("video", VideoActivity.isVideo(item))
         o.put("at", System.currentTimeMillis())
         return o
     }
@@ -272,6 +290,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         // Never the real URL: it carries the credential (see ArtworkUrls).
         q.artworkUrl?.let { meta.setArtworkUri(ArtworkUrls.register(q.id, it)) }
         q.durationMs?.let { meta.setDurationMs(it) }
+        meta.setMediaType(if (q.video) MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC)
         PlayInfos.register(
             q.id,
             PlayInfo(q.trackId, q.report?.let { ReportSpec(it.method, it.url, it.headers, it.fallbackUrl, it.failIfBodyContains) }),
@@ -464,6 +483,33 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(RemoveJournalArgs::class.java)
         PlayJournal.remove(args.ids.toSet())
         invoke.resolve()
+    }
+
+    /** Open the picture of the video playing now. */
+    @Command
+    fun showVideo(invoke: Invoke) {
+        withController(invoke) { c ->
+            if (!VideoActivity.isVideo(c.currentMediaItem)) {
+                invoke.reject("What is playing is not a video")
+                return@withController
+            }
+            VideoActivity.start(activity)
+            invoke.resolve()
+        }
+    }
+
+    // The no-argument hooks: the AppCompatActivity ones need appcompat, which
+    // this library doesn't depend on (onDestroy below is the same).
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onResume() {
+        resumed = true
+        super.onResume()
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     @Command

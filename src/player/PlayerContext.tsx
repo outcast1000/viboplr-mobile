@@ -31,6 +31,8 @@ export interface PlayerState {
   repeatMode: string;
   /** The item playing now has counted as a play (in the history). */
   counted?: boolean;
+  /** The item playing now is a video (shown full screen by the service). */
+  video?: boolean;
   /** Wall-clock ms when the service read `positionMs`. */
   at: number;
 }
@@ -97,12 +99,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       invoke<number>("plays_drain").catch((e) => console.error("plays_drain failed", e));
     };
     catchUp();
-    const offPlayer = listen<(PlayerState & { type: "state" }) | (PlayerError & { type: "error" }) | { type: "played" }>("player-event", (e) => {
+    const offPlayer = listen<
+      | (PlayerState & { type: "state" })
+      | (PlayerError & { type: "error" })
+      | { type: "warning"; message: string; mediaId: string | null }
+      | { type: "played" }
+    >("player-event", (e) => {
       if (e.payload.type === "state") {
         setState(e.payload);
       } else if (e.payload.type === "error") {
         console.error("playback error", e.payload);
         setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
+      } else if (e.payload.type === "warning") {
+        // It plays on, but not as it should (a video without its sound).
+        console.error("playback warning", e.payload);
+        setNotice({ kind: "error", text: `${e.payload.message}.` });
       }
     });
     const offQueue = listen<QueueView>("queue-changed", (e) => setQueue(e.payload));

@@ -12,9 +12,12 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 
 /// The app event every player state change and error is emitted as.
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
-/// title, artist, album, positionMs, durationMs, repeatMode, counted, at}`
-/// (`counted`: the item playing now has counted as a play),
-/// `{"type":"error", code, message, index, mediaId}`, or `{"type":"played"}`
+/// title, artist, album, positionMs, durationMs, repeatMode, counted, video, at}`
+/// (`counted`: the item playing now has counted as a play; `video`: it is a
+/// video, shown full screen by the service's `VideoActivity`),
+/// `{"type":"error", code, message, index, mediaId}`,
+/// `{"type":"warning", message, mediaId}` when an item plays on but not
+/// whole (a video whose sound this phone can't decode), or `{"type":"played"}`
 /// when a play counted and went into the journal ([`Player::read_journal`]).
 pub const PLAYER_EVENT: &str = "player-event";
 
@@ -75,6 +78,8 @@ pub struct QueueItem {
     /// Cover art for the notification and lock screen. **May carry the credential.**
     pub artwork_url: Option<String>,
     pub duration_ms: Option<u64>,
+    /// A video: the service shows it full screen while the app is in front.
+    pub video: bool,
 }
 
 pub struct Player<R: Runtime> {
@@ -187,6 +192,11 @@ impl<R: Runtime> Player<R> {
     }
 
     /// The service's current state (the `state` event's payload).
+    /// Open the full-screen picture of the video playing now.
+    pub fn show_video(&self) -> Result<(), String> {
+        self.call("showVideo", serde_json::json!({})).map(|_| ())
+    }
+
     pub fn state(&self) -> Result<serde_json::Value, String> {
         self.call("getState", serde_json::json!({}))
     }

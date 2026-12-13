@@ -2,10 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { listServers, removeServer, resyncServer, type ServerSummary, type SyncProgress } from "./api";
 import { AddServer } from "./AddServer";
+import { EditServer } from "./EditServer";
 
 function lastSynced(s: ServerSummary): string {
   if (!s.last_synced_at) return "Not synced yet";
   return `Synced ${new Date(s.last_synced_at * 1000).toLocaleString()}`;
+}
+
+function autoSync(s: ServerSummary): string {
+  if (!s.enabled) return "Disabled";
+  if (!s.auto_update) return "Syncs only when you ask";
+  const m = s.auto_update_interval_mins;
+  return `Syncs every ${m < 60 ? `${m} min` : `${m / 60} h`}`;
 }
 
 const PROGRESS_REFRESH_MS = 2000;
@@ -22,6 +30,7 @@ export function Servers() {
   const [rowError, setRowError] = useState<Record<number, string>>({});
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ServerSummary | null>(null);
   // Tracks are written album by album during a sync, so the counts are read
   // again as progress arrives, at most this often.
   const lastProgressRefresh = useRef(0);
@@ -88,6 +97,19 @@ export function Servers() {
     }
   }
 
+  if (editing) {
+    return (
+      <EditServer
+        server={editing}
+        onSaved={() => {
+          setEditing(null);
+          void refresh();
+        }}
+        onCancel={() => setEditing(null)}
+      />
+    );
+  }
+
   if (adding) {
     return (
       <AddServer
@@ -127,7 +149,9 @@ export function Servers() {
                   </span>
                 </div>
               ) : (
-                <div className="hint">{lastSynced(s)}</div>
+                <div className="hint">
+                  {lastSynced(s)} · {autoSync(s)}
+                </div>
               )}
               {!syncing && s.last_sync_error && <p className="error">Last sync failed: {s.last_sync_error}</p>}
               {rowError[s.id] && <p className="error">{rowError[s.id]}</p>}
@@ -145,6 +169,9 @@ export function Servers() {
                 <div className="actions">
                   <button className="secondary" disabled={syncing} onClick={() => setConfirmRemove(s.id)}>
                     Remove
+                  </button>
+                  <button className="secondary" disabled={syncing} onClick={() => setEditing(s)}>
+                    Edit
                   </button>
                   <button disabled={syncing} onClick={() => void resync(s.id)}>
                     Sync now

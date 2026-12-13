@@ -7,6 +7,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application>
+        <!-- Full-screen video, a surface for the service's player. Rotates
+             freely; handles its own configuration changes so the picture
+             doesn't flash on rotation. -->
+        <activity
+            android:name="com.alex.viboplr.player.VideoActivity"
+            android:exported="false"
+            android:screenOrientation="fullSensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <service
             android:name="com.alex.viboplr.player.PlaybackService"
             android:exported="true"

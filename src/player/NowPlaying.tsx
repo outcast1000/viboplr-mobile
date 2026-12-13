@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
 import { usePlayback } from "./PlayerContext";
@@ -25,6 +26,12 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const counted = p.state?.counted === true && p.state.mediaId === p.current.key;
   const threshold = countThresholdSecs(p.durationMs > 0 ? p.durationMs / 1000 : p.current.durationSecs);
   const markPct = threshold != null && p.durationMs > 0 ? (threshold * 1000 * 100) / p.durationMs : null;
+  const isVideo = p.state?.video === true && p.state.mediaId === p.current.key;
+  const watch = () =>
+    invoke("player_show_video").catch((e) => {
+      console.error("player_show_video failed", e);
+      p.showNotice({ kind: "error", text: `Showing the video failed: ${String(e)}` });
+    });
   const commit = () => {
     if (dragMs == null) return;
     void p.control("seek", dragMs);
@@ -41,6 +48,11 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         </button>
       </div>
       <Art trackId={p.current.trackId} px={1024} className="now-art" />
+      {isVideo && (
+        <button className="watch" onClick={() => void watch()}>
+          Watch video
+        </button>
+      )}
       <div className="now-title-row">
         <div className="now-text">
           <h2>{p.current.title}</h2>

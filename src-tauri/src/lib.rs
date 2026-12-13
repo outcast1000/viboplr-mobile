@@ -108,7 +108,7 @@ pub fn run() {
             app.manage(queue::QueueState(Mutex::new(restored)));
             queue::follow_player(app.handle());
             plays::follow(app.handle());
-            servers::sync_stale_servers(app.handle(), &db);
+            servers::start_auto_update(app.handle(), &db);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -118,6 +118,9 @@ pub fn run() {
             servers::list_servers,
             servers::resync_server,
             servers::remove_server,
+            servers::update_server,
+            servers::update_server_connection,
+            servers::test_server_connection,
             library::browse_artists,
             library::browse_albums,
             library::album_tracks,
@@ -145,6 +148,7 @@ pub fn run() {
             queue::queue_randomize,
             queue::player_control,
             queue::player_state,
+            queue::player_show_video,
             plays::plays_drain,
             history::history_recent_page,
             history::history_tracks_page,
