@@ -997,3 +997,65 @@ button.watch {
   background: #000;
   border-radius: 12px;
 }
+
+/* App updates (update/UpdateViews.tsx) */
+.update-banner {
+  display: grid;
+  gap: 8px;
+  margin: 8px 16px 0;
+  padding: 12px 12px 12px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.update-banner.has-error {
+  border-color: var(--danger);
+}
+.update-banner p {
+  margin: 0;
+  font-size: 14px;
+}
+.update-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-banner-title {
+  flex: 1;
+  font-weight: 600;
+}
+.update-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.update-progress {
+  display: grid;
+  gap: 4px;
+}
+.update-progress progress {
+  width: 100%;
+}
+.update-notes {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: inherit;
+  font-size: 14px;
+  color: var(--muted);
+}
+.update-section {
+  display: grid;
+  gap: 8px;
+}
+.update-error p {
+  margin: 0 0 4px;
+}
+.update-detail {
+  font-size: 12px;
+  word-break: break-word;
+}
+.update-beta {
+  margin-top: 8px;
+}

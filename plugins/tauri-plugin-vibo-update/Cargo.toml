@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-vibo-update"
+version = "0.1.0"
+description = "Vibo Mobile: installs the app's own update APK through Android's PackageInstaller"
+authors = ["outcast1000"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+links = "tauri-plugin-vibo-update"
+
+[dependencies]
+tauri = "2"
+serde = { version = "1", features = ["derive"] }
+log = "0.4"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

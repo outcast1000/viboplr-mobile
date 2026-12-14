@@ -14,6 +14,8 @@ import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { BackIcon, HomeIcon, LibraryIcon } from "./ui/icons";
+import { UpdateProvider } from "./update/UpdateContext";
+import { UpdateBanner } from "./update/UpdateViews";
 
 type Tab = "home" | "library";
 
@@ -23,8 +25,10 @@ type Tab = "home" | "library";
 export default function App() {
   return (
     <PlayerProvider>
-      <PluginHost />
-      <Shell />
+      <UpdateProvider>
+        <PluginHost />
+        <Shell />
+      </UpdateProvider>
     </PlayerProvider>
   );
 }
@@ -81,6 +85,7 @@ function Shell() {
             {top.kind === "queue" && <span className="topbar-title">Queue</span>}
           </div>
         )}
+        {!fullPlayer && <UpdateBanner />}
         <main className="app">
           {top?.kind === "album" && <AlbumView album={top.album} />}
           {top?.kind === "artist" && <ArtistView artist={top.artist} />}

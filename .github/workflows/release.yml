@@ -1,0 +1,239 @@
+name: Release
+
+# A version tag (made by scripts/bump.mjs) builds the signed APK and publishes
+# it as a GitHub release, which the in-app updater (src-tauri/src/app_update.rs)
+# offers. Modelled on the desktop's release.yml: the release stays a DRAFT,
+# invisible to every updater, until the tests and the build have both passed.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE_BASE64  the release keystore, base64 (F:\Android\keys\vibo-mobile-release.jks)
+#   ANDROID_KEY_ALIAS        its key alias
+#   ANDROID_KEY_PASSWORD     its password (store and key share it, as keystore.properties does)
+# The key must stay the same for the life of the app: Android refuses an update
+# signed with any other key.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)build, e.g. v0.2.0'
+        required: true
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: 29.0.14206865
+
+jobs:
+  prepare:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      release-id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Name the tag
+        id: tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${GITHUB_REF#refs/tags/}"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # An APK whose own version is below its tag would offer itself as an
+      # update forever. bump.mjs keeps them equal; this catches a hand-made tag.
+      - name: Tag matches the app version
+        shell: bash
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          APP=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "v$APP" != "$TAG" ]; then
+            echo "::error::Tag $TAG but tauri.conf.json says $APP. Make releases with scripts/bump.mjs."
+            exit 1
+          fi
+
+      - name: Release notes
+        run: node scripts/changelog.mjs "${{ steps.tag.outputs.tag }}" > "$RUNNER_TEMP/notes.md"
+
+      # Hyphenated tags (v0.2.0-beta.1) become prereleases: the stable channel
+      # skips them, the beta channel takes them. A re-run reuses the release
+      # (draft or already published) instead of making a second draft.
+      - name: Create the draft release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          PRERELEASE=false
+          if [[ "$TAG" == *-* ]]; then PRERELEASE=true; fi
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.draft) \(.id)\"" \
+            | sort | head -n1 | cut -d' ' -f2)
+          if [ -n "$ID" ]; then
+            echo "Reusing release $ID for $TAG"
+          else
+            ID=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$TAG" \
+              -f name="Vibo Mobile $TAG" \
+              -F body=@"$RUNNER_TEMP/notes.md" \
+              -F draft=true \
+              -F prerelease=$PRERELEASE \
+              --jq '.id')
+            echo "Created draft release $ID"
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
+  # Alongside the build, not in front of it; `publish` needs both.
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Linux libraries for the host build of the Tauri core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: TypeScript tests
+        run: npm test
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+  build:
+    needs: prepare
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android NDK
+        run: |
+          sdkmanager --install "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      # keystore.properties is what app/build.gradle.kts reads; without it the
+      # APK comes out unsigned, which no phone would accept as an update.
+      - name: Signing key
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::The ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets are required."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "password=$ANDROID_KEY_PASSWORD"
+          } > src-tauri/gen/android/keystore.properties
+
+      - name: Build the APK
+        run: npx tauri android build --apk --target aarch64 --ci
+
+      - name: Check the signature and upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          APK=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -n1)
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner
+          "$APKSIGNER" verify --print-certs "$APK"
+          NAME="vibo-mobile-${TAG#v}.apk"
+          ID="${{ needs.prepare.outputs.release-id }}"
+          # Into exactly prepare's release, by id: a draft can't be found by
+          # tag. A re-run replaces the asset it uploaded before.
+          OLD=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --jq ".[] | select(.name == \"$NAME\") | .id")
+          if [ -n "$OLD" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$OLD"; fi
+          gh api -X POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$NAME" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --input "$APK" --jq '.browser_download_url'
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" src-tauri/gen/android/keystore.properties
+
+  # The only step that makes a release visible to the updater.
+  publish:
+    needs: [prepare, test, build]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          LATEST=true
+          if [[ "$TAG" == *-* ]]; then LATEST=false; fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.prepare.outputs.release-id }}" \
+            -F draft=false -f make_latest=$LATEST --jq '.html_url'

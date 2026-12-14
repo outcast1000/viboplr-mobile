@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Servers } from "../servers/Servers";
 import { PluginsSection } from "../plugins/PluginsSection";
+import { UpdateSection } from "../update/UpdateViews";
 
 /** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
- *  and data use join it later. */
+ *  and data use join it later. About holds the version and app updates. */
 export function Settings() {
   return (
     <section>
@@ -19,6 +20,8 @@ export function Settings() {
       <ReportPlays />
       <h2 className="section-title">Plugins</h2>
       <PluginsSection />
+      <h2 className="section-title">About</h2>
+      <UpdateSection />
     </section>
   );
 }

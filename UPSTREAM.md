@@ -61,6 +61,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/plugin_signing.rs` | `src-tauri/src/plugin_signing.rs` | d0c97b9e | planned | 3 | First-party key only |
 | `src-tauri/src/cue_sheets.rs` | `src-tauri/src/cue_sheets.rs` | d0c97b9e | planned | 3 | Community `cues.*` |
 | `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | copied | 2 | Re-copied whole with `db/playlists.rs`, `db/auto_playlists.rs` and `db/mixes.rs`. Dropped 25 tests that need modules not yet copied: the information store (`info_*`, `test_respell_moves_cached_information_values`), image providers, the plugin scheduler, `test_both_readers_open_the_real_file_before_migrations_run`, `test_run_once_runs_a_pass_once_and_retries_a_failed_one`. Re-copy whole again as those arrive |
+| `src-tauri/src/commands/updates.rs` | `src-tauri/src/app_update.rs` | ce2ca650 | diverged | 4 | Rewritten, not copied: the desktop drives `tauri-plugin-updater`, which has no Android side. Same channels (stable skips prereleases, beta takes the newest of either), same 3-try retry of transient failures. Mobile reads the releases list for both channels, downloads the APK itself (size and GitHub's SHA-256 checked) and installs through `tauri-plugin-vibo-update` (PackageInstaller); Android's same-key rule stands in for minisign |
 
 ## TypeScript (`src/`)
 
@@ -70,6 +71,8 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src/utils/pluginFetchAbort.ts` | same | b0749ef0 | copied | 3 | Unchanged |
 | `src/types/plugin.ts`, `pluginVisualizer.ts`, `informationTypes.ts` | same | b0749ef0 | copied | 3 | `plugin.ts` unchanged below its imports, which come from `src/types/pluginDeps.ts` (loose stand-ins for desktop types not copied) |
 | `src/__tests__/pluginWorker.test.ts`, `pluginFetchAbort.test.ts` | same | b0749ef0 | copied | 3 | Unchanged |
+| `src/hooks/useAppUpdater.ts` (`humanizeUpdateError`) | `src/update/rules.ts` | ce2ca650 | diverged | 4 | Copied the error wording, cut the macOS/minisign branches, added Android's `INSTALL_*` codes. The hook is rewritten as `src/update/UpdateContext.tsx` (a context: the banner and Settings share it); `UpdateNoticeBanner.tsx` and Settings' update row as `src/update/UpdateViews.tsx`. Tests are mobile's own (`src/__tests__/updateRules.test.ts`) |
+| `.github/workflows/release.yml` | `.github/workflows/release.yml` | ce2ca650 | diverged | 4 | Same shape (draft → test + build → publish; hyphenated tags are prereleases). One Android build instead of tauri-action; the APK is uploaded to the draft by id. `scripts/bump.mjs` and `scripts/changelog.mjs` are small rewrites of the desktop's |
 
 ## Bundled plugins
 

@@ -1,6 +1,7 @@
 // Rust core copied from the desktop app (see UPSTREAM.md).
 #[cfg(target_os = "android")]
 mod android_tls;
+mod app_update;
 mod art;
 #[cfg(target_os = "android")]
 mod background;
@@ -90,6 +91,9 @@ pub fn run() {
         .plugin(tauri_plugin_vibo_secrets::init())
         .plugin(tauri_plugin_vibo_menu::init())
         .plugin(tauri_plugin_vibo_player::init())
+        // Installs the app's own update APK (app_update.rs).
+        .plugin(tauri_plugin_vibo_update::init())
+        .manage(app_update::PendingUpdate::default())
         // Cover art for the webview, fetched by the core (art.rs).
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
             art::handle(ctx.app_handle().clone(), request, responder)
@@ -186,6 +190,8 @@ pub fn run() {
             plays::plays_report_set,
             plays::plays_pending_reports,
             plays::plays_flush_reports,
+            app_update::app_update_check,
+            app_update::app_update_install,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
