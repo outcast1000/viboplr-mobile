@@ -6,6 +6,7 @@ mod art;
 #[cfg(target_os = "android")]
 mod background;
 mod commands;
+mod continuity;
 mod cover_check;
 pub mod cue_sheets;
 mod cues;
@@ -187,6 +188,7 @@ pub fn run() {
             home::home_mixes,
             home::pick_forgotten_mixes,
             home::your_lists,
+            continuity::continue_match,
             queue::queue_get,
             queue::queue_play,
             queue::queue_insert,

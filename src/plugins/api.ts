@@ -347,6 +347,11 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     },
     "cues.onChanged": (handler: unknown) => subscribe(pluginId, "cuesChanged", handler),
     "waveforms.onLookup": (handler: unknown) => subscribe(pluginId, "waveformLookup", handler),
+    // Home's "Continue from …" card asks it (src/home/continue.ts).
+    "continuity.onFetch": (handler: unknown) => {
+      if (typeof handler !== "function") throw new TypeError("continuity.onFetch: the handler must be a function");
+      return events.setContinuityFetcher(pluginId, handler as AnyFn);
+    },
   };
 }
 

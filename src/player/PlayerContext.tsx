@@ -67,7 +67,8 @@ interface Playback {
   clearNotice: () => void;
   /** Show a message above the mini player (errors stay until dismissed). */
   showNotice: (n: Notice) => void;
-  play: (trackIds: number[], startIndex: number) => Promise<void>;
+  /** `startMs`: into the start track (continuing where another device paused). */
+  play: (trackIds: number[], startIndex: number, startMs?: number) => Promise<void>;
   playNext: (trackIds: number[]) => Promise<void>;
   addToQueue: (trackIds: number[]) => Promise<void>;
   remove: (keys: string[]) => Promise<void>;
@@ -176,9 +177,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       notice,
       clearNotice: () => setNotice(null),
       showNotice: (n: Notice) => setNotice(n),
-      play: (ids, start) =>
+      play: (ids, start, startMs) =>
         run("queue_play", async () => {
-          const r = await queuePlay(ids, start);
+          const r = await queuePlay(ids, start, startMs);
           apply(r.view);
           if (r.leftOut > 0) {
             setNotice({ kind: "info", text: `The queue holds ${r.view.entries.length} tracks; ${r.leftOut} were left out.` });

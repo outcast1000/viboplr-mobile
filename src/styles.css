@@ -713,6 +713,67 @@ body::before {
   -webkit-box-orient: vertical;
 }
 
+/* Home: Continue from another device */
+.continue-card {
+  display: flex;
+  align-items: stretch;
+  margin: 4px 16px 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.continue-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 0 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.continue-main:disabled {
+  opacity: 0.7;
+}
+.continue-art {
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border-radius: 0;
+  background: var(--surface-2);
+}
+.continue-text {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.continue-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.continue-song {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.continue-sub {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.continue-close {
+  width: 44px;
+  flex: none;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 22px;
+}
+
 /* Album, artist and top-result headers */
 .hero {
   display: grid;

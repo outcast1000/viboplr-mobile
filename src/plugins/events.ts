@@ -22,6 +22,8 @@ interface PluginHandlers {
   /** `imageProviders.onFetch` handlers, by `<entity>:<provider>`, in registration order. */
   imageFetchers: Map<string, AnyFn>;
   nowPlayingFetchers: Map<string, AnyFn>;
+  /** `continuity.onFetch`: hands Home a session another device left. */
+  continuityFetcher: AnyFn | null;
   /** The last scrobble outcome the plugin reported (Settings shows it). */
   scrobbleReport: unknown;
 }
@@ -32,7 +34,7 @@ const scrobbleReportListeners = new Set<(pluginId: string, report: unknown) => v
 function of(pluginId: string): PluginHandlers {
   let p = plugins.get(pluginId);
   if (!p) {
-    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), imageFetchers: new Map(), nowPlayingFetchers: new Map(), scrobbleReport: null };
+    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), imageFetchers: new Map(), nowPlayingFetchers: new Map(), continuityFetcher: null, scrobbleReport: null };
     plugins.set(pluginId, p);
   }
   return p;
@@ -101,6 +103,30 @@ export const events = {
     const fn = plugins.get(pluginId)?.menuActions.get(actionId);
     if (!fn) throw new Error(`the plugin has no "${actionId}" menu action`);
     await fn(target);
+  },
+  /** One per plugin (registering again replaces); returns its unregister. */
+  setContinuityFetcher(pluginId: string, fn: AnyFn): () => void {
+    of(pluginId).continuityFetcher = fn;
+    return () => {
+      if (plugins.get(pluginId)?.continuityFetcher === fn) of(pluginId).continuityFetcher = null;
+    };
+  },
+  /** Ask every plugin that offers one for a session another device left, at
+   *  most `timeoutMs` each; their answers, the ones that came back. */
+  async continuitySessions(timeoutMs: number): Promise<unknown[]> {
+    const asks = [...plugins].flatMap(([pluginId, p]) => {
+      const fn = p.continuityFetcher;
+      if (!fn) return [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+          console.error(`[plugin:${pluginId}] continuity handler took over ${timeoutMs} ms`);
+          resolve(undefined);
+        }, timeoutMs);
+      });
+      return [Promise.race([call(pluginId, "continuity", fn, []), late]).finally(() => clearTimeout(timer))];
+    });
+    return (await Promise.all(asks)).filter((s) => s != null);
   },
   reportScrobble(pluginId: string, report: unknown) {
     of(pluginId).scrobbleReport = report;

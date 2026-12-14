@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueueMode, QueueView } from "./types";
 
 export const queueGet = () => invoke<QueueView>("queue_get");
-export const queuePlay = (trackIds: number[], startIndex: number) =>
-  invoke<{ view: QueueView; leftOut: number }>("queue_play", { trackIds, startIndex });
+export const queuePlay = (trackIds: number[], startIndex: number, startMs?: number) =>
+  invoke<{ view: QueueView; leftOut: number }>("queue_play", { trackIds, startIndex, startMs: startMs ?? null });
 export const queueInsert = (trackIds: number[], position?: number) =>
   invoke<QueueView>("queue_insert", { trackIds, position: position ?? null });
 export const queueRemove = (keys: string[]) => invoke<QueueView>("queue_remove", { keys });

@@ -515,11 +515,12 @@ pub fn queue_get<R: Runtime>(app: AppHandle<R>) -> Result<QueueView, String> {
     with_queue(&app, |q| Ok(q.view()))
 }
 
-/// Replace the queue with `track_ids` and play from `start_index`. A list
-/// longer than `QUEUE_MAX` keeps the stretch around the start; `left_out`
-/// says how many went, for the UI to say so.
+/// Replace the queue with `track_ids` and play from `start_index`, from
+/// `start_ms` into it when given (continuing where another device paused).
+/// A list longer than `QUEUE_MAX` keeps the stretch around the start;
+/// `left_out` says how many went, for the UI to say so.
 #[tauri::command]
-pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, start_index: usize) -> Result<PlayResult, String> {
+pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, start_index: usize, start_ms: Option<u64>) -> Result<PlayResult, String> {
     crate::commands::run_blocking(move || {
         logged("queue_play", (|| {
             if track_ids.is_empty() {
@@ -535,11 +536,12 @@ pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, star
                 let items = items_for(&app, &entries)?;
                 let index = start - from;
                 crate::art::prefetch(&app, vec![entries[index].track_id], ARTWORK_PX);
-                app.player().set_queue(&items, index, 0, true)?;
+                let start_ms = start_ms.unwrap_or(0);
+                app.player().set_queue(&items, index, start_ms, true)?;
                 app.player().set_repeat_mode(&q.mode)?;
                 q.entries = entries;
                 q.index = index as i32;
-                q.position_ms = 0;
+                q.position_ms = start_ms;
                 q.in_service = true;
                 changed(&app, q);
                 Ok(PlayResult { view: q.view(), left_out })

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { searchKind, type Album, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
+import { ContinueCard } from "./ContinueCard";
 import { useMenus } from "../library/menus";
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
@@ -26,8 +27,9 @@ import {
 
 const COOLDOWN_KEY = "vibo.home.radioSeedCooldown";
 
-/** Home: one-tap shortcuts, then the desktop's shelves in the desktop's
- *  order (Radio, Made for you, Discover by decade, Forgotten favorites).
+/** Home: what another device left to continue, one-tap shortcuts, then the
+ *  desktop's shelves in the desktop's order (Radio, Made for you, Discover by
+ *  decade, Forgotten favorites).
  *  A shelf with nothing to show is left out; one that fails says so. */
 export function Home() {
   const nav = useNav();
@@ -56,6 +58,7 @@ export function Home() {
       )}
       {!emptyLibrary && newest.data && (
         <>
+          <ContinueCard />
           <QuickGrid lists={lists.data} albums={albums.slice(0, 6)} />
           <RadioShelf />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
