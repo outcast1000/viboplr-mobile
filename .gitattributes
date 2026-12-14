@@ -1,0 +1,7 @@
+# Files whose exact bytes are hashed or signed. A Windows checkout with
+# core.autocrlf=true would rewrite them to CRLF, so the plugin-signing
+# fixtures would no longer match their signatures (plugin_signing.rs tests),
+# and the bundled Community plugin would differ from its release. Keep them
+# exactly as committed (as the desktop's .gitattributes does).
+src-tauri/tests/fixtures/plugin-signing/** -text
+src-tauri/bundled-plugins/** -text
