@@ -175,10 +175,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                     send(w)
                 }
             }
-            // A video that starts while the app is in front opens its picture.
-            if (ev.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && resumed && player.playWhenReady && VideoActivity.isVideo(player.currentMediaItem)) {
-                VideoActivity.start(activity)
-            }
+            maybeOpenVideo(player, ev)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -191,6 +188,26 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             ev.put("mediaId", c.currentMediaItem?.mediaId)
             send(ev)
         }
+    }
+
+    /** A video queued but not yet playing: it opens when play starts. */
+    private var videoToOpen: String? = null
+
+    /**
+     * A video that starts playing while the app is in front opens full
+     * screen: when it becomes the current item playing, or when it was queued
+     * paused (a restored queue) and play is then pressed. Not when Now
+     * Playing already shows it.
+     */
+    private fun maybeOpenVideo(player: Player, ev: Player.Events) {
+        val item = player.currentMediaItem
+        if (ev.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+            videoToOpen = if (VideoActivity.isVideo(item)) item?.mediaId else null
+        }
+        val id = videoToOpen ?: return
+        if (!player.playWhenReady || item?.mediaId != id) return
+        videoToOpen = null
+        if (resumed && !inline.isShown()) VideoActivity.start(activity)
     }
 
     private fun send(ev: JSObject) {

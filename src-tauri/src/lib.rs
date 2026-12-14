@@ -2,6 +2,8 @@
 #[cfg(target_os = "android")]
 mod android_tls;
 mod art;
+#[cfg(target_os = "android")]
+mod background;
 mod commands;
 mod cover_check;
 pub mod db;
@@ -27,7 +29,6 @@ pub mod sync;
 pub mod timing;
 pub mod user_url;
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -35,11 +36,10 @@ use tauri::Manager;
 
 use db::Database;
 
-/// Shared app state: the one database, opened at startup, and which servers
-/// are syncing right now.
+/// Shared app state: the one database, opened at startup. (Which servers are
+/// syncing is `servers::SYNCING`, shared with the background job.)
 pub struct AppState {
     pub db: Arc<Database>,
-    pub syncing: Mutex<HashSet<i64>>,
 }
 
 #[derive(Serialize)]
@@ -89,6 +89,9 @@ pub fn run() {
             art::handle(ctx.app_handle().clone(), request, responder)
         })
         .setup(|app| {
+            // The background sync job stands down while the core runs.
+            #[cfg(target_os = "android")]
+            background::CORE_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
             // Before anything can make an HTTPS request.
             #[cfg(target_os = "android")]
             if let Err(e) = android_tls::init() {
@@ -104,9 +107,16 @@ pub fn run() {
                 log::info!("startup: {} {:.1} ms", entry.label, entry.duration_ms);
             }
             let db = Arc::new(db);
-            app.manage(AppState { db: db.clone(), syncing: Mutex::new(HashSet::new()) });
-            let restored = queue::restore(app.handle());
-            app.manage(queue::QueueState(Mutex::new(restored)));
+            app.manage(AppState { db: db.clone() });
+            // Managed before it is filled: the webview's first calls can come
+            // while the restore still waits on the database (a sync holding it),
+            // and must wait on the queue's lock, not find no queue at all.
+            app.manage(queue::QueueState(Mutex::new(queue::Queue::default())));
+            {
+                let state = app.state::<queue::QueueState>();
+                let mut q = state.0.lock().unwrap();
+                *q = queue::restore(app.handle());
+            }
             queue::follow_player(app.handle());
             plays::follow(app.handle());
             servers::start_auto_update(app.handle(), &db);
@@ -161,9 +171,42 @@ pub fn run() {
             plays::plays_pending_reports,
             plays::plays_flush_reports,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
             log::error!("Vibo failed to start: {e}");
             panic!("error while running Vibo: {e}");
+        })
+        .run(|_app, event| match event {
+            // Backing out of the app closes its last window, and Tauri would
+            // then end the process: the playback service with it, mid-song.
+            // The process stays; Android ends it when nothing runs in it.
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                log::info!("the app's window closed; the process stays for playback");
+                api.prevent_exit();
+            }
+            // Launched again in that surviving process: the new activity has
+            // no window until one is made for it, or it stays blank.
+            #[cfg(target_os = "android")]
+            tauri::RunEvent::ActivityRequested { activity_id, .. } => reopen_window(_app, activity_id),
+            _ => {}
         });
+}
+
+/// The main window again, from its config, on the activity Android created.
+#[cfg(target_os = "android")]
+fn reopen_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, activity_id: i32) {
+    let Some(config) = app.config().app.windows.first().cloned() else {
+        log::error!("reopening the app: no window in the config");
+        return;
+    };
+    if let Some(old) = app.get_webview_window(&config.label) {
+        // Gone with its activity; its label must be free for the new one.
+        if let Err(e) = old.destroy() {
+            log::error!("reopening the app: removing the old window failed: {e}");
+        }
+    }
+    match tauri::WebviewWindowBuilder::from_config(app, &config).map(|b| b.activity_id(activity_id).build()) {
+        Ok(Ok(_)) => log::info!("reopened the app's window on activity {activity_id}"),
+        Ok(Err(e)) | Err(e) => log::error!("reopening the app's window failed: {e}"),
+    }
 }

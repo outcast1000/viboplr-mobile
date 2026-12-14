@@ -66,8 +66,7 @@ fn parse_path(path: &str) -> Option<(Subject, i64, u32)> {
     };
     let id = parts.next()?.parse().ok()?;
     let px: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(512);
-    let px = SIZES.iter().copied().find(|s| *s >= px).unwrap_or(SIZES[SIZES.len() - 1]);
-    Some((subject, id, px))
+    Some((subject, id, snap(px)))
 }
 
 /// The track whose cover stands for the subject; `None` when it has no tracks.
@@ -96,6 +95,40 @@ fn track_for<R: Runtime>(app: &AppHandle<R>, subject: Subject, id: i64) -> Resul
     }
 }
 
+fn art_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("art"))
+}
+
+/// Where a track's cover is (or will be) cached, for the playback service's
+/// notification and lock screen: the same cover the app shows, placeholders
+/// already refused. The service waits for the file (see `prefetch`); a
+/// `track-<id>.none` beside it means there is none.
+pub fn cover_path<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<PathBuf, String> {
+    Ok(cache_file(&art_dir(app)?, track_id, snap(px)))
+}
+
+fn snap(px: u32) -> u32 {
+    SIZES.iter().copied().find(|s| *s >= px).unwrap_or(SIZES[SIZES.len() - 1])
+}
+
+/// Fetch these tracks' covers into the cache in the background, in order,
+/// one at a time (a queue's worth must not flood the server). The service's
+/// artwork loader waits for them.
+pub fn prefetch<R: Runtime>(app: &AppHandle<R>, track_ids: Vec<i64>, px: u32) {
+    if track_ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    let px = snap(px);
+    std::thread::spawn(move || {
+        for id in track_ids {
+            if let Err(e) = cover(&app, id, px) {
+                log::error!("prefetching the cover of track {id} failed: {e}");
+            }
+        }
+    });
+}
+
 fn cache_file(dir: &Path, track_id: i64, px: u32) -> PathBuf {
     dir.join(format!("track-{track_id}-{px}.img"))
 }
@@ -107,7 +140,7 @@ fn none_file(dir: &Path, track_id: i64) -> PathBuf {
 
 /// The cover's bytes, `Ok(None)` when the track has none.
 fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Option<Vec<u8>>, String> {
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("art");
+    let dir = art_dir(app)?;
     let cached = cache_file(&dir, track_id, px);
     if let Ok(bytes) = std::fs::read(&cached) {
         // Cached before placeholders were recognised: drop it for good.
@@ -161,7 +194,12 @@ fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Optio
         mark_none(&dir, track_id);
         return Ok(None);
     }
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&cached, &bytes)) {
+    // Written aside and renamed: the service may be waiting for this file.
+    let partial = cached.with_extension("part");
+    if let Err(e) = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&partial, &bytes))
+        .and_then(|_| std::fs::rename(&partial, &cached))
+    {
         log::error!("caching cover for track {track_id} failed: {e}");
     }
     Ok(Some(bytes))

@@ -22,3 +22,9 @@
 # rustls-platform-verifier's Kotlin component is only called through JNI, which
 # the optimizer cannot see (src-tauri/src/android_tls.rs).
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+# BackgroundSync's native methods are bound by name from the Rust core
+# (Java_com_alex_viboplr_mobile_BackgroundSync_*), and WorkManager builds its
+# Job by reflection.
+-keep class com.alex.viboplr.mobile.BackgroundSync { native <methods>; *; }
+-keep class com.alex.viboplr.mobile.BackgroundSync$Job { <init>(...); }

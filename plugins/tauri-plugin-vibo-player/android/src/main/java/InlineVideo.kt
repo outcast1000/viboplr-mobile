@@ -83,6 +83,9 @@ class InlineVideo(private val activity: Activity, private val onTap: () -> Unit)
         p.setVideoSurfaceView(s)
     }
 
+    /** Now Playing is showing the picture. */
+    fun isShown(): Boolean = frame?.visibility == View.VISIBLE
+
     fun hide() {
         val s = surface
         if (s != null) player?.clearVideoSurfaceView(s)

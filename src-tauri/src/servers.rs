@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_vibo_secrets::SecretsExt;
 
 use crate::db::Database;
@@ -36,6 +36,24 @@ pub struct ServerSummary {
     pub syncing: bool,
 }
 
+/// Servers syncing right now, in this process: shared by the app's syncs and
+/// the background job (`background.rs`), so one server never syncs twice at once.
+static SYNCING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Claim a server for a sync; false when one is already running.
+pub fn begin_sync(collection_id: i64) -> bool {
+    SYNCING.lock().unwrap().insert(collection_id)
+}
+
+pub fn end_sync(collection_id: i64) {
+    SYNCING.lock().unwrap().remove(&collection_id);
+}
+
+pub fn is_syncing(collection_id: i64) -> bool {
+    SYNCING.lock().unwrap().contains(&collection_id)
+}
+
 fn log_err(context: &str) -> impl Fn(String) -> String + '_ {
     move |e| {
         log::error!("{context}: {e}");
@@ -47,19 +65,32 @@ fn log_err(context: &str) -> impl Fn(String) -> String + '_ {
 fn subsonic_client_for<R: Runtime>(app: &AppHandle<R>, db: &Database, id: i64) -> Result<SubsonicClient, String> {
     let creds = db.get_collection_credentials(id).map_err(|e| e.to_string())?;
     let secret = app.secrets().decrypt(&creds.password_token)?;
-    Ok(SubsonicClient::from_stored(&creds.url, &creds.username, &secret, creds.salt.as_deref(), &creds.auth_method))
+    Ok(subsonic_client_with(&creds, &secret))
+}
+
+fn subsonic_client_with(creds: &crate::models::CollectionCredentials, secret: &str) -> SubsonicClient {
+    SubsonicClient::from_stored(&creds.url, &creds.username, secret, creds.salt.as_deref(), &creds.auth_method)
 }
 
 /// The stored Jellyfin client for a server (no network unless its type was
 /// never learnt, as on the desktop).
 fn jellyfin_client_for<R: Runtime>(app: &AppHandle<R>, db: &Database, id: i64) -> Result<JellyfinClient, String> {
     let creds = db.get_collection_credentials(id).map_err(|e| e.to_string())?;
+    let token = app.secrets().decrypt(&creds.password_token)?;
+    jellyfin_client_with(db, id, &creds, &token)
+}
+
+fn jellyfin_client_with(
+    db: &Database,
+    id: i64,
+    creds: &crate::models::CollectionCredentials,
+    token: &str,
+) -> Result<JellyfinClient, String> {
     let user_id = creds
         .salt
         .as_deref()
         .ok_or("This Jellyfin server has no signed-in user. Remove it and sign in again")?;
-    let token = app.secrets().decrypt(&creds.password_token)?;
-    let client = JellyfinClient::from_stored(&creds.url, &token, user_id).with_saved_flavor(creds.server_flavor.as_deref());
+    let client = JellyfinClient::from_stored(&creds.url, token, user_id).with_saved_flavor(creds.server_flavor.as_deref());
     if creds.server_flavor.is_none() {
         crate::jellyfin::remember_server_flavor(db, id, &client);
     }
@@ -70,6 +101,19 @@ fn jellyfin_client_for<R: Runtime>(app: &AppHandle<R>, db: &Database, id: i64) -
 pub enum ServerClient {
     Subsonic(SubsonicClient),
     Jellyfin(JellyfinClient),
+}
+
+/// A server's client from its credentials and the decrypted secret (the
+/// background job decrypts in Kotlin, with no app running).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn client_with_secret(db: &Database, id: i64, secret: &str) -> Result<ServerClient, String> {
+    let kind = db.get_collection_by_id(id).map_err(|e| e.to_string())?.kind;
+    let creds = db.get_collection_credentials(id).map_err(|e| e.to_string())?;
+    match kind.as_str() {
+        "subsonic" => Ok(ServerClient::Subsonic(subsonic_client_with(&creds, secret))),
+        "jellyfin" => jellyfin_client_with(db, id, &creds, secret).map(ServerClient::Jellyfin),
+        other => Err(format!("{other} collections are not servers")),
+    }
 }
 
 /// The stored client for a server, whichever kind it is.
@@ -162,7 +206,7 @@ pub async fn add_server<R: Runtime>(
 #[tauri::command]
 pub async fn list_servers(state: State<'_, AppState>) -> Result<Vec<ServerSummary>, String> {
     let db = state.db.clone();
-    let syncing = state.syncing.lock().unwrap().clone();
+    let syncing = SYNCING.lock().unwrap().clone();
     crate::commands::run_blocking(move || {
         let collections = db.get_collections().map_err(|e| e.to_string())?;
         let stats = db.get_collection_stats().map_err(|e| e.to_string())?;
@@ -198,7 +242,7 @@ pub fn resync_server<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, 
 /// Remove a server and everything synced from it.
 #[tauri::command]
 pub async fn remove_server(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
-    if state.syncing.lock().unwrap().contains(&collection_id) {
+    if is_syncing(collection_id) {
         return Err("This server is syncing. Try again when the sync finishes".into());
     }
     let db = state.db.clone();
@@ -436,7 +480,7 @@ pub async fn update_server_connection<R: Runtime>(
     username: String,
     password: Option<String>,
 ) -> Result<Collection, String> {
-    if state.syncing.lock().unwrap().contains(&collection_id) {
+    if is_syncing(collection_id) {
         return Err("This server is syncing. Try again when the sync finishes".into());
     }
     let db = state.db.clone();
@@ -500,14 +544,13 @@ pub async fn update_server_connection<R: Runtime>(
 /// `sync-progress` / `sync-complete` / `sync-error` events. A second request
 /// while one is running is ignored (logged), not queued.
 fn spawn_sync<R: Runtime>(app: AppHandle<R>, db: Arc<Database>, collection_id: i64) {
-    let state = app.state::<AppState>();
-    if !state.syncing.lock().unwrap().insert(collection_id) {
+    if !begin_sync(collection_id) {
         log::info!("sync for server {collection_id} is already running");
         return;
     }
     std::thread::spawn(move || {
         let result = run_sync(&app, &db, collection_id);
-        app.state::<AppState>().syncing.lock().unwrap().remove(&collection_id);
+        end_sync(collection_id);
         match result {
             Ok((new_tracks, removed_tracks)) => {
                 let _ = app.emit(
@@ -535,12 +578,23 @@ fn run_sync<R: Runtime>(app: &AppHandle<R>, db: &Arc<Database>, collection_id: i
         let _ = app.emit("sync-progress", SyncProgress { collection: name.clone(), synced, total, collection_id });
     };
     progress(0, 0);
-    let removed = match client_for(app, db, collection_id)? {
-        ServerClient::Subsonic(c) => crate::sync::sync_collection(db, &c, collection_id, progress)?,
-        ServerClient::Jellyfin(c) => crate::jellyfin::sync_collection(db, &c, collection_id, progress)?,
-    };
+    let client = client_for(app, db, collection_id)?;
+    let removed = sync_with(db, &client, collection_id, progress)?;
     let after = db.get_track_count_for_collection(collection_id).unwrap_or(0);
     Ok(((after - before).max(0), removed))
+}
+
+/// Sync one server with a client already built; the number of tracks removed.
+pub fn sync_with(
+    db: &Arc<Database>,
+    client: &ServerClient,
+    collection_id: i64,
+    progress: impl Fn(u64, u64) + Send,
+) -> Result<u64, String> {
+    match client {
+        ServerClient::Subsonic(c) => crate::sync::sync_collection(db, c, collection_id, progress),
+        ServerClient::Jellyfin(c) => crate::jellyfin::sync_collection(db, c, collection_id, progress),
+    }
 }
 
 #[cfg(test)]

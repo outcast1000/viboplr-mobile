@@ -272,14 +272,14 @@ pub fn play_report(remote_id: &str, client: &ServerClient) -> PlayReport {
     }
 }
 
-fn queue_item(key: &str, track: &Track, client: &ServerClient) -> Result<QueueItem, String> {
+/// `artwork`: the cover's cache file (`art::cover_path`), filled by `art::prefetch`.
+fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<String>) -> Result<QueueItem, String> {
     let id = remote_id(track)?;
-    let (url, artwork_url) = match client {
-        ServerClient::Subsonic(c) => (c.stream_url(id), Some(c.cover_art_url(id, ARTWORK_PX))),
-        // Jellyfin's cover needs a lookup per track (`cover_url_for_item`);
-        // the notification goes without it for now.
-        ServerClient::Jellyfin(c) => (c.stream_url_for(id, track.media_type == "video"), None),
+    let url = match client {
+        ServerClient::Subsonic(c) => c.stream_url(id),
+        ServerClient::Jellyfin(c) => c.stream_url_for(id, track.media_type == "video"),
     };
+    let artwork_url = artwork;
     Ok(QueueItem {
         id: key.to_string(),
         track_id: track.id,
@@ -311,8 +311,19 @@ fn items_for<R: Runtime>(app: &AppHandle<R>, entries: &[Entry]) -> Result<Vec<Qu
         if !clients.contains_key(&collection_id) {
             clients.insert(collection_id, crate::servers::client_for(app, &db, collection_id)?);
         }
-        items.push(queue_item(&e.key, track, &clients[&collection_id])?);
+        // The notification's cover is the app's own (placeholders refused),
+        // from the cache; the server's URL would carry the credential and
+        // need a lookup per Jellyfin track.
+        let artwork = match crate::art::cover_path(app, track.id, ARTWORK_PX) {
+            Ok(p) => Some(format!("file://{}", p.display())),
+            Err(e) => {
+                log::error!("no cover path for track {}: {e}", track.id);
+                None
+            }
+        };
+        items.push(queue_item(&e.key, track, &clients[&collection_id], artwork)?);
     }
+    crate::art::prefetch(app, entries.iter().map(|e| e.track_id).collect(), ARTWORK_PX);
     Ok(items)
 }
 
@@ -358,6 +369,8 @@ fn sync_with_service<R: Runtime>(app: &AppHandle<R>, q: &mut Queue) -> Result<()
         }
         let items = items_for(app, &q.entries)?;
         let index = q.index.clamp(0, items.len() as i32 - 1) as usize;
+        // The current cover first, ahead of the queue-wide prefetch.
+        crate::art::prefetch(app, vec![q.entries[index].track_id], ARTWORK_PX);
         app.player().set_queue(&items, index, q.position_ms, false)?;
         app.player().set_repeat_mode(&q.mode)?;
         q.index = index as i32;
@@ -521,6 +534,7 @@ pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, star
                 let entries: Vec<Entry> = tracks.iter().map(|t| q.entry_of(t)).collect();
                 let items = items_for(&app, &entries)?;
                 let index = start - from;
+                crate::art::prefetch(&app, vec![entries[index].track_id], ARTWORK_PX);
                 app.player().set_queue(&items, index, 0, true)?;
                 app.player().set_repeat_mode(&q.mode)?;
                 q.entries = entries;
