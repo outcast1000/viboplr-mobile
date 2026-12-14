@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { EntityArtFallback } from "../art/EntityArtFallback";
+import { entityImageKey, onEntityImageFound, resolveEntityImage } from "../art/entityImages";
 import { artUrl, type ArtSubject } from "../queue/api";
 
-/** A cover, or a plain placeholder when there is none or it fails to load.
- *  Albums and artists show their first track's cover (art.rs). */
+/** A cover, or the desktop's placeholder art (a record; a band for an artist)
+ *  when there is none or it fails to load. An album shows its server cover;
+ *  an artist, or an album the server has no cover for, the picture an
+ *  information plugin found (art.rs, entityImages.ts), asked for here when
+ *  the core has none yet. */
 export function Art({
   trackId,
   px,
@@ -16,17 +21,35 @@ export function Art({
 }) {
   const key = trackId == null ? null : `${subject}/${trackId}`;
   const [failed, setFailed] = useState<string | null>(null);
+  // Bumped when a plugin's picture lands, so the image is asked for again;
+  // it belongs to the subject it was bumped for (a reused Art starts over).
+  const [bumped, setBumped] = useState<{ key: string | null; n: number }>({ key: null, n: 0 });
+  const reload = bumped.key === key ? bumped.n : 0;
+
+  // A picture found for this artist or album (here or in another Art) reloads it.
+  useEffect(() => {
+    if (trackId == null || subject === "track") return;
+    const mine = entityImageKey(subject, trackId);
+    return onEntityImageFound((found) => {
+      if (found !== mine) return;
+      setBumped((b) => ({ key: mine, n: b.key === mine ? b.n + 1 : 1 }));
+      setFailed(null);
+    });
+  }, [subject, trackId]);
+
+  const onError = () => {
+    // A 404 is "no picture" (the placeholder); a failed fetch is logged by the core.
+    setFailed(key);
+    if (trackId == null || subject === "track" || reload > 0) return;
+    void resolveEntityImage(subject, trackId);
+  };
+
   if (trackId == null || failed === key) {
-    return <div className={`art placeholder ${className ?? ""}`} aria-hidden="true" />;
+    return (
+      <div className={`art placeholder ${className ?? ""}`} aria-hidden="true">
+        <EntityArtFallback kind={subject === "artist" ? "artist" : "album"} />
+      </div>
+    );
   }
-  return (
-    <img
-      className={`art ${className ?? ""}`}
-      src={artUrl(trackId, px, subject)}
-      alt=""
-      loading="lazy"
-      // A 404 is "no cover" (the placeholder); a failed fetch is logged by the core.
-      onError={() => setFailed(key)}
-    />
-  );
+  return <img className={`art ${className ?? ""}`} src={artUrl(trackId, px, subject, reload)} alt="" loading="lazy" onError={onError} />;
 }

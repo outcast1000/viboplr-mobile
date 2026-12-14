@@ -19,6 +19,8 @@ interface PluginHandlers {
   menuActions: Map<string, AnyFn>;
   nowPlayingItems: Map<string, unknown>;
   infoFetchers: Map<string, AnyFn>;
+  /** `imageProviders.onFetch` handlers, by `<entity>:<provider>`, in registration order. */
+  imageFetchers: Map<string, AnyFn>;
   nowPlayingFetchers: Map<string, AnyFn>;
   /** The last scrobble outcome the plugin reported (Settings shows it). */
   scrobbleReport: unknown;
@@ -30,7 +32,7 @@ const scrobbleReportListeners = new Set<(pluginId: string, report: unknown) => v
 function of(pluginId: string): PluginHandlers {
   let p = plugins.get(pluginId);
   if (!p) {
-    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), nowPlayingFetchers: new Map(), scrobbleReport: null };
+    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), imageFetchers: new Map(), nowPlayingFetchers: new Map(), scrobbleReport: null };
     plugins.set(pluginId, p);
   }
   return p;
@@ -74,6 +76,14 @@ export const events = {
   removeInfoFetcher(pluginId: string, key: string, fn: AnyFn) {
     const p = plugins.get(pluginId);
     if (p?.infoFetchers.get(key) === fn) p.infoFetchers.delete(key);
+  },
+  addImageFetcher(pluginId: string, entity: string, provider: string, fn: AnyFn): () => void {
+    const key = `${entity}:${provider}`;
+    of(pluginId).imageFetchers.set(key, fn);
+    return () => {
+      const p = plugins.get(pluginId);
+      if (p?.imageFetchers.get(key) === fn) p.imageFetchers.delete(key);
+    };
   },
   addNowPlayingFetcher(pluginId: string, itemId: string, fn: AnyFn | null) {
     if (fn) of(pluginId).nowPlayingFetchers.set(itemId, fn);
@@ -138,6 +148,15 @@ export const events = {
   /** A plugin's `informationTypes.onFetch` handler, by its handler key. */
   infoFetcher(pluginId: string, key: string): AnyFn | undefined {
     return plugins.get(pluginId)?.infoFetchers.get(key);
+  },
+
+  /** Every image provider for an entity kind, plugin by plugin, each in the order it registered. */
+  imageFetchers(entity: "artist" | "album"): { pluginId: string; provider: string; fetch: AnyFn }[] {
+    return [...plugins].flatMap(([pluginId, p]) =>
+      [...p.imageFetchers]
+        .filter(([key]) => key.startsWith(`${entity}:`))
+        .map(([key, fetch]) => ({ pluginId, provider: key.slice(entity.length + 1), fetch })),
+    );
   },
 
   /** Every Now Playing line the plugins registered, with its fetcher. */

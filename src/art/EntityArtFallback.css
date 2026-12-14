@@ -1,0 +1,25 @@
+/* Copied from ViboPLR src/components/EntityArtFallback.css @ b0b77cdd; trimmed for mobile. */
+
+/* Most of the placeholder box — the record stands in for a cover, so it fills
+   the frame the way the queue's does (26px in 36) — with a floor so the label
+   survives in a 24px thumb. The box is a centred flex container everywhere. */
+.entity-art-fallback {
+  width: clamp(14px, 72%, 240px);
+  height: auto;
+  aspect-ratio: 1;
+  flex: none;
+}
+
+/* The band spans the whole drawing, so it gets more of the frame than the
+   record does or the side figures would shrink to nothing. */
+.entity-art-fallback.placeholder-art--person {
+  width: clamp(14px, 86%, 240px);
+}
+
+/* The box behind it gets the soft spotlight the track placeholders sit on
+   (queue thumbs, list rows), instead of each surface's flat fill — the album
+   and artist frames too, so every placeholder reads as one family. The element
+   qualifier is there to outrank those surfaces' single-class backgrounds. */
+:is(div, span):has(> .entity-art-fallback) {
+  background: var(--placeholder-spotlight);
+}

@@ -7,6 +7,7 @@ mod art;
 mod background;
 mod commands;
 mod cover_check;
+mod entity_image;
 pub mod db;
 pub mod error_chain;
 pub mod image_provider;
@@ -143,6 +144,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             core_info,
+            entity_image::entity_image_status,
+            entity_image::entity_image_save,
+            entity_image::entity_image_mark_none,
+            entity_image::entity_image_usage,
             commands::detect_media_server,
             servers::add_server,
             servers::list_servers,

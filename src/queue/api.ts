@@ -19,10 +19,12 @@ export const playerControl = (action: string, positionMs?: number) =>
  *  Windows webviews spell a custom scheme as `http://<scheme>.localhost`. */
 export type ArtSubject = "track" | "album" | "artist";
 /** Bumped when covers the webview already cached (a day, see art.rs) must be
- *  asked for again: 2 = Navidrome placeholders are no longer covers. */
-const ART_VERSION = 2;
+ *  asked for again: 2 = Navidrome placeholders are no longer covers; 3 = an
+ *  artist's picture is a plugin's photo, not an album cover. */
+const ART_VERSION = 3;
 
-export function artUrl(trackId: number, px: 128 | 512 | 1024, subject: ArtSubject = "track"): string {
-  const path = `${subject}/${trackId}/${px}?v=${ART_VERSION}`;
+/** `reload` > 0 asks again for a picture found since the last load (entityImages.ts). */
+export function artUrl(trackId: number, px: 128 | 512 | 1024, subject: ArtSubject = "track", reload = 0): string {
+  const path = `${subject}/${trackId}/${px}?v=${ART_VERSION}${reload ? `&r=${reload}` : ""}`;
   return /Android|Windows/.test(navigator.userAgent) ? `http://vibo-art.localhost/${path}` : `vibo-art://localhost/${path}`;
 }

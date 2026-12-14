@@ -7,11 +7,15 @@
 //! webview spells that `http://vibo-art.localhost/track/<id>/<px>`
 //! (`convertFileSrc`).
 //!
-//! `album/<id>/<px>` and `artist/<id>/<px>` answer with the cover of the
-//! album's (artist's) first track: Subsonic and Jellyfin both hand out a
-//! track's album art, so one cache per track serves all three.
+//! `album/<id>/<px>` answers with the cover of the album's first track
+//! (Subsonic and Jellyfin both hand out a track's album art, so one cache per
+//! track serves both), or, when the server has none, the cover an information
+//! plugin found (`entity_image`). `artist/<id>/<px>` answers with the photo
+//! an information plugin found, as on the desktop: an album cover is not a
+//! picture of the artist.
 //!
-//! A track with no artwork answers 404, which the UI shows as its placeholder.
+//! No artwork answers 404, which the UI shows as its placeholder, and asks
+//! the plugins for an artist's or album's (`src/art/entityImages.ts`).
 //! A server's own placeholder (Navidrome's stock disc) counts as no artwork
 //! (`cover_check`), as on the desktop.
 //! A failed fetch answers 502 and is logged; it is not cached, so the next
@@ -79,19 +83,8 @@ fn track_for<R: Runtime>(app: &AppHandle<R>, subject: Subject, id: i64) -> Resul
     match subject {
         Subject::Track => Ok(Some(id)),
         Subject::Album => first_of_album(id),
-        Subject::Artist => {
-            let tracks = db.get_tracks_by_artist(id).map_err(|e| format!("artist {id}: {e}"))?;
-            if let Some(t) = tracks.first() {
-                return Ok(Some(t.id));
-            }
-            // An album-artist-only artist: no track names them, their albums do.
-            let filter = crate::db::AlbumFilter { artist_id: Some(id), ..Default::default() };
-            let albums = db.get_albums(filter, None, Some(1), None).map_err(|e| format!("artist {id} albums: {e}"))?;
-            match albums.first() {
-                Some(a) => first_of_album(a.id),
-                None => Ok(None),
-            }
-        }
+        // An artist's picture is never a track's cover (art_for).
+        Subject::Artist => Ok(None),
     }
 }
 
@@ -223,16 +216,41 @@ fn respond(status: StatusCode, body: Vec<u8>) -> Response<Vec<u8>> {
     })
 }
 
+/// The picture for a subject, `Ok(None)` when there is none (see the module doc).
+fn art_for<R: Runtime>(app: &AppHandle<R>, subject: Subject, id: i64, px: u32) -> Result<Option<Vec<u8>>, String> {
+    use crate::entity_image::{cached_for, Kind};
+    match subject {
+        Subject::Artist => cached_for(app, Kind::Artist, id),
+        Subject::Track | Subject::Album => {
+            let server = match track_for(app, subject, id)? {
+                Some(track_id) => cover(app, track_id, px),
+                None => Ok(None),
+            };
+            match server {
+                Ok(Some(bytes)) => Ok(Some(bytes)),
+                Ok(None) if subject == Subject::Album => cached_for(app, Kind::Album, id),
+                Ok(None) => Ok(None),
+                // The server is unreachable: a plugin's cover still shows; the error stands without one.
+                Err(e) if subject == Subject::Album => match cached_for(app, Kind::Album, id) {
+                    Ok(Some(bytes)) => {
+                        log::info!("album {id}: the server's cover failed ({e}); showing the cached plugin cover");
+                        Ok(Some(bytes))
+                    }
+                    _ => Err(e),
+                },
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
 /// The scheme's handler: answers on a worker thread, since a fetch can take seconds.
 pub fn handle<R: Runtime>(app: AppHandle<R>, request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     std::thread::spawn(move || {
         let path = request.uri().path().to_string();
         let response = match parse_path(&path) {
             None => respond(StatusCode::BAD_REQUEST, Vec::new()),
-            Some((subject, id, px)) => match track_for(&app, subject, id).and_then(|t| match t {
-                Some(track_id) => cover(&app, track_id, px),
-                None => Ok(None),
-            }) {
+            Some((subject, id, px)) => match art_for(&app, subject, id, px) {
                 Ok(Some(bytes)) => respond(StatusCode::OK, bytes),
                 Ok(None) => respond(StatusCode::NOT_FOUND, Vec::new()),
                 Err(e) => {

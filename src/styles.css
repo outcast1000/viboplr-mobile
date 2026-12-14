@@ -11,6 +11,11 @@
   --on-accent: #17130a;
   --danger: #ff6b6b;
   --warn: #f5b84a;
+  /* The placeholder art's frame (desktop skin variables, src/art/). */
+  --bg-secondary: var(--surface-2);
+  --scrim-rgb: 0, 0, 0;
+  --placeholder-spotlight: radial-gradient(circle at 50% 40%,
+    color-mix(in srgb, var(--bg-secondary), white 14%), var(--bg-secondary) 75%);
   background: var(--bg);
   color: var(--text);
 }
@@ -227,8 +232,10 @@ button.icon {
   border-radius: 6px;
 }
 .art.placeholder {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
   background: var(--surface-2);
 }
 .art.round {

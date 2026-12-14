@@ -215,6 +215,16 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
       events.addInfoFetcher(pluginId, key, handler as AnyFn);
       return () => events.removeInfoFetcher(pluginId, key, handler as AnyFn);
     },
+    // Desktop usePlugins.ts → imageProviders.onFetch. Mobile asks them when
+    // an artist or album has no picture (src/art/entityImages.ts).
+    "imageProviders.onFetch": (entity: unknown, handler: unknown, opts?: unknown) => {
+      if (entity !== "artist" && entity !== "album") {
+        throw notYet(`imageProviders.onFetch("${String(entity)}")`);
+      }
+      if (typeof handler !== "function") throw new TypeError("imageProviders.onFetch: the handler must be a function");
+      const provider = (opts as { provider?: unknown } | undefined)?.provider;
+      return events.addImageFetcher(pluginId, entity, typeof provider === "string" && provider ? provider : pluginId, handler as AnyFn);
+    },
     "informationTypes.fetch": async (typeId: unknown, entity: unknown, opts?: unknown) => {
       if (typeof typeId !== "string" || !typeId) throw new Error("informationTypes.fetch: typeId is required");
       const o = (opts ?? {}) as { pluginId?: string; force?: boolean };

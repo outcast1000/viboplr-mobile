@@ -74,6 +74,15 @@ onLyricsChanged((change) => {
 });
 
 let loaded: LoadedPlugin[] = [];
+let markStarted: () => void = () => {};
+const started = new Promise<void>((resolve) => {
+  markStarted = resolve;
+});
+
+/** Resolves once every plugin has had its first start (whether it started or failed). */
+export function pluginsStarted(): Promise<void> {
+  return started;
+}
 const listeners = new Set<(plugins: LoadedPlugin[]) => void>();
 
 function publish() {
@@ -156,11 +165,16 @@ export async function restartPlugins(): Promise<LoadedPlugin[]> {
 /** Load and start every plugin, one after another. */
 export async function startPlugins(opts: HostOptions): Promise<LoadedPlugin[]> {
   lastOptions = opts;
-  const list = await invoke<ListedPlugin[]>("plugin_list");
-  loaded = [];
-  for (const p of list) {
-    loaded = [...loaded, await start(p, opts)];
-    publish();
+  try {
+    const list = await invoke<ListedPlugin[]>("plugin_list");
+    loaded = [];
+    for (const p of list) {
+      loaded = [...loaded, await start(p, opts)];
+      publish();
+    }
+  } finally {
+    // Even when the list can't be read: waiters then find no plugins and say so.
+    markStarted();
   }
   await syncLoadedInfoTypes();
   return loaded;

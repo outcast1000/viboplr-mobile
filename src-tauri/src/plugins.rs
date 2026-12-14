@@ -3,7 +3,7 @@
 //!
 //! Plugins run in the webview, one worker each (`src/pluginWorker/`, copied
 //! from the desktop). Mobile has no plugin folder the user manages: the
-//! Community plugin is bundled (compiled into the core, so it is in the APK),
+//! Community and Artwork plugins are bundled (compiled into the core, so they are in the APK),
 //! and its self-updates install into `<app data>/plugins/<id>/`, which takes
 //! precedence over the bundled copy (design doc, Community plugin).
 //!
@@ -26,13 +26,21 @@ struct Bundled {
     code: &'static str,
 }
 
-/// The Community plugin, pre-installed (design doc): `bundled-plugins/community`
-/// holds its release files (see UPSTREAM.md for the version).
-const BUNDLED: &[Bundled] = &[Bundled {
-    id: "community",
-    manifest: include_str!("../bundled-plugins/community/manifest.json"),
-    code: include_str!("../bundled-plugins/community/index.js"),
-}];
+/// The plugins in the app (see UPSTREAM.md for their versions): Community,
+/// pre-installed (design doc), from its release files; and the desktop's
+/// built-in Artwork plugin, the artist photos and album covers.
+const BUNDLED: &[Bundled] = &[
+    Bundled {
+        id: "community",
+        manifest: include_str!("../bundled-plugins/community/manifest.json"),
+        code: include_str!("../bundled-plugins/community/index.js"),
+    },
+    Bundled {
+        id: "artwork",
+        manifest: include_str!("../bundled-plugins/artwork/manifest.json"),
+        code: include_str!("../bundled-plugins/artwork/index.js"),
+    },
+];
 
 pub(crate) fn user_plugins_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("plugins"))
