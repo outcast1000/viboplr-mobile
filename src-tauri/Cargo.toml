@@ -16,6 +16,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# plugin_fetch runs each request as a task its cancel can abort (as on the desktop).
+tokio = { version = "1", features = ["rt"] }
 # Recognises Navidrome's placeholder covers by their bytes (cover_check.rs).
 sha2 = "0.10"
 tauri = { version = "2", features = [] }
@@ -37,6 +39,8 @@ deunicode = "1"
 encoding_rs = "0.8"
 urlencoding = "2"
 getrandom = "0.3"
+tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
 
 # Android: reqwest's rustls checks certificates through Android's own trust
 # store (rustls-platform-verifier), which needs the JVM handed to it at startup

@@ -15,7 +15,8 @@
         "label": "main",
         "title": "Vibo",
         "width": 412,
-        "height": 900
+        "height": 900,
+        "create": false
       }
     ],
     "security": {
@@ -34,6 +35,18 @@
     ],
     "android": {
       "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "viboplr"
+          ],
+          "appLink": false
+        }
+      ]
     }
   }
 }

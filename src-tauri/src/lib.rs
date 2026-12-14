@@ -19,6 +19,8 @@ pub mod media_server;
 pub mod models;
 pub mod placeholder_names;
 mod plays;
+mod plugin_worker;
+mod plugins;
 mod queue;
 mod radio;
 pub mod scanner;
@@ -81,6 +83,10 @@ pub fn run() {
                 .level(log::LevelFilter::Info)
                 .build(),
         )
+        // Plugins open sign-in pages in the browser (network.openUrl), and the
+        // website sends the user back with a viboplr:// link (network.onDeepLink).
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_vibo_secrets::init())
         .plugin(tauri_plugin_vibo_menu::init())
         .plugin(tauri_plugin_vibo_player::init())
@@ -107,6 +113,9 @@ pub fn run() {
                 log::info!("startup: {} {:.1} ms", entry.label, entry.duration_ms);
             }
             let db = Arc::new(db);
+            // Built here, not by config, for the plugin worker's CSP header
+            // (plugin_worker.rs), as on the desktop.
+            main_window(app.handle(), None)?;
             app.manage(AppState { db: db.clone() });
             // Managed before it is filled: the webview's first calls can come
             // while the restore still waits on the database (a sync holding it),
@@ -129,6 +138,12 @@ pub fn run() {
             servers::list_servers,
             servers::resync_server,
             servers::remove_server,
+            plugins::plugin_list,
+            plugins::plugin_storage_get,
+            plugins::plugin_storage_set,
+            plugins::plugin_storage_delete,
+            plugins::plugin_fetch,
+            plugins::plugin_fetch_cancel,
             servers::update_server,
             servers::update_server_connection,
             servers::test_server_connection,
@@ -139,6 +154,7 @@ pub fn run() {
             library::search_kind,
             library::tag_tracks,
             library::album_by_id,
+            library::find_tracks_by_metadata,
             library::artist_by_id,
             likes::set_entity_like_state,
             likes::get_track_like_states,
@@ -192,21 +208,36 @@ pub fn run() {
         });
 }
 
-/// The main window again, from its config, on the activity Android created.
+/// The main window, from its `tauri.conf.json` entry (`"create": false`), with
+/// the worker CSP hook; on `activity` when Android made one for it.
+fn main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, activity: Option<i32>) -> tauri::Result<()> {
+    let config = app.config().app.windows.first().cloned().ok_or_else(|| {
+        tauri::Error::AssetNotFound("the main window's config".into())
+    })?;
+    #[allow(unused_mut)]
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_web_resource_request(|request, response| plugin_worker::apply_csp(request, response));
+    #[cfg(target_os = "android")]
+    if let Some(id) = activity {
+        builder = builder.activity_id(id);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = activity;
+    builder.build()?;
+    Ok(())
+}
+
+/// The main window again on the activity Android created.
 #[cfg(target_os = "android")]
 fn reopen_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, activity_id: i32) {
-    let Some(config) = app.config().app.windows.first().cloned() else {
-        log::error!("reopening the app: no window in the config");
-        return;
-    };
-    if let Some(old) = app.get_webview_window(&config.label) {
+    if let Some(old) = app.get_webview_window("main") {
         // Gone with its activity; its label must be free for the new one.
         if let Err(e) = old.destroy() {
             log::error!("reopening the app: removing the old window failed: {e}");
         }
     }
-    match tauri::WebviewWindowBuilder::from_config(app, &config).map(|b| b.activity_id(activity_id).build()) {
-        Ok(Ok(_)) => log::info!("reopened the app's window on activity {activity_id}"),
-        Ok(Err(e)) | Err(e) => log::error!("reopening the app's window failed: {e}"),
+    match main_window(app, Some(activity_id)) {
+        Ok(()) => log::info!("reopened the app's window on activity {activity_id}"),
+        Err(e) => log::error!("reopening the app's window failed: {e}"),
     }
 }

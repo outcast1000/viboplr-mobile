@@ -1,0 +1,283 @@
+{
+  "id": "community",
+  "name": "Viboplr Community",
+  "version": "1.13.0",
+  "author": "Viboplr",
+  "description": "Viboplr Community inside the app: a Community tab on every song, album and artist page — its likes, and the cue sheets and synced lyrics others shared, to import — synced lyrics for songs your other lyrics providers don't have (Settings → Providers), plus publishing your own cue sheets, synced lyrics and saved playlists (right-click), and taking a cue sheet, lyrics or mixtape from the website into the app. Browsing, and everything you shared, is on the website. Sign in with GitHub to share or like; importing needs no account.",
+  "minAppVersion": "1.0.97",
+  "stability": "experimental",
+  "homepage": "https://github.com/outcast1000/viboplr-community-plugin",
+  "updateUrl": "https://github.com/outcast1000/viboplr-community-plugin/releases/latest/download/update.json",
+  "icon": "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  "runtime": "worker",
+  "permissions": [
+    "network:community.viboplr.com",
+    "system:open",
+    "cues:read",
+    "cues:write",
+    "playback:read",
+    "library:read",
+    "library:write",
+    "lyrics:write",
+    "plugins:call",
+    "ui:read"
+  ],
+  "permissionReasons": {
+    "network:community.viboplr.com": "Browse and import what is shared, find shared synced lyrics, publish yours, and send plays, likes and waveforms (each when on)",
+    "system:open": "Sign in with GitHub in your browser, and open Community pages on the website",
+    "cues:read": "Check for a cue sheet before an import replaces it, read yours to publish it, and notice new ones to publish them automatically (when on)",
+    "cues:write": "Install a shared cue sheet you chose to import",
+    "playback:read": "Find what's shared for the playing song, send plays, and look up or share its waveform when switched on",
+    "library:read": "Read playlists and cached lyrics you publish, match songs to your library, send likes, and notice new synced lyrics to publish them (when on)",
+    "library:write": "Save a mixtape you chose to your playlists, and replace it with its newer version when you update it",
+    "lyrics:write": "Make shared synced lyrics you chose to import the song's lyrics",
+    "plugins:call": "Get a song's synced lyrics from your lyrics providers to publish them, and again when you undo an import",
+    "ui:read": "Offer a shared cue sheet only while Now Playing is on your screen, not for every song played in the background"
+  },
+  "contributes": {
+    "scrobbler": {
+      "defaultEnabled": false
+    },
+    "waveformProvider": {
+      "name": "Viboplr Community"
+    },
+    "settingsPanel": {
+      "id": "community-settings",
+      "label": "Viboplr Community",
+      "order": 70
+    },
+    "assistant": {
+      "instructions": "Viboplr Community shares cue sheets, synced lyrics and mixtapes between users. publish_lyrics sends the synced lyrics Viboplr already has for a song to the community server, under the signed-in user's account. It never takes lyrics from you: to share lyrics you have fixed, save them for the song in Viboplr first. Check with get_lyrics that the song has kind=synced, and only publish when the user asked. It fails, with the reason, when the user isn't signed in (you can't sign in for them), the song has no lyrics, or they are plain. publish_cue_sheet does the same for the song's cue sheet: it sends the sheet Viboplr has (read or save it with cue_sheet), never one you pass, and refuses a sheet imported from the community and left unchanged. Both need the length of the recording the sheet is timed to; when it can't be told they fail and say so, and playing that copy settles it. get_formats and has_waveform only read: which formats members hold a song, album or artist in (counted once per member per format, from what their Viboplr measured), and whether a waveform is shared for a song. Neither needs sign-in. There is no tool to send a waveform or a format: Viboplr does that itself when a song plays without a waveform, if the user left Share waveforms on. my_likes reads back the signed-in member's own likes on Community (songs by default, or albums / artists), newest first — likes made in Viboplr on any of their installations, since Send my likes sends them there; rating=dislike reads their dislikes instead (rating=all both), each row saying which. A dislike is the member's own: Community never shows it to anyone else. For songs each row says inLibrary (true / false / null when it can't be told); notInLibrary=true checks up to 1000 likes per call and returns only the songs this library has no copy of — the list to offer for download; while hasMore is true, call again with cursor=nextCursor until it is false before saying the list is complete. Downloading is a separate step the user confirms (e.g. download_plugin_track with title + artistName + the downloader's pluginId); never download because a song is on this list alone.",
+      "tools": [
+        {
+          "name": "get_formats",
+          "description": "Format stats from Viboplr Community: how many copies members hold, by quality tier (hires / lossless / lossy / unknown), codec, sample rate and bit depth. kind=all (default) is every song; kind=track needs title (+ artistName); kind=album needs name (+ artistName, the album artist); kind=artist needs name. Returns { found, copies, members, tiers, codecs, sampleRates, bitDepths } — found=false when Community knows nothing of it.",
+          "categories": [
+            "info"
+          ],
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "track",
+                  "album",
+                  "artist"
+                ],
+                "description": "What to count; default all"
+              },
+              "title": {
+                "type": "string",
+                "description": "Song title (kind=track)"
+              },
+              "name": {
+                "type": "string",
+                "description": "Album or artist name (kind=album / artist)"
+              },
+              "artistName": {
+                "type": "string",
+                "description": "Song artist (track) or album artist (album)"
+              }
+            }
+          }
+        },
+        {
+          "name": "has_waveform",
+          "description": "Whether Viboplr Community has a shared seek-bar waveform for a song, and for which recording lengths. Returns { title, artistName, shared, waveforms: [{ durationSecs }] }; who shared one is never said.",
+          "categories": [
+            "info"
+          ],
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Song title"
+              },
+              "artistName": {
+                "type": "string",
+                "description": "Song artist"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        },
+        {
+          "name": "publish_lyrics",
+          "description": "Publish the synced lyrics Viboplr has for a song to Viboplr Community (an update if already shared). Returns { status: \"published\" | \"updated\", id, url }. Needs the user signed in to Community; fails when the song has no synced lyrics, or when the length of the recording they fit can't be told (the song isn't in the library, or is there at several lengths and isn't playing).",
+          "categories": [
+            "info"
+          ],
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Song title"
+              },
+              "artistName": {
+                "type": "string",
+                "description": "Song artist"
+              },
+              "albumName": {
+                "type": "string",
+                "description": "Album title (files compilation tracks correctly)"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        },
+        {
+          "name": "publish_cue_sheet",
+          "description": "Publish the cue sheet Viboplr has for a song to Viboplr Community (an update if already shared), with the length of the recording it is timed to. Returns { status: \"published\" | \"updated\", id, url }. Needs the user signed in to Community; fails when the song has no cue sheet, when it was imported from the community unchanged, or when the length can't be told (the sheet has none, and the song isn't in the library, or is there at several lengths and isn't playing).",
+          "categories": [
+            "info"
+          ],
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Song title"
+              },
+              "artistName": {
+                "type": "string",
+                "description": "Song artist"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        },
+        {
+          "name": "my_likes",
+          "description": "The signed-in member's own ratings on Viboplr Community, by name, newest first: kind=track (default), album or artist; rating=like (default), dislike or all. Each row has rating, likedAt and url; songs also title, artistName, albumName and inLibrary (whether this library has a copy, by the app's accent/case-insensitive match; null when it can't be told). The plain list pages with offset + limit (limit 1-500, default 100). notInLibrary=true (liked songs only) checks up to 1000 likes from cursor (default 0) and returns just the ones this library lacks, with checked / missingCount / unknownCount; when hasMore, call again with cursor=nextCursor. Needs the user signed in to Community.",
+          "categories": [
+            "info"
+          ],
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "track",
+                  "album",
+                  "artist"
+                ],
+                "description": "What to list; default track"
+              },
+              "rating": {
+                "type": "string",
+                "enum": [
+                  "like",
+                  "dislike",
+                  "all"
+                ],
+                "description": "Likes (default), dislikes, or both"
+              },
+              "notInLibrary": {
+                "type": "boolean",
+                "description": "Liked songs only: return just the ones this library has no copy of"
+              },
+              "offset": {
+                "type": "number",
+                "description": "Plain list only: skip this many rows"
+              },
+              "limit": {
+                "type": "number",
+                "description": "Plain list only: 1-500, default 100"
+              },
+              "cursor": {
+                "type": "number",
+                "description": "notInLibrary only: where to go on checking — the nextCursor of the previous call (default 0)"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "informationTypes": [
+      {
+        "id": "lyrics",
+        "name": "Lyrics",
+        "description": "Synced lyrics shared on Viboplr Community",
+        "entity": "track",
+        "displayKind": "lyrics",
+        "ttl": 7776000
+      },
+      {
+        "id": "community_shared",
+        "name": "Shared on Community",
+        "description": "How many cue sheets and synced lyrics are shared for the song on Viboplr Community",
+        "entity": "track",
+        "displayKind": "title_line",
+        "ttl": 21600
+      },
+      {
+        "id": "community_track",
+        "name": "Community",
+        "description": "Cue sheets, synced lyrics and likes shared for this song on Viboplr Community",
+        "entity": "track",
+        "displayKind": "plugin_view",
+        "ttl": 300
+      },
+      {
+        "id": "community_album",
+        "name": "Community",
+        "description": "Likes and what's shared per track on Viboplr Community",
+        "entity": "album",
+        "displayKind": "plugin_view",
+        "ttl": 300
+      },
+      {
+        "id": "community_artist",
+        "name": "Community",
+        "description": "Likes, albums and songs with something shared on Viboplr Community",
+        "entity": "artist",
+        "displayKind": "plugin_view",
+        "ttl": 300
+      }
+    ],
+    "contextMenuItems": [
+      {
+        "id": "show-on-community",
+        "label": "Show on Community",
+        "targets": [
+          "track"
+        ]
+      },
+      {
+        "id": "publish-cues",
+        "label": "Publish cue sheet…",
+        "targets": [
+          "track"
+        ]
+      },
+      {
+        "id": "publish-lyrics",
+        "label": "Publish synced lyrics…",
+        "targets": [
+          "track"
+        ]
+      },
+      {
+        "id": "publish-mixtape",
+        "label": "Publish as a mixtape…",
+        "targets": [
+          "playlist"
+        ]
+      }
+    ]
+  }
+}

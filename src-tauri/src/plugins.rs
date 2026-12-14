@@ -1,0 +1,249 @@
+//! The plugin host's core side: which plugins there are, their storage, and
+//! the network fetch their `network:<host>` permissions scope.
+//!
+//! Plugins run in the webview, one worker each (`src/pluginWorker/`, copied
+//! from the desktop). Mobile has no plugin folder the user manages: the
+//! Community plugin is bundled (compiled into the core, so it is in the APK),
+//! and its self-updates install into `<app data>/plugins/<id>/`, which takes
+//! precedence over the bundled copy (design doc, Community plugin).
+//!
+//! The desktop's `commands/plugins.rs` holds these commands among many it
+//! needs for helper programs, dev folders and its gallery; `plugin_fetch` and
+//! `plugin_fetch_cancel` are copied from it unchanged.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use crate::AppState;
+
+/// A plugin shipped inside the app.
+struct Bundled {
+    id: &'static str,
+    manifest: &'static str,
+    code: &'static str,
+}
+
+/// The Community plugin, pre-installed (design doc): `bundled-plugins/community`
+/// holds its release files (see UPSTREAM.md for the version).
+const BUNDLED: &[Bundled] = &[Bundled {
+    id: "community",
+    manifest: include_str!("../bundled-plugins/community/manifest.json"),
+    code: include_str!("../bundled-plugins/community/index.js"),
+}];
+
+fn user_plugins_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("plugins"))
+}
+
+/// One plugin as the webview loads it: `{ id, manifest, code, builtin }`.
+fn entry(id: &str, manifest: &str, code: &str, builtin: bool) -> Result<serde_json::Value, String> {
+    let manifest: serde_json::Value =
+        serde_json::from_str(manifest).map_err(|e| format!("plugin {id}: invalid manifest: {e}"))?;
+    if manifest.get("id").and_then(|v| v.as_str()) != Some(id) {
+        return Err(format!("plugin {id}: the manifest names another id"));
+    }
+    Ok(serde_json::json!({ "id": id, "manifest": manifest, "code": code, "builtin": builtin }))
+}
+
+/// An installed (updated) plugin's folder, if it has both files.
+fn read_installed(dir: &Path, id: &str) -> Option<Result<serde_json::Value, String>> {
+    let manifest = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+    let code = std::fs::read_to_string(dir.join("index.js")).ok()?;
+    Some(entry(id, &manifest, &code, false))
+}
+
+/// Every plugin to load: an installed copy of a bundled plugin replaces it.
+/// A copy that can't be read falls back to the bundled one (logged), so a
+/// broken update never leaves the app without the plugin.
+#[tauri::command]
+pub async fn plugin_list<R: Runtime>(app: AppHandle<R>) -> Result<Vec<serde_json::Value>, String> {
+    crate::commands::run_blocking(move || {
+        let dir = user_plugins_dir(&app)?;
+        let mut out = Vec::new();
+        for b in BUNDLED {
+            match read_installed(&dir.join(b.id), b.id) {
+                Some(Ok(p)) => {
+                    out.push(p);
+                    continue;
+                }
+                Some(Err(e)) => log::error!("plugin_list: the installed {} is unreadable, using the bundled one: {e}", b.id),
+                None => {}
+            }
+            out.push(entry(b.id, b.manifest, b.code, true)?);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| {
+        log::error!("plugin_list failed: {e}");
+        e
+    })
+}
+
+#[tauri::command]
+pub async fn plugin_storage_get(state: State<'_, AppState>, plugin_id: String, key: String) -> Result<Option<String>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.plugin_storage_get(&plugin_id, &key)).await
+}
+
+#[tauri::command]
+pub async fn plugin_storage_set(state: State<'_, AppState>, plugin_id: String, key: String, value: String) -> Result<(), String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.plugin_storage_set(&plugin_id, &key, &value)).await
+}
+
+#[tauri::command]
+pub async fn plugin_storage_delete(state: State<'_, AppState>, plugin_id: String, key: String) -> Result<(), String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.plugin_storage_delete(&plugin_id, &key)).await
+}
+
+// --- Copied from ViboPLR src-tauri/src/commands/plugins.rs @ b0749ef0 (plugin_fetch). ---
+
+fn flatten_response_headers(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_lowercase(), v.to_string())))
+        .collect()
+}
+
+/// Error a cancelled `plugin_fetch` rejects with. The frontend matches this
+/// exact string and turns it into an `AbortError`, the name a plugin checks.
+pub const FETCH_ABORTED: &str = "__fetch_aborted__";
+
+/// Bound on remembered early cancels (see `FetchCancel::Early`).
+const MAX_EARLY_CANCELS: usize = 256;
+
+enum FetchCancel {
+    /// A request in flight, abortable.
+    Running(tokio::task::AbortHandle),
+    /// The cancel arrived before the request registered: IPC calls are not
+    /// ordered, so `plugin_fetch_cancel` can beat the `plugin_fetch` it names.
+    Early,
+}
+
+fn fetch_cancels() -> &'static Mutex<HashMap<String, FetchCancel>> {
+    static CANCELS: std::sync::OnceLock<Mutex<HashMap<String, FetchCancel>>> = std::sync::OnceLock::new();
+    CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Abort the `plugin_fetch` started with this `request_id`; returns whether one was running.
+#[tauri::command]
+pub fn plugin_fetch_cancel(request_id: String) -> bool {
+    let Ok(mut map) = fetch_cancels().lock() else { return false };
+    if let Some(FetchCancel::Running(handle)) = map.remove(&request_id) {
+        handle.abort();
+        return true;
+    }
+    if map.values().filter(|c| matches!(c, FetchCancel::Early)).count() >= MAX_EARLY_CANCELS {
+        map.retain(|_, c| matches!(c, FetchCancel::Running(_)));
+    }
+    map.insert(request_id, FetchCancel::Early);
+    false
+}
+
+/// A plugin's HTTP request. Mobile drops the desktop's `insecure` flag: a
+/// worker plugin is always scoped (`allowed_hosts`), and certificates are
+/// always checked through Android's trust store.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn plugin_fetch(
+    url: String,
+    method: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+    timeout_ms: Option<u64>,
+    allowed_hosts: Option<Vec<String>>,
+    request_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36");
+    // Worker-runtime plugins send their network grant; hold every hop to it.
+    // On mobile every plugin is a worker plugin: no grant means no network.
+    let scope = crate::plugin_worker::NetworkScope::from_arg(Some(allowed_hosts.unwrap_or_default()))
+        .ok_or("plugin_fetch: no network scope")?;
+    scope.check(&url)?;
+    builder = builder.redirect(scope.redirect_policy());
+    if let Some(ms) = timeout_ms.filter(|ms| *ms > 0) {
+        builder = builder.timeout(std::time::Duration::from_millis(ms));
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let method_str = method.as_deref().unwrap_or("GET");
+    let mut req = match method_str {
+        "POST" => client.post(&url),
+        "PUT" => client.put(&url),
+        "DELETE" => client.delete(&url),
+        "PATCH" => client.patch(&url),
+        _ => client.get(&url),
+    };
+    if let Some(hdrs) = headers {
+        for (k, v) in hdrs {
+            req = req.header(&k, &v);
+        }
+    }
+    if let Some(b) = body {
+        req = req.body(b);
+    }
+    let method_owned = method_str.to_string();
+    let work = async move {
+        let start = std::time::Instant::now();
+        let resp = req.send().await.map_err(|e| crate::error_chain::err_chain(&e))?;
+        let status = resp.status().as_u16();
+        // The host only: a plugin URL can carry a token in its query.
+        let host = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+        log::info!("HTTP {} plugin_fetch {} -> {} ({:.0}ms)", method_owned, host, status, start.elapsed().as_secs_f64() * 1000.0);
+        let final_url = resp.url().to_string();
+        let resp_headers = flatten_response_headers(resp.headers());
+        let text = resp.text().await.map_err(|e| crate::error_chain::err_chain(&e))?;
+        Ok::<_, String>(serde_json::json!({
+            "status": status,
+            "body": text,
+            "headers": resp_headers,
+            "url": final_url,
+        }))
+    };
+    let Some(id) = request_id else { return work.await };
+
+    let task = tokio::spawn(work);
+    {
+        let mut map = fetch_cancels().lock().map_err(|e| e.to_string())?;
+        if matches!(map.remove(&id), Some(FetchCancel::Early)) {
+            task.abort();
+            return Err(FETCH_ABORTED.to_string());
+        }
+        map.insert(id.clone(), FetchCancel::Running(task.abort_handle()));
+    }
+    let out = task.await;
+    if let Ok(mut map) = fetch_cancels().lock() {
+        if matches!(map.get(&id), Some(FetchCancel::Running(_))) {
+            map.remove(&id);
+        }
+    }
+    match out {
+        Ok(result) => result,
+        Err(e) if e.is_cancelled() => Err(FETCH_ABORTED.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_plugins_parse_and_name_themselves() {
+        for b in BUNDLED {
+            let p = entry(b.id, b.manifest, b.code, true).expect("bundled plugin loads");
+            assert_eq!(p["manifest"]["id"], b.id);
+            assert!(!b.code.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_manifest_naming_another_id_is_refused() {
+        assert!(entry("community", r#"{"id":"other"}"#, "x", false).is_err());
+    }
+}

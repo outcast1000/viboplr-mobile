@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Servers } from "../servers/Servers";
+import { PluginsSection } from "../plugins/PluginsSection";
 
 /** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
  *  and data use join it later. */
@@ -16,6 +17,8 @@ export function Settings() {
       </div>
       <h2 className="section-title">Listening</h2>
       <ReportPlays />
+      <h2 className="section-title">Plugins</h2>
+      <PluginsSection />
     </section>
   );
 }

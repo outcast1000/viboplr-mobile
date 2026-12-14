@@ -242,3 +242,26 @@ pub async fn artist_by_id(state: State<'_, AppState>, artist_id: i64) -> Result<
     })
     .await
 }
+
+/// Library tracks matching a song by metadata, through the backend's folded
+/// match (title + artist + album, then title + artist). Plugins' `findTrack`
+/// and anything else matching by name go through here, never a JS string
+/// comparison. Desktop: `commands/library.rs::find_tracks_by_metadata`.
+#[tauri::command]
+pub async fn find_tracks_by_metadata(
+    state: State<'_, AppState>,
+    title: String,
+    artist_name: Option<String>,
+    album_name: Option<String>,
+) -> Result<Vec<Track>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.find_tracks_by_metadata(&title, artist_name.as_deref(), album_name.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| {
+        log::error!("find_tracks_by_metadata failed: {e}");
+        e
+    })
+}

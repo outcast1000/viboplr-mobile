@@ -52,13 +52,30 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 | `src-tauri/src/commands/collections.rs` (`update_collection`, `update_server_connection`, `verify_server_connection`, `test_collection_connection`), `commands/mod.rs` (`is_collection_due_for_auto_update` + its tests) | `src-tauri/src/servers.rs` | d0c97b9e | diverged | 2 | Servers only. Credentials stay Keystore ciphertext (encrypted on save, decrypted to verify). No `server-connect-step` events and no queue prefix rewrite (the queue rebuilds stream URLs from track ids). New servers get auto-update on, every 6 hours (desktop: off); the check runs at launch and every minute while the process lives |
 | `src/components/EditCollectionModal.tsx` | `src/servers/EditServer.tsx` | d0c97b9e | diverged | 2 | Server fields only, a full screen instead of a modal |
 | `src-tauri/src/image_provider/server.rs` (`classify_cover_response`, `NAVIDROME_PLACEHOLDERS` + their tests) | `src-tauri/src/cover_check.rs` | b0749ef0 | copied | 2 | Only the check; `art.rs` does the fetching. Adds `is_navidrome_placeholder`, which `art.rs` also runs over covers cached before the check existed |
-| `src-tauri/src/db/plugin_storage.rs` | `src-tauri/src/db/plugin_storage.rs` | d0c97b9e | planned | 3 | |
+| `src-tauri/src/db/plugin_storage.rs` | `src-tauri/src/db/plugin_storage.rs` | b0749ef0 | copied | 3 | Unchanged |
 | `src-tauri/src/db/providers.rs` | `src-tauri/src/db/providers.rs` | d0c97b9e | planned | 3 | |
-| `src-tauri/src/plugin_worker.rs` | `src-tauri/src/plugin_worker.rs` | d0c97b9e | planned | 3 | Worker CSP + `NetworkScope` redirect check |
-| `src-tauri/plugin-worker-csp.txt` | `src-tauri/plugin-worker-csp.txt` | d0c97b9e | planned | 3 | |
+| `src-tauri/src/plugin_worker.rs` | `src-tauri/src/plugin_worker.rs` | b0749ef0 | copied | 3 | Unchanged, with its tests. The main window is built in code (`lib.rs` `main_window`, `"create": false`) for its CSP hook, as on the desktop |
+| `src-tauri/plugin-worker-csp.txt` | `src-tauri/plugin-worker-csp.txt` | b0749ef0 | copied | 3 | Unchanged; `vite.config.ts` reads it for the dev server, as on the desktop |
+| `src-tauri/src/commands/plugins.rs` (`plugin_fetch`, `plugin_fetch_cancel`, `flatten_response_headers`) | `src-tauri/src/plugins.rs` | b0749ef0 | diverged | 3 | No `insecure`; every fetch is scoped (no grant, no network); the log line names the host, not the URL. `plugin_list` and storage commands are mobile's own (bundled Community plugin, installed copy takes precedence) |
+| `src-tauri/src/commands/library.rs` (`find_tracks_by_metadata`) | `src-tauri/src/library.rs` | b0749ef0 | diverged | 3 | Without the `loose` tier (playback only on the desktop) |
 | `src-tauri/src/plugin_signing.rs` | `src-tauri/src/plugin_signing.rs` | d0c97b9e | planned | 3 | First-party key only |
 | `src-tauri/src/cue_sheets.rs` | `src-tauri/src/cue_sheets.rs` | d0c97b9e | planned | 3 | Community `cues.*` |
 | `src-tauri/src/db/tests.rs` | `src-tauri/src/db/tests.rs` | d0c97b9e | copied | 2 | Re-copied whole with `db/playlists.rs`, `db/auto_playlists.rs` and `db/mixes.rs`. Dropped 25 tests that need modules not yet copied: the information store (`info_*`, `test_respell_moves_cached_information_values`), image providers, the plugin scheduler, `test_both_readers_open_the_real_file_before_migrations_run`, `test_run_once_runs_a_pass_once_and_retries_a_failed_one`. Re-copy whole again as those arrive |
+
+## TypeScript (`src/`)
+
+| Desktop path | Mobile path | Commit | Status | Milestone | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `src/pluginWorker/rpc.ts`, `runtime.ts`, `host.ts`, `permissions.ts` | same | b0749ef0 | copied | 3 | Unchanged. Mobile's API (`src/plugins/api.ts`) stands in for `buildAPI` in `hooks/usePlugins.ts` |
+| `src/utils/pluginFetchAbort.ts` | same | b0749ef0 | copied | 3 | Unchanged |
+| `src/types/plugin.ts`, `pluginVisualizer.ts`, `informationTypes.ts` | same | b0749ef0 | copied | 3 | `plugin.ts` unchanged below its imports, which come from `src/types/pluginDeps.ts` (loose stand-ins for desktop types not copied) |
+| `src/__tests__/pluginWorker.test.ts`, `pluginFetchAbort.test.ts` | same | b0749ef0 | copied | 3 | Unchanged |
+
+## Bundled plugins
+
+| Source | Mobile path | Version | Notes |
+| --- | --- | --- | --- |
+| `F:\code\viboplr\viboplr-community-plugin` (`manifest.json`, `index.js`) | `src-tauri/bundled-plugins/community/` | 1.13.0 (3cd2ffc) | Compiled into the core (`plugins.rs` `BUNDLED`); an installed update in `<app data>/plugins/community/` takes precedence |
 
 Not copied: `db/control_query.rs`, `db/publish_servers.rs`, `db/image_failures.rs`, `scanner.rs`, `tag_writer.rs`, `mpv_engine/`, `control_api.rs`, `plugin_programs/`, and everything window-, update- or MCP-related.
 

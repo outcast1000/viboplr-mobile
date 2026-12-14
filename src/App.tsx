@@ -9,6 +9,7 @@ import { MiniPlayer } from "./player/MiniPlayer";
 import { NoticeBar } from "./player/NoticeBar";
 import { NowPlaying } from "./player/NowPlaying";
 import { PlayerProvider } from "./player/PlayerContext";
+import { PluginHost } from "./plugins/PluginHost";
 import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
@@ -22,6 +23,7 @@ type Tab = "home" | "library";
 export default function App() {
   return (
     <PlayerProvider>
+      <PluginHost />
       <Shell />
     </PlayerProvider>
   );
