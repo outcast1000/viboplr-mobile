@@ -34,7 +34,7 @@ const BUNDLED: &[Bundled] = &[Bundled {
     code: include_str!("../bundled-plugins/community/index.js"),
 }];
 
-fn user_plugins_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn user_plugins_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("plugins"))
 }
 
@@ -55,32 +55,53 @@ fn read_installed(dir: &Path, id: &str) -> Option<Result<serde_json::Value, Stri
     Some(entry(id, &manifest, &code, false))
 }
 
-/// Every plugin to load: an installed copy of a bundled plugin replaces it.
+fn version_of(plugin: &serde_json::Value) -> &str {
+    plugin.pointer("/manifest/version").and_then(|v| v.as_str()).unwrap_or("0.0.0")
+}
+
+/// The copy of a bundled plugin to run: its installed update while that is
+/// newer than the copy in the app (an app update may bring a newer one).
 /// A copy that can't be read falls back to the bundled one (logged), so a
 /// broken update never leaves the app without the plugin.
+fn pick(app: &AppHandle<impl Runtime>, b: &Bundled) -> Result<serde_json::Value, String> {
+    let bundled = entry(b.id, b.manifest, b.code, true)?;
+    let dir = user_plugins_dir(app)?;
+    match read_installed(&dir.join(b.id), b.id) {
+        Some(Ok(installed)) => {
+            if crate::app_update::compare_versions(version_of(&installed), version_of(&bundled)) == Some(std::cmp::Ordering::Greater) {
+                return Ok(installed);
+            }
+            log::info!(
+                "plugin_list: the app's {} ({}) is as new as the installed update ({}); using the app's",
+                b.id,
+                version_of(&bundled),
+                version_of(&installed)
+            );
+        }
+        Some(Err(e)) => log::error!("plugin_list: the installed {} is unreadable, using the bundled one: {e}", b.id),
+        None => {}
+    }
+    Ok(bundled)
+}
+
+/// The running copy's manifest of one plugin (its update feed and version).
+pub(crate) fn current_plugin(app: &AppHandle<impl Runtime>, plugin_id: &str) -> Result<serde_json::Value, String> {
+    let b = BUNDLED
+        .iter()
+        .find(|b| b.id == plugin_id)
+        .ok_or_else(|| format!("{plugin_id} isn't a plugin that comes with the app"))?;
+    Ok(pick(app, b)?["manifest"].clone())
+}
+
+/// Every plugin to load (see `pick`).
 #[tauri::command]
 pub async fn plugin_list<R: Runtime>(app: AppHandle<R>) -> Result<Vec<serde_json::Value>, String> {
-    crate::commands::run_blocking(move || {
-        let dir = user_plugins_dir(&app)?;
-        let mut out = Vec::new();
-        for b in BUNDLED {
-            match read_installed(&dir.join(b.id), b.id) {
-                Some(Ok(p)) => {
-                    out.push(p);
-                    continue;
-                }
-                Some(Err(e)) => log::error!("plugin_list: the installed {} is unreadable, using the bundled one: {e}", b.id),
-                None => {}
-            }
-            out.push(entry(b.id, b.manifest, b.code, true)?);
-        }
-        Ok(out)
-    })
-    .await
-    .map_err(|e| {
-        log::error!("plugin_list failed: {e}");
-        e
-    })
+    crate::commands::run_blocking(move || BUNDLED.iter().map(|b| pick(&app, b)).collect())
+        .await
+        .map_err(|e| {
+            log::error!("plugin_list failed: {e}");
+            e
+        })
 }
 
 #[tauri::command]

@@ -47,6 +47,8 @@ interface PlayerError {
 export interface Notice {
   kind: "error" | "info";
   text: string;
+  /** A button on the notice (a plugin's "Sign in"); such a notice stays until used or dismissed. */
+  action?: { label: string; run: () => void };
 }
 
 const EMPTY: QueueView = { entries: [], index: -1, mode: "normal", positionMs: 0, inService: false };
@@ -127,7 +129,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Confirmations ("Plays next") fade on their own; errors stay until dismissed.
   useEffect(() => {
-    if (notice?.kind !== "info") return;
+    if (notice?.kind !== "info" || notice.action) return;
     const id = window.setTimeout(() => setNotice((n) => (n === notice ? null : n)), 3000);
     return () => window.clearTimeout(id);
   }, [notice]);

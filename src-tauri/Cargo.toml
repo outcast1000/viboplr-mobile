@@ -41,6 +41,11 @@ encoding_rs = "0.8"
 urlencoding = "2"
 getrandom = "0.3"
 tauri-plugin-opener = "2"
+# Community's self-update (plugin_update.rs): its release zip, and the
+# first-party signature over it (plugin_signing.rs, copied). Desktop versions.
+minisign-verify = "0.3"
+base64 = "0.22"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri-plugin-deep-link = "2"
 
 # Android: reqwest's rustls checks certificates through Android's own trust

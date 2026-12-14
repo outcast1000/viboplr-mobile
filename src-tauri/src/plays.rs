@@ -7,13 +7,101 @@
 //! (`plays_drain`). It is safe to repeat: plays go in with their own start
 //! time and the history skips a play it already has at that exact time, so
 //! a drain cut short between recording and clearing only offers them again.
+//!
+//! Each counted play is also filed in the plugins' outbox: the scrobbler
+//! plugins (Community, Last.fm) run in the webview, which Android pauses in
+//! the background, so their plays wait here until it runs again and sends
+//! them (`plays_outbox_take` / `plays_outbox_ack`).
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Listener, Manager, Runtime};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Listener, Manager, Runtime, State};
 use tauri_plugin_vibo_player::{JournalPlay, PlayerExt, PLAYER_EVENT};
 
+use crate::db::Database;
 use crate::AppState;
+
+/// Where the outbox is kept: the core's own row in plugin storage.
+const OUTBOX_OWNER: &str = "__core__";
+const OUTBOX_KEY: &str = "plugin_scrobble_outbox";
+/// Plays older than this are dropped unsent: Last.fm refuses them.
+const OUTBOX_MAX_AGE_SECS: i64 = 14 * 24 * 3600;
+/// The most plays kept for the plugins; the oldest go first.
+const OUTBOX_MAX: usize = 1000;
+
+static OUTBOX: Mutex<()> = Mutex::new(());
+
+/// A counted play waiting for the scrobbler plugins.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxPlay {
+    /// The journal's id for the play: a play filed twice is kept once.
+    pub id: String,
+    pub track_id: Option<i64>,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_secs: Option<f64>,
+    /// Unix seconds the play started.
+    pub started_at: i64,
+    pub is_video: bool,
+}
+
+/// The outbox after filing `new` plays: by id once, the oldest dropped past
+/// `OUTBOX_MAX`. Pure — tested.
+pub fn outbox_with(mut current: Vec<OutboxPlay>, new: Vec<OutboxPlay>) -> Vec<OutboxPlay> {
+    for p in new {
+        if !current.iter().any(|c| c.id == p.id) {
+            current.push(p);
+        }
+    }
+    current.sort_by_key(|p| p.started_at);
+    let excess = current.len().saturating_sub(OUTBOX_MAX);
+    current.drain(..excess);
+    current
+}
+
+fn read_outbox(db: &Database) -> Vec<OutboxPlay> {
+    match db.plugin_storage_get(OUTBOX_OWNER, OUTBOX_KEY) {
+        Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+            log::error!("plays: the plugin outbox is unreadable, starting it afresh: {e}");
+            Vec::new()
+        }),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            log::error!("plays: reading the plugin outbox failed: {e}");
+            Vec::new()
+        }
+    }
+}
+
+fn write_outbox(db: &Database, plays: &[OutboxPlay]) -> Result<(), String> {
+    let raw = serde_json::to_string(plays).map_err(|e| e.to_string())?;
+    db.plugin_storage_set(OUTBOX_OWNER, OUTBOX_KEY, &raw)
+}
+
+fn file_for_plugins(db: &Database, plays: &[JournalPlay]) -> Result<(), String> {
+    let new: Vec<OutboxPlay> = plays
+        .iter()
+        .filter(|p| !p.title.trim().is_empty())
+        .map(|p| OutboxPlay {
+            id: p.id.clone(),
+            track_id: p.track_id,
+            title: p.title.clone(),
+            artist: p.artist.clone(),
+            album: p.album.clone(),
+            duration_secs: (p.duration_ms > 0).then(|| p.duration_ms as f64 / 1000.0),
+            started_at: p.started_at.div_euclid(1000),
+            is_video: p
+                .track_id
+                .and_then(|id| db.get_track_by_id(id).ok())
+                .is_some_and(|t| t.media_type == "video"),
+        })
+        .collect();
+    let _guard = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    write_outbox(db, &outbox_with(read_outbox(db), new))
+}
 
 /// One drain at a time: two would record the same plays twice over (harmless,
 /// but wasted) and race to clear them.
@@ -45,6 +133,7 @@ pub fn drain<R: Runtime>(app: &AppHandle<R>) -> Result<u64, String> {
     let (rows, ids) = history_rows(&plays);
     let db = app.state::<AppState>().db.clone();
     let (recorded, already) = db.record_history_plays_batch(&rows).map_err(|e| format!("recording {} plays failed: {e}", rows.len()))?;
+    file_for_plugins(&db, &plays).map_err(|e| format!("filing {} plays for the plugins failed: {e}", plays.len()))?;
     app.player().remove_journal(&ids)?;
     log::info!("plays: recorded {recorded} counted plays ({already} were already in the history)");
     Ok(recorded)
@@ -80,6 +169,43 @@ pub async fn plays_drain<R: Runtime>(app: AppHandle<R>) -> Result<u64, String> {
     crate::commands::run_blocking(move || {
         drain(&app).map_err(|e| {
             log::error!("plays_drain failed: {e}");
+            e
+        })
+    })
+    .await
+}
+
+/// The plays waiting for the scrobbler plugins, oldest first; any older than
+/// 14 days are dropped. They stay until `plays_outbox_ack`.
+#[tauri::command]
+pub async fn plays_outbox_take(state: State<'_, AppState>) -> Result<Vec<OutboxPlay>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        let _guard = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+        let now = chrono::Utc::now().timestamp();
+        let all = read_outbox(&db);
+        let fresh: Vec<OutboxPlay> = all.iter().filter(|p| now - p.started_at <= OUTBOX_MAX_AGE_SECS).cloned().collect();
+        if fresh.len() != all.len() {
+            log::info!("plays: dropped {} plays too old for the plugins", all.len() - fresh.len());
+            write_outbox(&db, &fresh).map_err(|e| {
+                log::error!("plays_outbox_take: {e}");
+                e
+            })?;
+        }
+        Ok(fresh)
+    })
+    .await
+}
+
+/// The plays the webview handed to the plugins: out of the outbox.
+#[tauri::command]
+pub async fn plays_outbox_ack(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        let _guard = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+        let left: Vec<OutboxPlay> = read_outbox(&db).into_iter().filter(|p| !ids.contains(&p.id)).collect();
+        write_outbox(&db, &left).map_err(|e| {
+            log::error!("plays_outbox_ack: {e}");
             e
         })
     })
@@ -136,6 +262,29 @@ pub async fn plays_flush_reports<R: Runtime>(app: AppHandle<R>) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn outbox_play(id: &str, at: i64) -> OutboxPlay {
+        OutboxPlay {
+            id: id.into(),
+            track_id: None,
+            title: "t".into(),
+            artist: None,
+            album: None,
+            duration_secs: None,
+            started_at: at,
+            is_video: false,
+        }
+    }
+
+    #[test]
+    fn a_play_filed_twice_is_kept_once_and_the_oldest_go_past_the_cap() {
+        let out = outbox_with(vec![outbox_play("a", 1)], vec![outbox_play("a", 1), outbox_play("b", 2)]);
+        assert_eq!(out.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        let many: Vec<OutboxPlay> = (0..OUTBOX_MAX as i64 + 5).map(|i| outbox_play(&i.to_string(), i)).collect();
+        let out = outbox_with(Vec::new(), many);
+        assert_eq!(out.len(), OUTBOX_MAX);
+        assert_eq!(out[0].id, "5");
+    }
 
     fn play(id: &str, title: &str, artist: Option<&str>, started_at: i64) -> JournalPlay {
         JournalPlay {

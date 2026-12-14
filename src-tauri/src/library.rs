@@ -243,6 +243,38 @@ pub async fn artist_by_id(state: State<'_, AppState>, artist_id: i64) -> Result<
     .await
 }
 
+/// An artist by name, through the core's folded match (a plugin's
+/// `ui.navigateToEntity`). Desktop: `commands/library.rs::find_artist_by_name`.
+#[tauri::command]
+pub async fn find_artist_by_name(state: State<'_, AppState>, name: String) -> Result<Option<Artist>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.find_artist_by_name(&name).map_err(|e| {
+            log::error!("find_artist_by_name({name}) failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}
+
+/// An album by title (and its artist when known), through the core's folded
+/// match. Desktop: `commands/library.rs::find_album_by_name`.
+#[tauri::command]
+pub async fn find_album_by_name(
+    state: State<'_, AppState>,
+    title: String,
+    artist_name: Option<String>,
+) -> Result<Option<Album>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.find_album_by_name(&title, artist_name.as_deref()).map_err(|e| {
+            log::error!("find_album_by_name({title}) failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}
+
 /// Library tracks matching a song by metadata, through the backend's folded
 /// match (title + artist + album, then title + artist). Plugins' `findTrack`
 /// and anything else matching by name go through here, never a JS string

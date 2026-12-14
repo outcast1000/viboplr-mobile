@@ -8,8 +8,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { startWorkerPlugin, type WorkerPluginControl } from "../pluginWorker/host";
 import type { PermissionError } from "../pluginWorker/permissions";
-import { buildMobileApi, type HostSnapshot } from "./api";
+import { onLyricsChanged } from "../utils/lyricsEvents";
+import { buildMobileApi, type HostSnapshot, type NavigateKind } from "./api";
 import { events } from "./events";
+import { syncInfoTypes } from "./information";
 import { forMobile, type MobileManifest, type PluginManifest } from "./mobileRules";
 
 interface ListedPlugin {
@@ -37,8 +39,39 @@ export interface LoadedPlugin {
 
 export interface HostOptions {
   snapshot: () => HostSnapshot;
-  notify: (message: string, kind: "info" | "error") => void;
+  notify: (message: string, kind: "info" | "error", action?: { label: string; run: () => void }) => void;
+  navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
 }
+
+// The views plugins draw with `ui.setViewData` (a settings panel): the
+// latest tree per plugin and view, and who is showing it.
+const views = new Map<string, unknown>();
+const viewListeners = new Map<string, Set<(data: unknown) => void>>();
+const viewKey = (pluginId: string, viewId: string) => `${pluginId}\u0000${viewId}`;
+
+/** Follow one plugin view: called now with what it has (undefined: nothing yet), then on every change. */
+export function onPluginView(pluginId: string, viewId: string, fn: (data: unknown) => void): () => void {
+  const key = viewKey(pluginId, viewId);
+  const set = viewListeners.get(key) ?? new Set();
+  set.add(fn);
+  viewListeners.set(key, set);
+  fn(views.get(key));
+  return () => {
+    set.delete(fn);
+  };
+}
+
+function setView(pluginId: string, viewId: string, data: unknown) {
+  const key = viewKey(pluginId, viewId);
+  views.set(key, data);
+  for (const fn of viewListeners.get(key) ?? []) fn(data);
+}
+
+// Lyrics that land anywhere (a provider walk, a plugin's save) reach the
+// plugins' `lyrics.onChanged`, as on the desktop.
+onLyricsChanged((change) => {
+  void events.emit("lyricsChanged", change);
+});
 
 let loaded: LoadedPlugin[] = [];
 const listeners = new Set<(plugins: LoadedPlugin[]) => void>();
@@ -85,6 +118,14 @@ async function start(p: ListedPlugin, opts: HostOptions): Promise<LoadedPlugin> 
         notify: opts.notify,
         listPlugins: () =>
           loaded.map((l) => ({ id: l.id, name: l.name, version: l.version, enabled: l.status.state === "active" })),
+        navigate: opts.navigate,
+        setViewData: (viewId, data) => setView(p.id, viewId, data),
+        runAction: (actionId) => {
+          events.runAction(p.id, actionId, {}).catch((e) => {
+            console.error(`[plugin:${p.id}] action "${actionId}" failed`, e);
+            opts.notify(`${base.name}: ${e instanceof Error ? e.message : String(e)}`, "error");
+          });
+        },
       }),
       onDenied: (e: PermissionError) => console.error(`[plugin:${p.id}] permission denied:`, e.message),
       onWorkerLog: (level, message) => {
@@ -103,15 +144,62 @@ async function start(p: ListedPlugin, opts: HostOptions): Promise<LoadedPlugin> 
   }
 }
 
+let lastOptions: HostOptions | null = null;
+
+/** Stop every plugin and start them again (an update was installed). */
+export async function restartPlugins(): Promise<LoadedPlugin[]> {
+  if (!lastOptions) throw new Error("the plugins haven't started yet");
+  await stopPlugins();
+  return startPlugins(lastOptions);
+}
+
 /** Load and start every plugin, one after another. */
 export async function startPlugins(opts: HostOptions): Promise<LoadedPlugin[]> {
+  lastOptions = opts;
   const list = await invoke<ListedPlugin[]>("plugin_list");
   loaded = [];
   for (const p of list) {
     loaded = [...loaded, await start(p, opts)];
     publish();
   }
+  await syncLoadedInfoTypes();
   return loaded;
+}
+
+export interface PluginMenuEntry {
+  pluginId: string;
+  pluginName: string;
+  itemId: string;
+  label: string;
+}
+
+/** The running plugins' long-press items for one kind of thing (manifest
+ *  `contributes.contextMenuItems`, by `targets`). */
+export function pluginMenuItems(target: "track" | "album" | "artist"): PluginMenuEntry[] {
+  return loaded
+    .filter((l) => l.status.state === "active")
+    .flatMap((l) =>
+      ((l.rules.manifest.contributes?.contextMenuItems ?? []) as { id: string; label: string; targets?: string[] }[])
+        .filter((item) => item.targets?.includes(target))
+        .map((item) => ({ pluginId: l.id, pluginName: l.name, itemId: item.id, label: item.label })),
+    );
+}
+
+/** The store's information types become the running plugins' (a failed or
+ *  desktop-only plugin contributes none). */
+async function syncLoadedInfoTypes() {
+  const running = loaded
+    .filter((l) => l.status.state === "active")
+    .map((l) => ({
+      id: l.id,
+      name: l.name,
+      informationTypes: ((l.rules.manifest.contributes?.informationTypes ?? []) as never[]),
+    }));
+  try {
+    await syncInfoTypes(running);
+  } catch (e) {
+    console.error("syncing the plugins' information types failed", e);
+  }
 }
 
 export async function stopPlugins(): Promise<void> {

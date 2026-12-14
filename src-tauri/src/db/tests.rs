@@ -4926,3 +4926,311 @@ fn test_the_reader_connection_refuses_writes() {
 
 
 
+
+// ── Information store (db/providers.rs), copied with it from the desktop @ b0749ef0 ──
+
+#[test]
+fn test_info_upsert_and_get() {
+    let db = test_db();
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let int_id = types[0].5[0].1;
+
+    // No value yet
+    assert!(db.info_get_value(int_id, "artist:Daft Punk").unwrap().is_none());
+
+    // Insert
+    db.info_upsert_value(int_id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+    let row = db.info_get_value(int_id, "artist:Daft Punk").unwrap().unwrap();
+    assert_eq!(row.0, r#"{"summary":"bio"}"#);
+    assert_eq!(row.1, "ok");
+    assert!(row.2 > 0);
+
+    // Upsert overwrites
+    db.info_upsert_value(int_id, "artist:Daft Punk", "{}", "not_found").unwrap();
+    let row = db.info_get_value(int_id, "artist:Daft Punk").unwrap().unwrap();
+    assert_eq!(row.1, "not_found");
+}
+
+#[test]
+fn test_info_get_values_for_entity() {
+    let db = test_db();
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+        ("similar_artists".into(), "Similar".into(), "artist".into(), "entity_list".into(),
+         "lastfm".into(), 7776000, 300, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let bio_id = types.iter().find(|t| t.0 == "artist_bio").unwrap().5[0].1;
+    let similar_id = types.iter().find(|t| t.0 == "similar_artists").unwrap().5[0].1;
+
+    db.info_upsert_value(bio_id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+    db.info_upsert_value(similar_id, "artist:Daft Punk", r#"{"items":[]}"#, "ok").unwrap();
+    db.info_upsert_value(bio_id, "artist:Radiohead", r#"{"summary":"other"}"#, "ok").unwrap();
+
+    let rows = db.info_get_values_for_entity("artist:Daft Punk").unwrap();
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn test_info_delete_type_values_reaches_switched_off_providers() {
+    let db = test_db();
+    let bio = |plugin: &str| ("artist_bio".to_string(), "About".to_string(), "artist".to_string(), "rich_text".to_string(),
+        plugin.to_string(), 7776000, 200, 100, String::new());
+    db.info_sync_types(&[
+        bio("lastfm"), bio("wiki"),
+        ("similar_artists".into(), "Similar".into(), "artist".into(), "entity_list".into(),
+         "lastfm".into(), 7776000, 300, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let bio_ids: Vec<i64> = types.iter().find(|t| t.0 == "artist_bio").unwrap().5.iter().map(|p| p.1).collect();
+    let similar_id = types.iter().find(|t| t.0 == "similar_artists").unwrap().5[0].1;
+    for id in &bio_ids {
+        db.info_upsert_value(*id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+    }
+    db.info_upsert_value(similar_id, "artist:Daft Punk", r#"{"items":[]}"#, "ok").unwrap();
+    db.info_upsert_value(bio_ids[0], "artist:Radiohead", r#"{"summary":"other"}"#, "ok").unwrap();
+    // The wiki provider goes away: its cached row stays, and the active
+    // provider list no longer names it.
+    db.info_sync_types(&[
+        bio("lastfm"),
+        ("similar_artists".into(), "Similar".into(), "artist".into(), "entity_list".into(),
+         "lastfm".into(), 7776000, 300, 100, String::new()),
+    ]).unwrap();
+
+    assert_eq!(db.info_delete_type_values("artist_bio", "artist:Daft Punk").unwrap(), 2);
+    for id in &bio_ids {
+        assert!(db.info_get_value(*id, "artist:Daft Punk").unwrap().is_none());
+    }
+    assert!(db.info_get_value(similar_id, "artist:Daft Punk").unwrap().is_some(), "other types stay");
+    assert!(db.info_get_value(bio_ids[0], "artist:Radiohead").unwrap().is_some(), "other entities stay");
+}
+
+#[test]
+fn test_info_delete_value() {
+    let db = test_db();
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let int_id = types[0].5[0].1;
+
+    db.info_upsert_value(int_id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+    db.info_delete_value(int_id, "artist:Daft Punk").unwrap();
+    assert!(db.info_get_value(int_id, "artist:Daft Punk").unwrap().is_none());
+}
+
+#[test]
+fn test_info_sync_types_activates_and_deactivates() {
+    let db = test_db();
+
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+        ("artist_tags".into(), "Tags".into(), "artist".into(), "tag_list".into(),
+         "lastfm".into(), 7776000, 300, 100, String::new()),
+    ]).unwrap();
+
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types.len(), 2);
+
+    // Sync with only one type — the other should be deactivated
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0].0, "artist_bio");
+}
+
+#[test]
+fn test_core_local_lyrics_row_is_seeded_and_survives_sync() {
+    let db = test_db();
+
+    // `ensure_builtin_rows` seeds the built-in local-lyrics provider on every fresh DB.
+    let types = db.info_get_types_for_entity("track").unwrap();
+    let lyrics = types.iter().find(|t| t.0 == "lyrics").expect("lyrics type seeded");
+    assert_eq!(lyrics.5[0].0, "core:local-lyrics", "core row leads the chain");
+    assert_eq!(lyrics.3, 7776000, "type ttl mirrors the web rows' — the 1-day local TTL is a frontend rule");
+
+    // A plugin sync (the reconcile that deactivates rows for missing plugins)
+    // must not switch the core row off — it comes from no manifest.
+    db.info_sync_types(&[
+        ("lyrics".into(), "Lyrics".into(), "track".into(), "lyrics".into(),
+         "lrclib".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("track").unwrap();
+    let lyrics = types.iter().find(|t| t.0 == "lyrics").expect("lyrics type still active");
+    assert_eq!(
+        lyrics.5.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        vec!["core:local-lyrics", "core:server-lyrics", "lrclib"],
+        "core rows first (priority 50, 60 < 100), plugin row appended"
+    );
+
+    // Even a sync carrying no types at all (every plugin gone) keeps it.
+    db.info_sync_types(&[]).unwrap();
+    let types = db.info_get_types_for_entity("track").unwrap();
+    assert!(types.iter().any(|t| t.0 == "lyrics" && t.5[0].0 == "core:local-lyrics"));
+}
+
+#[test]
+fn test_info_sync_updates_metadata() {
+    let db = test_db();
+
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types[0].1, "About");
+
+    // Re-sync with updated name and ttl
+    db.info_sync_types(&[
+        ("artist_bio".into(), "Biography".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 86400, 200, 100, String::new()),
+    ]).unwrap();
+
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0].1, "Biography");
+    assert_eq!(types[0].3, 86400); // ttl updated
+}
+
+#[test]
+fn test_info_sync_reactivation_preserves_cached_values() {
+    let db = test_db();
+
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let int_id = types[0].5[0].1;
+
+    db.info_upsert_value(int_id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+
+    // Sync with empty list — type deactivated
+    db.info_sync_types(&[]).unwrap();
+    assert_eq!(db.info_get_types_for_entity("artist").unwrap().len(), 0);
+    // Cached value still exists (query by integer id directly)
+    assert!(db.info_get_value(int_id, "artist:Daft Punk").unwrap().is_some());
+
+    // Re-sync — type reactivated, cached value still there
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types.len(), 1);
+    // Integer id is preserved across deactivation/reactivation
+    assert_eq!(types[0].5[0].1, int_id);
+    assert!(db.info_get_value(int_id, "artist:Daft Punk").unwrap().is_some());
+}
+
+#[test]
+fn test_info_provider_chain_ordering() {
+    let db = test_db();
+
+    // Two plugins provide the same type_id with different priorities
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "genius".into(), 7776000, 200, 200, String::new()),
+    ]).unwrap();
+
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    assert_eq!(types.len(), 1); // Grouped into one entry
+    assert_eq!(types[0].5.len(), 2); // Two providers
+    assert_eq!(types[0].5[0].0, "lastfm"); // Higher priority (lower value) first
+    assert_eq!(types[0].5[1].0, "genius");
+}
+
+#[test]
+fn test_info_get_values_for_entity_returns_type_id() {
+    let db = test_db();
+
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("artist").unwrap();
+    let int_id = types[0].5[0].1;
+
+    db.info_upsert_value(int_id, "artist:Daft Punk", r#"{"summary":"bio"}"#, "ok").unwrap();
+
+    let values = db.info_get_values_for_entity("artist:Daft Punk").unwrap();
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].0, int_id);           // integer id
+    assert_eq!(values[0].1, "artist_bio");     // string type_id
+    assert_eq!(values[0].3, "ok");             // status
+}
+
+#[test]
+fn test_info_fk_constraint() {
+    let db = test_db();
+    // Inserting a value with a non-existent information_type_id should fail
+    let result = db.info_upsert_value(99999, "artist:Daft Punk", "{}", "ok");
+    assert!(result.is_err());
+}
+
+/// Cached info keys on the exact name, so a respell moves the artist's
+/// entries and its albums' and tracks' with it. One already cached under the
+/// new spelling is kept.
+#[test]
+fn test_respell_moves_cached_information_values() {
+    let db = test_db();
+    db.info_sync_types(&[
+        ("artist_bio".into(), "About".into(), "artist".into(), "rich_text".into(),
+         "lastfm".into(), 7776000, 200, 100, String::new()),
+    ]).unwrap();
+    let type_id = db.info_get_types_for_entity("artist").unwrap()[0].5[0].1;
+    db.info_upsert_value(type_id, "artist:mogwai", "bio", "ok").unwrap();
+    db.info_upsert_value(type_id, "album:mogwai:rock action", "review", "ok").unwrap();
+    db.info_upsert_value(type_id, "track:mogwai:Sine Wave", "old", "ok").unwrap();
+    db.info_upsert_value(type_id, "track:Mogwai:Sine Wave", "newer", "ok").unwrap();
+    // Another artist whose name starts with this one's is left alone.
+    db.info_upsert_value(type_id, "artist:mogwaiX", "other", "ok").unwrap();
+
+    let artist = db.get_or_create_artist("mogwai").unwrap();
+    let album = db.get_or_create_album("rock action", Some(artist), None).unwrap();
+    let t1 = insert_track(&db, "s.mp3", "Sine Wave", Some(artist), Some(album));
+    db.bulk_update_tracks(&[t1], FieldUpdate::Set("Mogwai"), FieldUpdate::Unchanged, FieldUpdate::Set("Rock Action"), FieldUpdate::Unchanged, None, FieldUpdate::Unchanged, &TagEdit::Unchanged).unwrap();
+
+    let get = |key: &str| db.info_get_value(type_id, key).unwrap().map(|r| r.0);
+    assert_eq!(get("artist:Mogwai").as_deref(), Some("bio"));
+    assert_eq!(get("artist:mogwai"), None);
+    assert_eq!(get("album:Mogwai:Rock Action").as_deref(), Some("review"));
+    assert_eq!(get("album:mogwai:rock action"), None);
+    assert_eq!(get("track:Mogwai:Sine Wave").as_deref(), Some("newer"), "an entry under the new spelling wins");
+    assert_eq!(get("track:mogwai:Sine Wave"), None);
+    assert_eq!(get("artist:mogwaiX").as_deref(), Some("other"));
+}
+
+/// Mobile: the built-in providers that can't answer on a phone are switched
+/// off for good — a plugin sync (which leaves `core:` rows alone) doesn't
+/// bring them back — and the server's lyrics stay first in the chain.
+#[test]
+fn test_retired_core_providers_stay_off() {
+    let db = test_db();
+    db.info_retire_providers(&["core:local-lyrics", "core:jellyfin"]).unwrap();
+    db.info_sync_types(&[
+        ("lyrics".into(), "Lyrics".into(), "track".into(), "lyrics".into(),
+         "community".into(), 7776000, 200, 150, String::new()),
+    ]).unwrap();
+    let types = db.info_get_types_for_entity("track").unwrap();
+    let lyrics = types.iter().find(|t| t.0 == "lyrics").unwrap();
+    assert_eq!(
+        lyrics.5.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        vec!["core:server-lyrics", "community"]
+    );
+    assert!(!types.iter().any(|t| t.0.starts_with("jellyfin_")));
+}

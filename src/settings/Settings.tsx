@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Servers } from "../servers/Servers";
 import { PluginsSection } from "../plugins/PluginsSection";
 import { UpdateSection } from "../update/UpdateViews";
+import { NowPlayingLinesSettings } from "../info/NowPlayingLines";
+import { ScrobblingSection } from "../plugins/ScrobblingSection";
 
 /** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
  *  and data use join it later. About holds the version and app updates. */
@@ -18,6 +20,10 @@ export function Settings() {
       </div>
       <h2 className="section-title">Listening</h2>
       <ReportPlays />
+      <h2 className="section-title">Send plays to plugins</h2>
+      <ScrobblingSection />
+      <h2 className="section-title">Now Playing lines</h2>
+      <NowPlayingLinesSettings />
       <h2 className="section-title">Plugins</h2>
       <PluginsSection />
       <h2 className="section-title">About</h2>

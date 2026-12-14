@@ -10,9 +10,11 @@ import { NoticeBar } from "./player/NoticeBar";
 import { NowPlaying } from "./player/NowPlaying";
 import { PlayerProvider } from "./player/PlayerContext";
 import { PluginHost } from "./plugins/PluginHost";
+import { setPluginNavigator } from "./plugins/navigate";
 import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
+import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
 import { BackIcon, HomeIcon, LibraryIcon } from "./ui/icons";
 import { UpdateProvider } from "./update/UpdateContext";
 import { UpdateBanner } from "./update/UpdateViews";
@@ -56,6 +58,12 @@ function Shell() {
     }),
     [],
   );
+
+  // Plugins open pages too (ui.navigateToEntity).
+  useEffect(() => {
+    setPluginNavigator(nav.push);
+    return () => setPluginNavigator(null);
+  }, [nav]);
 
   const switchTab = (t: Tab) => {
     // Library tapped again at its root opens search, as a search tab would.
@@ -102,6 +110,7 @@ function Shell() {
           {top?.kind === "history" && <HistoryPage />}
           {top?.kind === "liked" && <LikedPage />}
           {top?.kind === "settings" && <Settings />}
+          {top?.kind === "pluginSettings" && <PluginSettingsPage pluginId={top.pluginId} />}
           {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
           {top?.kind === "queue" && <QueueScreen />}
           {!top && tab === "home" && <Home />}

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
+import { useNav } from "../nav";
+import { usePlayback } from "../player/PlayerContext";
 import { onPluginsChanged, type LoadedPlugin } from "./host";
+import { onPluginUpdates, pluginUpdateState, updatePlugin } from "./selfUpdate";
 
 function statusText(p: LoadedPlugin): string {
   switch (p.status.state) {
@@ -17,8 +20,12 @@ function statusText(p: LoadedPlugin): string {
 /** Settings → Plugins: each plugin, whether it runs, and what mobile denied it
  *  (design doc: a plugin's Settings page lists what was denied). */
 export function PluginsSection() {
+  const nav = useNav();
+  const playback = usePlayback();
   const [plugins, setPlugins] = useState<LoadedPlugin[]>([]);
+  const [, setTick] = useState(0);
   useEffect(() => onPluginsChanged(setPlugins), []);
+  useEffect(() => onPluginUpdates(() => setTick((t) => t + 1)), []);
 
   if (plugins.length === 0) return <p className="hint pad-x">Loading plugins…</p>;
   return (
@@ -33,6 +40,26 @@ export function PluginsSection() {
             </div>
             <div className={p.status.state === "failed" ? "error" : "hint"}>{statusText(p)}</div>
             {denied.length > 0 && <div className="hint">Not available on mobile: {denied.join(", ")}</div>}
+            {(() => {
+              const u = pluginUpdateState(p.id);
+              return u.line && <div className={u.error ? "error" : "hint"}>{u.line}</div>;
+            })()}
+            <div className="actions">
+              {p.rules.manifest.contributes?.settingsPanel != null && p.status.state === "active" && (
+                <button className="secondary small-btn" onClick={() => nav.push({ kind: "pluginSettings", pluginId: p.id })}>
+                  Settings
+                </button>
+              )}
+              {typeof p.rules.manifest.updateUrl === "string" && (
+                <button
+                  className="secondary small-btn"
+                  disabled={pluginUpdateState(p.id).busy}
+                  onClick={() => void updatePlugin(p.id, (text, kind) => playback.showNotice({ kind, text }), true)}
+                >
+                  {pluginUpdateState(p.id).busy ? "Checking…" : "Check for update"}
+                </button>
+              )}
+            </div>
           </li>
         );
       })}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDuration } from "../library/api";
 import { Art } from "./Art";
@@ -7,6 +7,9 @@ import { usePlayback } from "./PlayerContext";
 import { CheckIcon, HeartIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
 import { setTrackLike, useTrackLiked } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
+import { InfoTabs, TitleLine } from "../info/InfoTabs";
+import { NowPlayingLines } from "../info/NowPlayingLines";
+import type { InfoEntity } from "../types/informationTypes";
 
 const MODE_LABEL = { normal: "Repeat off", "repeat-all": "Repeat all", "repeat-one": "Repeat one" } as const;
 
@@ -19,6 +22,27 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
     ? { title: p.current.title, artist: p.current.artist, album: p.current.album, durationSecs: p.current.durationSecs }
     : null;
   const liked = useTrackLiked(song);
+  // The song's information (lyrics, the plugins' tabs). The length is what
+  // was measured when known: it tells one recording from another.
+  const measuredSecs = p.durationMs > 0 ? Math.round(p.durationMs / 1000) : null;
+  const entity = useMemo<InfoEntity | null>(() => {
+    const c = p.current;
+    if (!c) return null;
+    const e: InfoEntity = { kind: "track", name: c.title, id: c.trackId };
+    if (c.artist) e.artistName = c.artist;
+    if (c.album) e.albumTitle = c.album;
+    const secs = measuredSecs ?? c.durationSecs;
+    if (secs) e.durationSecs = secs;
+    return e;
+  }, [p.current, measuredSecs]);
+  // The song as plugins receive it (desktop QueueTrack).
+  const pluginTrack = useMemo(
+    () =>
+      p.current
+        ? { title: p.current.title, artist_name: p.current.artist, album_title: p.current.album, duration_secs: p.current.durationSecs }
+        : null,
+    [p.current],
+  );
   const [liking, setLiking] = useState(false);
   if (!p.current) {
     return <p className="hint">Nothing is playing.</p>;
@@ -62,6 +86,8 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <div className="now-text">
           <h2>{p.current.title}</h2>
           <p className="hint">{[p.current.artist, p.current.album].filter(Boolean).join(" · ")}</p>
+          <TitleLine entity={entity} />
+          <NowPlayingLines track={pluginTrack} />
         </div>
         <button
           className={liked ? "icon ghost heart on" : "icon ghost heart"}
@@ -133,6 +159,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           Queue · {p.currentIndex + 1}/{p.queue.entries.length}
         </button>
       </div>
+      <InfoTabs entity={entity} livePositionSecs={p.positionMs / 1000} />
     </section>
   );
 }

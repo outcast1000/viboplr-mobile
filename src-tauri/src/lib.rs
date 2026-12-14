@@ -13,6 +13,7 @@ pub mod image_provider;
 pub mod jellyfin;
 mod history;
 mod home;
+mod information;
 mod library;
 mod likes;
 mod main_playlist;
@@ -20,6 +21,8 @@ pub mod media_server;
 pub mod models;
 pub mod placeholder_names;
 mod plays;
+mod plugin_signing;
+mod plugin_update;
 mod plugin_worker;
 mod plugins;
 mod queue;
@@ -116,6 +119,9 @@ pub fn run() {
             for entry in timer.get_entries() {
                 log::info!("startup: {} {:.1} ms", entry.label, entry.duration_ms);
             }
+            if let Err(e) = db.info_retire_providers(information::RETIRED_CORE_PROVIDERS) {
+                log::error!("switching off the built-in providers mobile can't answer failed: {e}");
+            }
             let db = Arc::new(db);
             // Built here, not by config, for the plugin worker's CSP header
             // (plugin_worker.rs), as on the desktop.
@@ -143,6 +149,8 @@ pub fn run() {
             servers::resync_server,
             servers::remove_server,
             plugins::plugin_list,
+            plugin_update::plugin_update_check,
+            plugin_update::plugin_update_install,
             plugins::plugin_storage_get,
             plugins::plugin_storage_set,
             plugins::plugin_storage_delete,
@@ -160,6 +168,8 @@ pub fn run() {
             library::album_by_id,
             library::find_tracks_by_metadata,
             library::artist_by_id,
+            library::find_artist_by_name,
+            library::find_album_by_name,
             likes::set_entity_like_state,
             likes::get_track_like_states,
             likes::liked_tracks,
@@ -190,6 +200,15 @@ pub fn run() {
             plays::plays_report_set,
             plays::plays_pending_reports,
             plays::plays_flush_reports,
+            plays::plays_outbox_take,
+            plays::plays_outbox_ack,
+            information::info_sync_types,
+            information::info_get_types_for_entity,
+            information::info_get_values_for_entity,
+            information::info_upsert_value,
+            information::info_delete_value,
+            information::info_delete_type_values,
+            information::get_server_lyrics,
             app_update::app_update_check,
             app_update::app_update_install,
         ])

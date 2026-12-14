@@ -82,7 +82,18 @@ pub async fn set_entity_like_state<R: Runtime>(
         if let Err(e) = db.mirror_entity_like_to_library(&kind, &entity.title, entity.artist_name.as_deref(), entity.album_title.as_deref(), like_state) {
             log::warn!("mirroring a like into the library failed (the like is saved): {e}");
         }
-        if let Err(e) = app.emit(LIKES_EVENT, serde_json::json!({ "kind": kind, "key": entity_key, "liked": like_state })) {
+        // The names ride along for the plugins' `library.onLikeChanged`
+        // (desktop `LikeChange`).
+        let payload = serde_json::json!({
+            "kind": kind,
+            "key": entity_key,
+            "liked": like_state,
+            "previous": previous,
+            "name": entity.title,
+            "artistName": entity.artist_name,
+            "albumTitle": entity.album_title,
+        });
+        if let Err(e) = app.emit(LIKES_EVENT, payload) {
             log::error!("emitting {LIKES_EVENT} failed: {e}");
         }
         Ok(previous)

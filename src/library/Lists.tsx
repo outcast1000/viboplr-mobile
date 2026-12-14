@@ -5,6 +5,8 @@ import { usePlayback } from "../player/PlayerContext";
 import { MoreIcon, PlayIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { useMenus, type MenuTrack } from "./menus";
+import { InfoTabs, TitleLine } from "../info/InfoTabs";
+import type { InfoEntity } from "../types/informationTypes";
 import {
   albumTracks,
   browseAlbums,
@@ -304,6 +306,17 @@ export function KindList({
   );
 }
 
+/** An album as information types name it (the entity key is name-based). */
+function albumEntity(album: Album): InfoEntity {
+  const e: InfoEntity = { kind: "album", name: album.title, id: album.id };
+  if (album.artist_name) e.artistName = album.artist_name;
+  return e;
+}
+
+function artistEntity(artist: Artist): InfoEntity {
+  return { kind: "artist", name: artist.name, id: artist.id };
+}
+
 export function AlbumView({ album }: { album: Album }) {
   const { data, error } = useLoad(() => albumTracks(album.id), "album tracks", [album.id]);
   const playback = usePlayback();
@@ -315,6 +328,7 @@ export function AlbumView({ album }: { album: Album }) {
         <Art trackId={album.id} subject="album" px={512} className="hero-art" />
         <h1 className="hero-title">{album.title}</h1>
         <p className="hint">{[album.artist_name, album.year, `${album.track_count} tracks`].filter(Boolean).join(" · ")}</p>
+        <TitleLine entity={albumEntity(album)} />
         {data && data.length > 0 && (
           <div className="hero-actions">
             <button className="secondary" onClick={() => void playback.addToQueue(data.map((t) => t.id))}>
@@ -331,6 +345,7 @@ export function AlbumView({ album }: { album: Album }) {
       </div>
       <Status error={error} loading={!data && !error} empty={data?.length === 0 && "This album has no tracks."} />
       {data && <TrackRows tracks={data} numbered />}
+      <InfoTabs entity={albumEntity(album)} />
     </section>
   );
 }
@@ -343,10 +358,12 @@ export function ArtistView({ artist }: { artist: Artist }) {
         <Art trackId={artist.id} subject="artist" px={512} className="hero-art round" />
         <h1 className="hero-title">{artist.name}</h1>
         <p className="hint">{artistDetail(artist)}</p>
+        <TitleLine entity={artistEntity(artist)} />
       </div>
       <h2 className="section-title">Albums</h2>
       <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No albums by this artist."} />
       {data && <AlbumRows albums={data} />}
+      <InfoTabs entity={artistEntity(artist)} />
     </section>
   );
 }

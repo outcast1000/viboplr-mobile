@@ -25,6 +25,7 @@ interface PluginHandlers {
 }
 
 const plugins = new Map<string, PluginHandlers>();
+const scrobbleReportListeners = new Set<(pluginId: string, report: unknown) => void>();
 
 function of(pluginId: string): PluginHandlers {
   let p = plugins.get(pluginId);
@@ -67,15 +68,57 @@ export const events = {
       of(pluginId).nowPlayingItems.delete(itemId);
     };
   },
-  addInfoFetcher(pluginId: string, typeId: string, fn: AnyFn) {
-    of(pluginId).infoFetchers.set(typeId, fn);
+  addInfoFetcher(pluginId: string, key: string, fn: AnyFn) {
+    of(pluginId).infoFetchers.set(key, fn);
+  },
+  removeInfoFetcher(pluginId: string, key: string, fn: AnyFn) {
+    const p = plugins.get(pluginId);
+    if (p?.infoFetchers.get(key) === fn) p.infoFetchers.delete(key);
   },
   addNowPlayingFetcher(pluginId: string, itemId: string, fn: AnyFn | null) {
     if (fn) of(pluginId).nowPlayingFetchers.set(itemId, fn);
     else of(pluginId).nowPlayingFetchers.delete(itemId);
   },
+  /** Run a plugin's `ui.onAction` handler (a button in its tab or panel).
+   *  Throws when it has none, or when the handler fails: the caller says so. */
+  async runAction(pluginId: string, actionId: string, payload: unknown): Promise<void> {
+    const fn = plugins.get(pluginId)?.actions.get(actionId);
+    if (!fn) throw new Error(`the plugin has no "${actionId}" action`);
+    await fn(payload);
+  },
+  /** Run a plugin's `contextMenu.onAction` handler (a long-press item). */
+  async runMenuAction(pluginId: string, actionId: string, target: unknown): Promise<void> {
+    const fn = plugins.get(pluginId)?.menuActions.get(actionId);
+    if (!fn) throw new Error(`the plugin has no "${actionId}" menu action`);
+    await fn(target);
+  },
   reportScrobble(pluginId: string, report: unknown) {
     of(pluginId).scrobbleReport = report;
+    for (const fn of scrobbleReportListeners) fn(pluginId, report);
+  },
+  /** A plugin's later word on its scrobbling (`playback.reportScrobble`). */
+  onScrobbleReport(fn: (pluginId: string, report: unknown) => void): () => void {
+    scrobbleReportListeners.add(fn);
+    return () => {
+      scrobbleReportListeners.delete(fn);
+    };
+  },
+
+  /** Call one event's handlers of the plugins `accept` lets through, and
+   *  hand back what each answered (or threw), per plugin. */
+  async callEach(name: PluginEventName, accept: (pluginId: string) => boolean, ...args: unknown[]) {
+    const out: { pluginId: string; value?: unknown; error?: unknown }[] = [];
+    for (const [pluginId, p] of plugins) {
+      if (!accept(pluginId)) continue;
+      for (const fn of p.events.get(name) ?? []) {
+        try {
+          out.push({ pluginId, value: await fn(...args) });
+        } catch (e) {
+          out.push({ pluginId, error: e });
+        }
+      }
+    }
+    return out;
   },
 
   /** Fire an event at every plugin listening; each handler's failure is logged. */
@@ -90,6 +133,23 @@ export const events = {
   /** Plugins listening for an event (e.g. scrobblers: `trackScrobbled`). */
   listeners(name: PluginEventName): string[] {
     return [...plugins].filter(([, p]) => (p.events.get(name)?.size ?? 0) > 0).map(([id]) => id);
+  },
+
+  /** A plugin's `informationTypes.onFetch` handler, by its handler key. */
+  infoFetcher(pluginId: string, key: string): AnyFn | undefined {
+    return plugins.get(pluginId)?.infoFetchers.get(key);
+  },
+
+  /** Every Now Playing line the plugins registered, with its fetcher. */
+  nowPlayingLines(): { pluginId: string; itemId: string; descriptor: Record<string, unknown>; fetch: AnyFn | undefined }[] {
+    return [...plugins].flatMap(([pluginId, p]) =>
+      [...p.nowPlayingItems].map(([itemId, descriptor]) => ({
+        pluginId,
+        itemId,
+        descriptor: (descriptor ?? {}) as Record<string, unknown>,
+        fetch: p.nowPlayingFetchers.get(itemId),
+      })),
+    );
   },
 
   infoTypes(): { pluginId: string; typeId: string }[] {

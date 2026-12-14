@@ -11,6 +11,7 @@ export type Page =
   | { kind: "history" }
   | { kind: "liked" }
   | { kind: "settings" }
+  | { kind: "pluginSettings"; pluginId: string }
   | { kind: "nowPlaying" }
   | { kind: "queue" };
 

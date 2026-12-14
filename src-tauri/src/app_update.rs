@@ -98,7 +98,7 @@ fn parse_version(v: &str) -> Option<(Vec<u64>, Vec<String>)> {
 
 /// Semver precedence: a prerelease sorts before its release, and prerelease
 /// identifiers compare numerically when both are numbers.
-fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+pub(crate) fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering::*;
     let (an, ap) = parse_version(a)?;
     let (bn, bp) = parse_version(b)?;

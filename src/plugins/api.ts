@@ -14,8 +14,44 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { SYNC_PATHS } from "../pluginWorker/host";
 import { PERMISSION_TABLE, networkHosts } from "../pluginWorker/permissions";
 import { abortError, armFetchAbort, isFetchAborted } from "../utils/pluginFetchAbort";
+import { buildEntityKey, type InfoEntity } from "../types/informationTypes";
+import { fetchInfoValue, saveInfoValue, saveOwnInfoValue, sectionDataRequest } from "../utils/infoFetchChain";
+import { announceLyrics } from "../utils/lyricsEvents";
+import { handlerKey } from "../utils/providerKey";
 import { isDeniedPath, notYet, unsupported } from "./mobileRules";
 import { events, type PluginEventName } from "./events";
+import { invokeInfoFetch, pluginNames } from "./information";
+
+/** Longest lyrics a plugin may save (desktop utils/lyricsEditor.ts). */
+const MAX_LYRICS_CHARS = 200_000;
+
+/** A stored info value as plugins read it (desktop usePlugins.ts parsePluginJson). */
+function parsePluginJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch (e) {
+    // Not JSON: the raw string is the value, as on the desktop.
+    console.debug("plugin info value is not JSON; passing it as text", e);
+    return value;
+  }
+}
+
+/** An entity a plugin built, checked (desktop usePlugins.ts informationTypes.fetch). */
+function pluginEntity(entity: unknown, what: string): InfoEntity {
+  const e = (entity ?? {}) as Record<string, unknown>;
+  if (typeof e.name !== "string" || !e.name) throw new Error(`${what}: entity with a kind and a name is required`);
+  if (!["track", "artist", "album", "tag"].includes(e.kind as string)) {
+    throw new Error(`${what}: entity.kind must be "track", "artist", "album" or "tag"`);
+  }
+  const out: InfoEntity = { kind: e.kind as InfoEntity["kind"], name: e.name, id: typeof e.id === "number" ? e.id : 0 };
+  if (typeof e.artistName === "string" && e.artistName) out.artistName = e.artistName;
+  if (typeof e.albumTitle === "string" && e.albumTitle) out.albumTitle = e.albumTitle;
+  if (typeof e.durationSecs === "number" && e.durationSecs > 0) out.durationSecs = e.durationSecs;
+  return out;
+}
+
+export type NavigateKind = "track" | "album" | "artist";
 
 type AnyFn = (...args: unknown[]) => unknown;
 type ApiTree = { [key: string]: ApiTree | AnyFn };
@@ -36,9 +72,15 @@ export interface ApiDeps {
   /** The plugin's granted permissions (its manifest's). */
   permissions: readonly string[];
   snapshot: () => HostSnapshot;
-  notify: (message: string, kind: "info" | "error") => void;
+  notify: (message: string, kind: "info" | "error", action?: { label: string; run: () => void }) => void;
+  /** Run one of the plugin's own `ui.onAction` handlers (a notice's button). */
+  runAction: (actionId: string) => void;
   /** The plugins loaded, for `plugins.list`. */
   listPlugins: () => { id: string; name: string; version: string; enabled: boolean }[];
+  /** Open an entity's page (`ui.navigateToEntity`); rejects when it isn't in the library. */
+  navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
+  /** A plugin's view (its settings panel): `ui.setViewData`. */
+  setViewData: (viewId: string, data: unknown) => void;
 }
 
 /** Header pairs folded like a browser does (desktop utils/pluginFetchHeaders.ts). */
@@ -138,18 +180,113 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     "library.onLikeChanged": (handler: unknown) => subscribe(pluginId, "likeChanged", handler),
 
     "ui.showNotification": (message: unknown, options?: unknown) => {
-      const kind = (options as { kind?: string } | undefined)?.kind === "error" ? "error" : "info";
-      deps.notify(String(message), kind);
+      const o = (options ?? {}) as { kind?: string; action?: { label?: unknown; id?: unknown } };
+      const kind = o.kind === "error" ? "error" : "info";
+      // A button on the notice runs the plugin's own `ui.onAction(id)` handler.
+      const a = o.action;
+      const action =
+        a && typeof a.label === "string" && typeof a.id === "string"
+          ? { label: a.label, run: () => deps.runAction(a.id as string) }
+          : undefined;
+      deps.notify(String(message), kind, action);
     },
     "ui.onContextChanged": (handler: unknown) => subscribe(pluginId, "contextChanged", handler),
     "ui.onAction": (actionId: unknown, handler: unknown) => {
       events.addAction(pluginId, String(actionId), handler as AnyFn);
     },
 
-    // Registrations the next surfaces (detail tabs, long-press sheet, Now
-    // Playing, lyrics, cues) call; they are kept per plugin until then.
-    "informationTypes.onFetch": (typeId: unknown, handler: unknown) => {
-      events.addInfoFetcher(pluginId, String(typeId), handler as AnyFn);
+    // Desktop usePlugins.ts → library.ftsTracks, through the core's search.
+    "library.ftsTracks": async (query: unknown, opts?: unknown) => {
+      const o = (opts ?? {}) as { limit?: number; offset?: number };
+      const page = await invoke<{ tracks: unknown[] | null }>("search_kind", {
+        query: String(query ?? ""),
+        entity: "track",
+        offset: o.offset ?? 0,
+        limit: o.limit ?? 50,
+      });
+      return page.tracks ?? [];
+    },
+
+    // Desktop usePlugins.ts → informationTypes. Every walk goes through the
+    // copied utils/infoFetchChain.ts, so a plugin gets the answer a page shows.
+    "informationTypes.onFetch": (typeId: unknown, handler: unknown, opts?: unknown) => {
+      if (typeof handler !== "function") throw new TypeError("informationTypes.onFetch: the handler must be a function");
+      const key = handlerKey(String(typeId), (opts as { provider?: string } | undefined)?.provider);
+      events.addInfoFetcher(pluginId, key, handler as AnyFn);
+      return () => events.removeInfoFetcher(pluginId, key, handler as AnyFn);
+    },
+    "informationTypes.fetch": async (typeId: unknown, entity: unknown, opts?: unknown) => {
+      if (typeof typeId !== "string" || !typeId) throw new Error("informationTypes.fetch: typeId is required");
+      const o = (opts ?? {}) as { pluginId?: string; force?: boolean };
+      return fetchInfoValue({
+        typeId,
+        entity: pluginEntity(entity, "informationTypes.fetch"),
+        pluginId: o.pluginId,
+        force: o.force,
+        invokeInfoFetch,
+        pluginNames,
+      });
+    },
+    "informationTypes.getValue": async (typeId: unknown, entity: unknown) => {
+      const entityKey = buildEntityKey(pluginEntity(entity, "informationTypes.getValue"));
+      const rows = await invoke<[number, string, string, string, number][]>("info_get_values_for_entity", { entityKey });
+      const hit = rows.find((r) => r[1] === typeId);
+      return hit ? { typeId: hit[1], value: parsePluginJson(hit[2]), status: hit[3], fetchedAt: hit[4] } : null;
+    },
+    "informationTypes.getValuesForEntity": async (entity: unknown) => {
+      const entityKey = buildEntityKey(pluginEntity(entity, "informationTypes.getValuesForEntity"));
+      const rows = await invoke<[number, string, string, string, number][]>("info_get_values_for_entity", { entityKey });
+      return rows.map(([, typeId, value, status, fetchedAt]) => ({ typeId, value: parsePluginJson(value), status, fetchedAt }));
+    },
+    "informationTypes.setSectionData": async (typeId: unknown, entity: unknown, data: unknown) => {
+      await saveOwnInfoValue({ pluginId, ...sectionDataRequest(typeId, entity, data) });
+    },
+
+    // Desktop usePlugins.ts → lyrics.save, without `lyrics:files` (denied on
+    // mobile): the song's lyrics in Vibo's own store.
+    "lyrics.save": async (track: unknown, lyrics: unknown) => {
+      const t = (track ?? {}) as { title?: unknown; artistName?: unknown; albumTitle?: unknown };
+      const l = (lyrics ?? {}) as { kind?: unknown; text?: unknown };
+      const title = typeof t.title === "string" ? t.title.trim() : "";
+      if (!title) throw new Error("lyrics.save: track.title is required");
+      if (l.kind !== "synced" && l.kind !== "plain") throw new Error('lyrics.save: kind must be "synced" or "plain"');
+      if (typeof l.text !== "string" || !l.text.trim()) throw new Error("lyrics.save: text is required");
+      if (l.text.length > MAX_LYRICS_CHARS) throw new Error(`lyrics.save: text is longer than ${MAX_LYRICS_CHARS} characters`);
+      const entity: InfoEntity = { kind: "track", name: title, id: 0 };
+      if (typeof t.artistName === "string" && t.artistName) entity.artistName = t.artistName;
+      if (typeof t.albumTitle === "string" && t.albumTitle) entity.albumTitle = t.albumTitle;
+      const value = { text: l.text, kind: l.kind };
+      await saveInfoValue({ typeId: "lyrics", entity, value });
+      announceLyrics(entity, value, "plugin", { pluginId });
+      return { savedTo: "app" as const };
+    },
+
+    "ui.setViewData": (viewId: unknown, data: unknown) => {
+      deps.setViewData(String(viewId), data);
+    },
+    "ui.navigateToEntity": async (kind: unknown, ref: unknown) => {
+      const r = (ref ?? {}) as { name?: unknown; artistName?: unknown; albumTitle?: unknown };
+      if ((kind !== "track" && kind !== "album" && kind !== "artist") || typeof r.name !== "string" || !r.name) {
+        throw new Error("ui.navigateToEntity: a kind (track, album or artist) and a name are required");
+      }
+      await deps.navigate(kind, {
+        name: r.name,
+        artistName: typeof r.artistName === "string" ? r.artistName : undefined,
+        albumTitle: typeof r.albumTitle === "string" ? r.albumTitle : undefined,
+      });
+    },
+    // Only the actions that exist on mobile: opening a page.
+    "ui.requestAction": async (action: unknown, payload: unknown) => {
+      const m = /^navigate-to-(track|album|artist)$/.exec(String(action));
+      if (!m) throw unsupported(`ui.requestAction("${String(action)}")`);
+      const r = (payload ?? {}) as { name?: unknown; title?: unknown; artistName?: unknown; albumTitle?: unknown };
+      const name = typeof r.name === "string" ? r.name : typeof r.title === "string" ? r.title : "";
+      if (!name) throw new Error(`ui.requestAction("${String(action)}"): a name is required`);
+      await deps.navigate(m[1] as NavigateKind, {
+        name,
+        artistName: typeof r.artistName === "string" ? r.artistName : undefined,
+        albumTitle: typeof r.albumTitle === "string" ? r.albumTitle : undefined,
+      });
     },
     "contextMenu.onAction": (actionId: unknown, handler: unknown) => {
       events.addMenuAction(pluginId, String(actionId), handler as AnyFn);
@@ -213,6 +350,9 @@ export function classifyPaths(): { implemented: string[]; denied: string[]; notY
     snapshot: () => ({ currentTrack: null, isPlaying: false, positionSecs: 0, queue: { tracks: [], index: 0 } }),
     notify: () => {},
     listPlugins: () => [],
+    navigate: async () => {},
+    setViewData: () => {},
+    runAction: () => {},
   });
   const out = { implemented: [] as string[], denied: [] as string[], notYet: [] as string[] };
   for (const path of Object.keys(PERMISSION_TABLE)) {

@@ -18,6 +18,9 @@ const api = () =>
     snapshot: () => ({ currentTrack: null, isPlaying: false, positionSecs: 0, queue: { tracks: [], index: 0 } }),
     notify: () => {},
     listPlugins: () => [],
+    navigate: async () => {},
+    setViewData: () => {},
+    runAction: () => {},
   }) as Tree;
 
 describe("mobile plugin rules", () => {

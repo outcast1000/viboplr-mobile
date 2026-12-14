@@ -450,6 +450,7 @@ pub mod auto_playlists;
 mod mixes;
 mod tracks;
 mod plugin_storage;
+mod providers;
 pub use albums::AlbumFilter;
 pub use tracks::ScannedFileMeta;
 
