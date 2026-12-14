@@ -4,7 +4,7 @@
 // hooks/useInformationTypes.ts and utils/infoFetchChain.ts. A type with
 // nothing to show is left out; a lookup in flight says who it is asking.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useInformationTypes } from "../hooks/useInformationTypes";
 import { usePlayback } from "../player/PlayerContext";
 import { events } from "../plugins/events";
@@ -126,32 +126,88 @@ function SectionBody({ section, entity, livePositionSecs }: { section: InfoSecti
   }
 }
 
-/** Lyrics: plain text, or synced lines that follow the song while it plays. */
+/** The lines the "current line" view shows around the active one: the one
+ *  before, the active one, the one after. Before the first line (`active` -1)
+ *  it previews the first lines; `focus` is the index drawn bright, or -1.
+ *  Pure — tested. */
+export function lyricWindow(count: number, active: number): { indices: number[]; focus: number } {
+  if (count <= 0) return { indices: [], focus: -1 };
+  if (active < 0) return { indices: [0, 1].filter((i) => i < count), focus: -1 };
+  return { indices: [active - 1, active, active + 1].filter((i) => i >= 0 && i < count), focus: active };
+}
+
+const LYRICS_MODE_KEY = "vibo.lyrics.mode";
+type LyricsMode = "line" | "full";
+
+function readLyricsMode(): LyricsMode {
+  try {
+    return localStorage.getItem(LYRICS_MODE_KEY) === "full" ? "full" : "line";
+  } catch (e) {
+    console.error("[lyrics] reading the lyrics view choice failed", e);
+    return "line";
+  }
+}
+
+function saveLyricsMode(mode: LyricsMode) {
+  try {
+    localStorage.setItem(LYRICS_MODE_KEY, mode);
+  } catch (e) {
+    console.error("[lyrics] saving the lyrics view choice failed", e);
+  }
+}
+
+/** Lyrics: plain text, or synced lines. While the song plays, synced lyrics
+ *  show only the current line (with its neighbours dimmed); "Full lyrics"
+ *  shows the whole text with the current line highlighted, never scrolled
+ *  for the user. */
 function LyricsView({ data, positionSecs }: { data: LyricsData; positionSecs?: number }) {
   const lines = useMemo(() => (data?.kind === "synced" ? parseLrc(data.text) : []), [data]);
-  const active = positionSecs != null && lines.length ? currentSyncedLineIndex(lines, positionSecs) : -1;
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = box.current?.querySelector<HTMLElement>(".lyric.on");
-    if (el && box.current) {
-      box.current.scrollTo({ top: el.offsetTop - box.current.clientHeight / 2 + el.clientHeight / 2, behavior: "smooth" });
-    }
-  }, [active]);
+  const live = positionSecs != null && lines.length > 0;
+  const active = live ? currentSyncedLineIndex(lines, positionSecs) : -1;
+  const [mode, setMode] = useState<LyricsMode>(readLyricsMode);
   if (!data?.text) return <p className="hint">No lyrics.</p>;
   const source = (data as { _meta?: { providerName?: string } })._meta?.providerName;
+  const pick = (m: LyricsMode) => {
+    setMode(m);
+    saveLyricsMode(m);
+  };
+
+  let body;
+  if (lines.length === 0) {
+    body = <div className="lyrics">{data.text}</div>;
+  } else if (live && mode === "line") {
+    const { indices, focus } = lyricWindow(lines.length, active);
+    body = (
+      <div className="lyrics-now" aria-live="polite">
+        {indices.map((i) => (
+          <p key={i} className={i === focus ? "lyric on" : "lyric near"}>
+            {lines[i].text || "♪"}
+          </p>
+        ))}
+      </div>
+    );
+  } else {
+    body = (
+      <div className="lyrics synced">
+        {lines.map((l, i) => (
+          <p key={i} className={i === active ? "lyric on" : i < active ? "lyric past" : "lyric"}>
+            {l.text || "♪"}
+          </p>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <>
-      {lines.length > 0 ? (
-        <div className="lyrics synced" ref={box}>
-          {lines.map((l, i) => (
-            <p key={i} className={i === active ? "lyric on" : i < active ? "lyric past" : "lyric"}>
-              {l.text || "♪"}
-            </p>
-          ))}
+      {live && (
+        <div className="lyrics-mode">
+          <button className="small-btn" onClick={() => pick(mode === "line" ? "full" : "line")}>
+            {mode === "line" ? "Full lyrics" : "Current line"}
+          </button>
         </div>
-      ) : (
-        <div className="lyrics">{data.text}</div>
       )}
+      {body}
       {source && <p className="hint">From {source}</p>}
     </>
   );

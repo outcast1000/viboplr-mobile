@@ -1083,10 +1083,32 @@ button.watch {
   line-height: 1.6;
   font-size: 16px;
 }
-.lyrics.synced {
-  max-height: 55vh;
-  overflow-y: auto;
-  scroll-behavior: smooth;
+.lyrics-mode {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+/* The current line, with the lines either side dimmed. Fixed height so the
+   page below doesn't jump as lines change length. */
+.lyrics-now {
+  min-height: 9.5em;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+.lyrics-now .lyric {
+  padding: 0;
+}
+.lyrics-now .lyric.on {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.lyrics-now .lyric.near {
+  font-size: 16px;
+  color: #6b6f78;
 }
 .lyric {
   margin: 0;
