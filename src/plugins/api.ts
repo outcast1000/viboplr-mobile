@@ -17,10 +17,13 @@ import { abortError, armFetchAbort, isFetchAborted } from "../utils/pluginFetchA
 import { buildEntityKey, type InfoEntity } from "../types/informationTypes";
 import { fetchInfoValue, saveInfoValue, saveOwnInfoValue, sectionDataRequest } from "../utils/infoFetchChain";
 import { announceLyrics } from "../utils/lyricsEvents";
+import { announceCueSheet } from "../utils/cueEvents";
+import { saveCueSheet } from "../cues/cueOps";
 import { handlerKey } from "../utils/providerKey";
 import { isDeniedPath, notYet, unsupported } from "./mobileRules";
 import { events, type PluginEventName } from "./events";
 import { invokeInfoFetch, pluginNames } from "./information";
+import { getUiContext } from "./uiContextStore";
 
 /** Longest lyrics a plugin may save (desktop utils/lyricsEditor.ts). */
 const MAX_LYRICS_CHARS = 200_000;
@@ -190,6 +193,8 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
           : undefined;
       deps.notify(String(message), kind, action);
     },
+    // Desktop usePlugins.ts → ui.getContext (utils/uiContext.ts).
+    "ui.getContext": async () => getUiContext(),
     "ui.onContextChanged": (handler: unknown) => subscribe(pluginId, "contextChanged", handler),
     "ui.onAction": (actionId: unknown, handler: unknown) => {
       events.addAction(pluginId, String(actionId), handler as AnyFn);
@@ -311,6 +316,35 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
       return () => events.addNowPlayingFetcher(pluginId, String(itemId), null);
     },
     "lyrics.onChanged": (handler: unknown) => subscribe(pluginId, "lyricsChanged", handler),
+    // Desktop usePlugins.ts → cues. The save fills the album and length from
+    // the library when the plugin doesn't say (a declared length wins: a
+    // shared sheet was timed to its author's copy); the core normalizes it
+    // and emits `cue-sheet-changed`, so an open Now Playing picks it up.
+    // Other plugins hear of it through `cues.onChanged`; this one doesn't.
+    "cues.get": (title: unknown, artistName?: unknown) =>
+      invoke("cue_sheet_get", { title: String(title ?? ""), artistName: typeof artistName === "string" ? artistName : null }),
+    "cues.list": () => invoke("cue_sheet_list"),
+    "cues.set": async (title: unknown, artistName: unknown, sheet: unknown, meta?: unknown) => {
+      const t = typeof title === "string" ? title.trim() : "";
+      if (!t) throw new Error("cues.set: a title is required");
+      const a = typeof artistName === "string" && artistName.trim() ? artistName.trim() : null;
+      const m = (meta ?? {}) as { author?: unknown; albumName?: unknown; durationSecs?: unknown };
+      const row = await saveCueSheet<{ title: string; artistName: string | null; updatedAt: number }>({ title: t, artistName: a }, sheet, {
+        author: typeof m.author === "string" ? m.author : null,
+        albumName: typeof m.albumName === "string" ? m.albumName : null,
+        durationSecs: typeof m.durationSecs === "number" ? m.durationSecs : null,
+      });
+      announceCueSheet({ title: row.title, artistName: row.artistName }, "saved", "plugin", { pluginId, updatedAt: row.updatedAt });
+      return row;
+    },
+    "cues.delete": async (title: unknown, artistName?: unknown) => {
+      const t = typeof title === "string" ? title.trim() : "";
+      if (!t) throw new Error("cues.delete: a title is required");
+      const a = typeof artistName === "string" && artistName.trim() ? artistName.trim() : null;
+      const existed = await invoke<boolean>("cue_sheet_delete", { title: t, artistName: a });
+      if (existed) announceCueSheet({ title: t, artistName: a }, "deleted", "plugin", { pluginId });
+      return existed;
+    },
     "cues.onChanged": (handler: unknown) => subscribe(pluginId, "cuesChanged", handler),
     "waveforms.onLookup": (handler: unknown) => subscribe(pluginId, "waveformLookup", handler),
   };

@@ -46,6 +46,14 @@ describe("mobile plugin rules", () => {
     await expect(at(api(), notYet[0])()).rejects.toMatchObject({ code: NOT_YET_ON_MOBILE });
   });
 
+  it("serves cue sheets and waveform lookups, and denies sharing waveforms", () => {
+    const { implemented, denied } = classifyPaths();
+    for (const path of ["cues.get", "cues.list", "cues.set", "cues.delete", "cues.onChanged", "waveforms.onLookup"]) {
+      expect(implemented).toContain(path);
+    }
+    expect(denied).toContain("waveforms.onShare");
+  });
+
   it("drops denied contributions and lists denied permissions", () => {
     const m = forMobile({
       id: "x",

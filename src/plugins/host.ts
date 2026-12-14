@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { startWorkerPlugin, type WorkerPluginControl } from "../pluginWorker/host";
 import type { PermissionError } from "../pluginWorker/permissions";
 import { onLyricsChanged } from "../utils/lyricsEvents";
+import { onCueSheetChanged } from "../utils/cueEvents";
 import { buildMobileApi, type HostSnapshot, type NavigateKind } from "./api";
 import { events } from "./events";
 import { syncInfoTypes } from "./information";
@@ -71,6 +72,14 @@ function setView(pluginId: string, viewId: string, data: unknown) {
 // plugins' `lyrics.onChanged`, as on the desktop.
 onLyricsChanged((change) => {
   void events.emit("lyricsChanged", change);
+});
+
+// A cue sheet a plugin saved or deleted reaches the other plugins'
+// `cues.onChanged`, never the one that wrote it (desktop usePlugins.ts).
+onCueSheetChanged((change) => {
+  void events.callEach("cuesChanged", (id) => id !== change.pluginId, change).then((answers) => {
+    for (const a of answers) if (a.error) console.error(`[plugin:${a.pluginId}] cues.onChanged handler failed`, a.error);
+  });
 });
 
 let loaded: LoadedPlugin[] = [];

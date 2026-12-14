@@ -11,6 +11,7 @@ import { NowPlaying } from "./player/NowPlaying";
 import { PlayerProvider } from "./player/PlayerContext";
 import { PluginHost } from "./plugins/PluginHost";
 import { setPluginNavigator } from "./plugins/navigate";
+import { useUiContextFeed } from "./plugins/uiContextStore";
 import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
@@ -78,6 +79,8 @@ function Shell() {
   };
 
   const top = stack[stack.length - 1];
+  // What's on screen, for plugins (ui.getContext).
+  useUiContextFeed(top, tab);
   const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
   // Pages other than search carry a back button; search has its own in the field row.
   const withBack = top && top.kind !== "search" && top.kind !== "nowPlaying";

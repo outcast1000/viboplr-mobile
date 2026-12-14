@@ -8,12 +8,26 @@
   --muted: #a3a7b0;
   --line: #2a2d35;
   --accent: #f5a524;
+  /* The accent as channels, for canvas drawing (the waveform seek bar). */
+  --accent-rgb: 245, 165, 36;
   --on-accent: #17130a;
   --danger: #ff6b6b;
   --warn: #f5b84a;
   /* The placeholder art's frame (desktop skin variables, src/art/). */
   --bg-secondary: var(--surface-2);
   --scrim-rgb: 0, 0, 0;
+  /* Text over pictures and type sizes, for the cue overlays (desktop base.css). */
+  --hero-text-primary: #fff;
+  --hero-text-secondary: rgba(255, 255, 255, 0.85);
+  --hero-text-tertiary: rgba(255, 255, 255, 0.55);
+  --on-image-rgb: 255, 255, 255;
+  --ds-radius-card: 8px;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-base: 16px;
+  --fs-lg: 19px;
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --placeholder-spotlight: radial-gradient(circle at 50% 40%,
     color-mix(in srgb, var(--bg-secondary), white 14%), var(--bg-secondary) 75%);
   background: var(--bg);
@@ -1308,4 +1322,33 @@ button.watch {
 }
 .plugin-view .ds-banner .pv-text {
   flex: 1 1 100%;
+}
+
+/* Now Playing: the art with the song's cue cards or clip over it */
+.now-stage {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 60vh);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.now-stage .now-art {
+  display: block;
+  width: 100%;
+}
+
+/* Now Playing: a shared waveform behind the seek slider. The slider stays
+   (touch, accessibility) but draws nothing: the waveform shows the position. */
+.seek-wave {
+  height: 48px;
+}
+.seek-wave .seek {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+}
+.seek-wave .count-mark {
+  height: 48px;
+  margin-top: -24px;
 }

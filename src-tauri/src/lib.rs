@@ -7,6 +7,8 @@ mod art;
 mod background;
 mod commands;
 mod cover_check;
+pub mod cue_sheets;
+mod cues;
 mod entity_image;
 pub mod db;
 pub mod error_chain;
@@ -35,6 +37,7 @@ pub mod subsonic;
 pub mod sync;
 pub mod timing;
 pub mod user_url;
+mod waveforms;
 
 use std::sync::{Arc, Mutex};
 
@@ -216,6 +219,13 @@ pub fn run() {
             information::get_server_lyrics,
             app_update::app_update_check,
             app_update::app_update_install,
+            cues::cue_sheet_get,
+            cues::cue_sheet_list,
+            cues::cue_sheet_set,
+            cues::cue_sheet_delete,
+            waveforms::get_cached_waveform,
+            waveforms::cache_waveform,
+            waveforms::track_audio_extras,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

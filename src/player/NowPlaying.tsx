@@ -10,6 +10,25 @@ import { countThresholdSecs } from "../queue/rules";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
 import { NowPlayingLines } from "../info/NowPlayingLines";
 import type { InfoEntity } from "../types/informationTypes";
+import { CueOverlay } from "../cues/CueOverlay";
+import { CueClipOverlay } from "../cues/CueClipOverlay";
+import { useCueSheet } from "../cues/useCueSheet";
+import { cueTimingNote } from "../utils/cueSheet";
+import { usePositionFeed } from "../playback/usePositionFeed";
+import { useWaveform } from "../waveform/useWaveform";
+import { WaveformSeekBar } from "../waveform/WaveformSeekBar";
+
+/** The user hid the cue cards / clip (kept across songs and restarts). */
+const CUES_HIDDEN_KEY = "vibo.nowPlaying.cuesHidden";
+
+function readCuesHidden(): boolean {
+  try {
+    return localStorage.getItem(CUES_HIDDEN_KEY) === "1";
+  } catch (e) {
+    console.error("reading the cue cards setting failed", e);
+    return false;
+  }
+}
 
 const MODE_LABEL = { normal: "Repeat off", "repeat-all": "Repeat all", "repeat-one": "Repeat one" } as const;
 
@@ -44,6 +63,40 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
     [p.current],
   );
   const [liking, setLiking] = useState(false);
+  const isVideo = p.state?.video === true && p.state.mediaId === p.current?.key;
+  // The song's cue sheet (a plugin saved it, e.g. Community's import), over the art.
+  const cueSheet = useCueSheet(p.current ? { title: p.current.title, artist: p.current.artist } : null);
+  const cues = cueSheet?.sheet.cues ?? [];
+  const [cuesHidden, setCuesHidden] = useState(readCuesHidden);
+  const showCues = cues.length > 0 && !cuesHidden && !isVideo;
+  const toggleCues = () => {
+    const next = !cuesHidden;
+    setCuesHidden(next);
+    try {
+      localStorage.setItem(CUES_HIDDEN_KEY, next ? "1" : "0");
+    } catch (e) {
+      console.error("saving the cue cards setting failed", e);
+    }
+  };
+  // The service's clock, for the cues (they move with the song between renders).
+  const live = !!p.state && !!p.current && p.state.mediaId === p.current.key;
+  usePositionFeed(
+    live ? { positionMs: p.state!.positionMs, at: p.state!.at, playing: p.state!.playing } : { positionMs: p.positionMs, at: 0, playing: false },
+    showCues,
+  );
+  // A waveform someone shared (Community), for the seek bar.
+  const peaks = useWaveform(
+    p.current
+      ? {
+          trackId: p.current.trackId,
+          title: p.current.title,
+          artist: p.current.artist,
+          album: p.current.album,
+          durationSecs: p.current.durationSecs ?? measuredSecs,
+          isVideo,
+        }
+      : null,
+  );
   if (!p.current) {
     return <p className="hint">Nothing is playing.</p>;
   }
@@ -51,7 +104,6 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const counted = p.state?.counted === true && p.state.mediaId === p.current.key;
   const threshold = countThresholdSecs(p.durationMs > 0 ? p.durationMs / 1000 : p.current.durationSecs);
   const markPct = threshold != null && p.durationMs > 0 ? (threshold * 1000 * 100) / p.durationMs : null;
-  const isVideo = p.state?.video === true && p.state.mediaId === p.current.key;
   const watch = () =>
     invoke("player_show_video").catch((e) => {
       console.error("player_show_video failed", e);
@@ -80,7 +132,28 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           </button>
         </>
       ) : (
-        <Art trackId={p.current.trackId} px={1024} className="now-art" />
+        <div className="now-stage">
+          <Art trackId={p.current.trackId} px={1024} className="now-art" />
+          {showCues && cueSheet?.sheet.mode === "clip" && (
+            <CueClipOverlay
+              key={`${p.current.key}:${cueSheet.updatedAt}`}
+              cues={cues}
+              beats={cueSheet.sheet.beats}
+              camera={cueSheet.sheet.camera}
+              playing={p.state?.playing === true && live}
+              author={cueSheet.author}
+              timingNote={cueTimingNote(cueSheet.durationSecs, p.current.durationSecs)}
+            />
+          )}
+          {showCues && cueSheet?.sheet.mode !== "clip" && (
+            <CueOverlay
+              key={p.current.key}
+              cues={cues}
+              author={cueSheet?.author}
+              timingNote={cueTimingNote(cueSheet?.durationSecs, p.current.durationSecs)}
+            />
+          )}
+        </div>
       )}
       <div className="now-title-row">
         <div className="now-text">
@@ -107,7 +180,14 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           <HeartIcon size={28} filled={liked === true} />
         </button>
       </div>
-      <div className="seek-wrap">
+      <div className={peaks ? "seek-wrap seek-wave" : "seek-wrap"}>
+        {peaks && (
+          <WaveformSeekBar
+            peaks={peaks}
+            progress={p.durationMs > 0 ? Math.min(1, p.positionMs / p.durationMs) : 0}
+            hoverPct={dragMs != null && p.durationMs > 0 ? Math.min(1, dragMs / p.durationMs) : null}
+          />
+        )}
       <input
         className="seek"
         type="range"
@@ -158,6 +238,11 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <button className="secondary" onClick={onOpenQueue}>
           Queue · {p.currentIndex + 1}/{p.queue.entries.length}
         </button>
+        {cues.length > 0 && !isVideo && (
+          <button className={cuesHidden ? "secondary" : ""} aria-pressed={!cuesHidden} onClick={toggleCues}>
+            {cueSheet?.sheet.mode === "clip" ? "Clip" : "Cue cards"}
+          </button>
+        )}
       </div>
       <InfoTabs entity={entity} livePositionSecs={p.positionMs / 1000} />
     </section>
