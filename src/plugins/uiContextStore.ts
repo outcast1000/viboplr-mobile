@@ -36,9 +36,9 @@ function setUiContext(ctx: UiContext) {
   }, UI_CONTEXT_SETTLE_MS);
 }
 
-/** A page (or a tab's root) in the desktop's view names. */
-export function pageView(top: Page | undefined, tab: "home" | "library"): { view: string; entity: UiContextEntity | null } {
-  if (!top) return { view: tab === "home" ? "home" : "search", entity: null };
+/** A page (or Home, the root) in the desktop's view names. */
+export function pageView(top: Page | undefined): { view: string; entity: UiContextEntity | null } {
+  if (!top) return { view: "home", entity: null };
   switch (top.kind) {
     case "album":
       return { view: "album", entity: { kind: "album", name: top.album.title, artistName: top.album.artist_name, albumTitle: null } };
@@ -68,7 +68,7 @@ function windowPresence() {
 }
 
 /** Keeps the context current from the shell's page stack and the window's presence. */
-export function useUiContextFeed(top: Page | undefined, tab: "home" | "library"): void {
+export function useUiContextFeed(top: Page | undefined): void {
   const [presence, setPresence] = useState(windowPresence);
   useEffect(() => {
     const update = () =>
@@ -85,7 +85,7 @@ export function useUiContextFeed(top: Page | undefined, tab: "home" | "library")
       window.removeEventListener("blur", update);
     };
   }, []);
-  const { view, entity } = pageView(top, tab);
+  const { view, entity } = pageView(top);
   const ctx = buildUiContext({
     view,
     entity,

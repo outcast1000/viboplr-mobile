@@ -17,8 +17,6 @@ const svg = (size: number | undefined, children: React.ReactNode, fill = false) 
   </svg>
 );
 
-export const HomeIcon = ({ size }: P) => svg(size, <path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" />);
-export const LibraryIcon = ({ size }: P) => svg(size, <path d="M5 4v16M10 4v16M15 5l4 15" />);
 export const SearchIcon = ({ size }: P) =>
   svg(
     size,

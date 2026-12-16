@@ -3,7 +3,6 @@ import { HistoryPage } from "./history/HistoryPage";
 import { Home } from "./home/Home";
 import { LikedPage } from "./likes/LikedPage";
 import { KindList, AlbumView, ArtistView, TagView } from "./library/Lists";
-import { LibraryPage } from "./library/LibraryPage";
 import { NavContext, type Nav, type Page } from "./nav";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { NoticeBar } from "./player/NoticeBar";
@@ -16,15 +15,13 @@ import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
-import { BackIcon, HomeIcon, LibraryIcon } from "./ui/icons";
+import { BackIcon } from "./ui/icons";
 import { UpdateProvider } from "./update/UpdateContext";
 import { UpdateBanner } from "./update/UpdateViews";
 
-type Tab = "home" | "library";
-
-/** Two tabs, Home and Library (search lives at the top of Library). Pages
- *  push onto browser history so the system back gesture closes the top one
- *  (and never touches playback). */
+/** One root screen, Home (search on top, the library and the shelves), with
+ *  pages pushed over it. Pages push onto browser history so the system back
+ *  gesture closes the top one (and never touches playback). */
 export default function App() {
   return (
     <PlayerProvider>
@@ -37,7 +34,6 @@ export default function App() {
 }
 
 function Shell() {
-  const [tab, setTab] = useState<Tab>("home");
   const [stack, setStack] = useState<Page[]>([]);
   const depth = useRef(0);
   depth.current = stack.length;
@@ -66,21 +62,9 @@ function Shell() {
     return () => setPluginNavigator(null);
   }, [nav]);
 
-  const switchTab = (t: Tab) => {
-    // Library tapped again at its root opens search, as a search tab would.
-    if (t === "library" && tab === "library" && stack.length === 0) {
-      nav.push({ kind: "search" });
-      return;
-    }
-    if (stack.length > 0) window.history.go(-stack.length);
-    setStack([]);
-    setTab(t);
-    window.scrollTo(0, 0);
-  };
-
   const top = stack[stack.length - 1];
   // What's on screen, for plugins (ui.getContext).
-  useUiContextFeed(top, tab);
+  useUiContextFeed(top);
   const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
   // Pages other than search carry a back button; search has its own in the field row.
   const withBack = top && top.kind !== "search" && top.kind !== "nowPlaying";
@@ -116,24 +100,11 @@ function Shell() {
           {top?.kind === "pluginSettings" && <PluginSettingsPage pluginId={top.pluginId} />}
           {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
           {top?.kind === "queue" && <QueueScreen />}
-          {!top && tab === "home" && <Home />}
-          {!top && tab === "library" && <LibraryPage />}
+          {!top && <Home />}
         </main>
         <div className="bottom">
           <NoticeBar />
           {!fullPlayer && <MiniPlayer onOpen={() => nav.push({ kind: "nowPlaying" })} />}
-          {!fullPlayer && (
-            <nav className="tabs" aria-label="Main">
-              <button className={tab === "home" ? "tab active" : "tab"} onClick={() => switchTab("home")}>
-                <HomeIcon />
-                Home
-              </button>
-              <button className={tab === "library" ? "tab active" : "tab"} onClick={() => switchTab("library")}>
-                <LibraryIcon />
-                Library
-              </button>
-            </nav>
-          )}
         </div>
       </div>
     </NavContext.Provider>
