@@ -4013,6 +4013,32 @@ fn test_weighted_sample_key_is_a_positive_finite_key_scaled_by_weight() {
 
 /// One liked+played track per `Fav{i}` artist and one untouched track per
 /// `Plain{i}` artist, each on its own album. Returns (fav ids, plain ids).
+/// `n` plays of one track, an hour apart. `record_history_play` drops a
+/// repeat of the same track within 30 s, so calling it `n` times back to back
+/// stores ONE play; the rest go in by hand, inside the 90-day seed window.
+fn record_spaced_plays(db: &Database, track_id: i64, n: i64) {
+    db.record_history_play(track_id).unwrap();
+    let conn = db.conn.lock().unwrap();
+    let ht: i64 = conn
+        .query_row(
+            "SELECT ht.id FROM history_tracks ht JOIN history_artists ha ON ha.id = ht.history_artist_id \
+             JOIN tracks t ON t.id = ?1 LEFT JOIN artists ar ON ar.id = t.artist_id \
+             WHERE ht.canonical_title = lower(t.title) AND ha.canonical_name = lower(COALESCE(ar.name, ''))",
+            params![track_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for i in 1..n {
+        conn.execute(
+            "INSERT INTO history_plays (history_track_id, played_at) VALUES (?1, strftime('%s', 'now') - ?2)",
+            params![ht, i * 3600],
+        )
+        .unwrap();
+    }
+    let plays: i64 = conn.query_row("SELECT COUNT(*) FROM history_plays WHERE history_track_id = ?1", params![ht], |r| r.get(0)).unwrap();
+    assert_eq!(plays, n, "the track must carry {n} plays");
+}
+
 fn seed_fav_and_plain(db: &Database, cid: i64, favs: usize, plains: usize) -> (Vec<i64>, Vec<i64>) {
     let mut fav_ids = Vec::new();
     for i in 0..favs {
@@ -4084,9 +4110,7 @@ fn test_pick_radio_seeds_familiar_pool_favours_liked_and_played_within_it() {
     let fav = db.upsert_track("file://fav.mp3", "Fav Song", Some(aid_fav), Some(alb_fav), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
     let once = db.upsert_track("file://once.mp3", "Once Song", Some(aid_once), Some(alb_once), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
     db.toggle_liked("tracks", fav, 1).unwrap();
-    for _ in 0..4 {
-        db.record_history_play(fav).unwrap();
-    }
+    record_spaced_plays(&db, fav, 4);
     db.record_history_play(once).unwrap();
 
     // Both are familiar. fav weighs 3 × (1 + 0.5·4) = 9, once weighs 1.5 →
@@ -4146,7 +4170,7 @@ fn test_pick_radio_seeds_discovery_pool_leans_toward_artists_the_user_plays_and_
     for i in 0..5 {
         let id = db.upsert_track(&format!("file://loved{i}.mp3"), &format!("Loved Hit {i}"), Some(aid_loved), Some(alb_loved), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
         db.toggle_liked("tracks", id, 1).unwrap();
-        for _ in 0..4 { db.record_history_play(id).unwrap(); }
+        record_spaced_plays(&db, id, 4);
     }
     let unheard_loved = db.upsert_track("file://loved-new.mp3", "Loved Deep Cut", Some(aid_loved), Some(alb_loved), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
     let unheard_stranger = db.upsert_track("file://stranger.mp3", "Stranger Song", Some(aid_stranger), Some(alb_stranger), None, Some(180.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
