@@ -116,6 +116,18 @@ function freshState() {
     // Send the likes made in the app to Community. On by default (owner
     // decision, 2026-10-11): only an explicit switch-off is stored as false.
     syncLikes: true,
+    // The same likes on every device: this device's likes, dislikes and "no
+    // rating"s kept in step with the member's other devices through their
+    // private ratings on Community (PUT /v1/me/ratings + its feed). On by
+    // default (owner decision, 2026-12-17): only a switch-off is stored.
+    sameLikes: true,
+    // Changes made here not yet on Community, saved: { kind, name,
+    // artistName, rating, changedAt }. Pulled changes wait until it's empty.
+    likesOutbox: [],
+    // The ratings feed read up to (saved), and whether this device's whole
+    // like store was merged in once (saved; false again after a switch-off).
+    likesCursor: 0,
+    likesMerged: false,
     // Keep a private record of what this computer plays (PUT /v1/me/session),
     // so Vibo Mobile can offer to continue it. On by default, like likes:
     // only an explicit switch-off is stored as false.
@@ -155,6 +167,15 @@ function freshState() {
     // only on a Viboplr that doesn't own scrobbling (hostOwnsScrobbling).
     scrobble: false,
     playQueue: [],
+    // A shared history: bring the plays this member's other devices sent into
+    // this device's history (GET /v1/me/plays/feed). On by default (owner
+    // decision, 2026-12-16): only an explicit switch-off is stored as false.
+    pullPlays: true,
+    // The feed id read up to, saved; null until this device starts following
+    // (it starts at the newest — older plays are the merge button's).
+    playsCursor: null,
+    // The last "Merge past plays": { at, sent, already, received }, saved.
+    historyMerged: null,
     // --- cue sheets ---
     // songKey → { id, version, updatedAt } for sheets imported from the community.
     imports: {},
@@ -545,6 +566,8 @@ function saveSession() {
 }
 
 function sessionLost() {
+  stopHistoryWatch();
+  stopLikesWatch();
   state.token = null;
   state.user = null;
   saveSession().catch(function (e) {
@@ -713,6 +736,8 @@ function completeSignIn(data) {
       render();
       kickAutoPublish(0);
       startSessionWatch();
+      startHistoryWatch();
+      startLikesWatch();
       if (sessionPlayed) sendSessionNow();
       return Promise.all([redrawTabs(true), sendPlaysAndReport()]);
     })
@@ -732,6 +757,8 @@ function signOut() {
     })
     .then(function () {
       stopSessionWatch();
+      stopHistoryWatch();
+      stopLikesWatch();
       sessionPublished = false;
       sessionLastSent = null;
       state.token = null;
@@ -2485,6 +2512,7 @@ function sendRating(method, body) {
 }
 
 function onLikeChanged(change) {
+  if (state) queueLikeForDevices(change);
   if (!state || !state.syncLikes || !state.token) return;
   var send = likeRequest(change);
   if (!send) return;
@@ -2510,6 +2538,247 @@ function onLikeChanged(change) {
       api.log("warn", "Couldn't send a like to Viboplr Community (" + change.kind + " " + JSON.stringify(change.name) + "): " + errorText(e));
     });
   return likeChain;
+}
+
+// ---------------------------------------------------------------------------
+// The same likes on every device
+// ---------------------------------------------------------------------------
+//
+// Private, and apart from the public likes above: every like, dislike and
+// "no rating" this device makes (songs, albums, artists and tags) is kept in
+// the member's own ratings on Community (PUT /v1/me/ratings), with the time
+// it was made; each device reads the changes the others sent
+// (GET /v1/me/ratings/changes, its own left out) and applies them
+// (api.library.applyLikes) — the newest change wins on the server and on
+// every device. Applying fires no like:changed, so nothing comes back.
+//
+// The first time (and after the switch was off) the whole like store is sent
+// and the whole feed applied: an automatic merge (owner decision,
+// 2026-12-17). Changes made here wait in a saved outbox, and pulled changes
+// are applied only once it's empty — the app keeps no record of a "no
+// rating", so a remote like older than a removal still on its way here would
+// otherwise bring the like back.
+
+var LIKES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+var LIKES_SYNC_DEBOUNCE_MS = 3000;
+var LIKES_BATCH = 500; // the server's per-request maximum
+var LIKES_OUTBOX_MAX = 5000;
+var likesTimer = null;
+var likesDebounce = null;
+var likesRunning = null;
+// The last sync, for the settings line: { at, applied } or { at, error }.
+var likesLast = null;
+
+function canShareLikes() {
+  return !!(api.library && typeof api.library.listLikes === "function" && typeof api.library.applyLikes === "function");
+}
+
+function sameLikesOn() {
+  return !!(api && state && state.sameLikes && state.token && state.deviceId && canShareLikes());
+}
+
+var SHARED_LIKE_KINDS = { track: true, album: true, artist: true, tag: true };
+
+function likeKey(kind, name, artistName) {
+  return kind + "\n" + foldName(name) + "\n" + (kind === "track" || kind === "album" ? foldName(artistName) : "");
+}
+
+function queueLikeForDevices(change) {
+  if (!state.sameLikes || !canShareLikes() || !change || !SHARED_LIKE_KINDS[change.kind] || !change.name) return;
+  var rating = ratingOf(change.liked);
+  if (rating === ratingOf(change.previous)) return;
+  var withArtist = change.kind === "track" || change.kind === "album";
+  var entry = { kind: change.kind, name: change.name, artistName: withArtist ? change.artistName || null : null, rating: rating, changedAt: Math.floor(Date.now() / 1000) };
+  var k = likeKey(entry.kind, entry.name, entry.artistName);
+  // One entry per thing: the latest change is the one that counts.
+  state.likesOutbox = state.likesOutbox.filter(function (e) {
+    return likeKey(e.kind, e.name, e.artistName) !== k;
+  });
+  state.likesOutbox.push(entry);
+  if (state.likesOutbox.length > LIKES_OUTBOX_MAX) state.likesOutbox.splice(0, state.likesOutbox.length - LIKES_OUTBOX_MAX);
+  api.storage.set("likesOutbox", state.likesOutbox).catch(function (e) {
+    api.log("error", "Couldn't save the likes waiting for your other devices: " + errorText(e));
+  });
+  if (likesDebounce) clearTimeout(likesDebounce);
+  likesDebounce = setTimeout(function () {
+    likesDebounce = null;
+    syncLikesNow();
+  }, LIKES_SYNC_DEBOUNCE_MS);
+}
+
+function putRatings(ratings) {
+  var i = 0;
+  function next() {
+    if (!api || i >= ratings.length) return Promise.resolve();
+    var batch = ratings.slice(i, i + LIKES_BATCH);
+    return request("PUT", "/v1/me/ratings", { deviceId: state.deviceId, ratings: batch }, true).then(function () {
+      i += batch.length;
+      return next();
+    });
+  }
+  return next();
+}
+
+// Send what waits here; entries made while it was being sent stay.
+function flushLikesOutbox() {
+  var sending = state.likesOutbox.slice();
+  if (!sending.length) return Promise.resolve();
+  return putRatings(sending).then(function () {
+    if (!api) return;
+    state.likesOutbox = state.likesOutbox.filter(function (e) {
+      return sending.indexOf(e) < 0;
+    });
+    return api.storage.set("likesOutbox", state.likesOutbox);
+  });
+}
+
+// Apply the other devices' changes since the cursor. Resolves with how many
+// changed something here.
+function pullRatings() {
+  var applied = 0;
+  function step() {
+    var path = "/v1/me/ratings/changes?after=" + state.likesCursor + "&excludeDevice=" + encodeURIComponent(state.deviceId) + "&limit=" + LIKES_BATCH;
+    return request("GET", path, undefined, true).then(function (d) {
+      if (!api) return;
+      var latest = Number(d && d.latest) || 0;
+      if (state.likesCursor > latest) {
+        state.likesCursor = 0;
+        return api.storage.set("likesCursor", 0).then(step);
+      }
+      var rows = d && Array.isArray(d.ratings) ? d.ratings : [];
+      if (!rows.length) return;
+      // A thing changed here meanwhile keeps this device's change.
+      var waiting = {};
+      state.likesOutbox.forEach(function (e) {
+        waiting[likeKey(e.kind, e.name, e.artistName)] = true;
+      });
+      var likes = rows
+        .filter(function (r) {
+          return r && SHARED_LIKE_KINDS[r.kind] && r.name && !waiting[likeKey(r.kind, r.name, r.artistName)];
+        })
+        .map(function (r) {
+          return { kind: r.kind, name: r.name, artistName: r.artistName || null, liked: ratingOf(r.rating), updatedAt: Math.floor(Number(r.changedAt) || 0) };
+        });
+      var apply = likes.length ? api.library.applyLikes(likes) : Promise.resolve(0);
+      return apply
+        .then(function (n) {
+          applied += Number(n) || 0;
+          state.likesCursor = Number(rows[rows.length - 1].seq) || latest;
+          return api.storage.set("likesCursor", state.likesCursor);
+        })
+        .then(function () {
+          if (api && d.hasMore) return step();
+        });
+    });
+  }
+  return step().then(function () {
+    return applied;
+  });
+}
+
+// The first time: every like and dislike here goes up (the server keeps the
+// newer of each), then the whole feed comes down.
+function mergeAllLikes() {
+  return api.library.listLikes().then(function (rows) {
+    if (!api) return;
+    var mine = (Array.isArray(rows) ? rows : [])
+      .filter(function (r) {
+        return r && SHARED_LIKE_KINDS[r.kind] && r.name && (r.liked === 1 || r.liked === -1) && isFinite(r.updatedAt);
+      })
+      .map(function (r) {
+        var withArtist = r.kind === "track" || r.kind === "album";
+        return { kind: r.kind, name: r.name, artistName: withArtist ? r.artistName || null : null, rating: r.liked, changedAt: Math.floor(r.updatedAt) };
+      });
+    state.likesCursor = 0;
+    return putRatings(mine).then(function () {
+      api.log("info", "Sent " + plural(mine.length, "like", "likes") + " to keep your devices the same.");
+    });
+  });
+}
+
+function syncLikesNow() {
+  if (likesRunning) return likesRunning;
+  if (!sameLikesOn()) return Promise.resolve();
+  var first = !state.likesMerged;
+  likesRunning = Promise.resolve(state.restored)
+    .then(function () {
+      if (!api) return;
+      return (first ? mergeAllLikes() : Promise.resolve())
+        .then(flushLikesOutbox)
+        .then(pullRatings)
+        .then(function (applied) {
+          if (!api) return;
+          likesLast = { at: Date.now(), applied: applied };
+          if (applied) api.log("info", "Applied " + plural(applied, "like", "likes") + " from your other devices.");
+          if (first) {
+            state.likesMerged = true;
+            return api.storage.set("likesMerged", true);
+          }
+        });
+    })
+    .catch(function (e) {
+      if (!api) return;
+      likesLast = { at: Date.now(), error: errorText(e) };
+      if (e.status !== 401) api.log("warn", "Couldn't keep your likes the same on your other devices: " + errorText(e));
+    })
+    .then(function () {
+      likesRunning = null;
+      render();
+    });
+  return likesRunning;
+}
+
+function startLikesWatch() {
+  if (likesTimer || !sameLikesOn()) return;
+  likesTimer = setInterval(syncLikesNow, LIKES_SYNC_INTERVAL_MS);
+  syncLikesNow();
+}
+
+function stopLikesWatch() {
+  if (likesTimer) clearInterval(likesTimer);
+  likesTimer = null;
+  if (likesDebounce) clearTimeout(likesDebounce);
+  likesDebounce = null;
+}
+
+// Off forgets what waited and asks for a whole merge when it comes back on:
+// changes made while off were never recorded.
+function setSameLikes(on) {
+  state.sameLikes = !!on;
+  var saves = [api.storage.set("sameLikes", state.sameLikes)];
+  if (!state.sameLikes) {
+    stopLikesWatch();
+    state.likesOutbox = [];
+    state.likesMerged = false;
+    saves.push(api.storage.set("likesOutbox", []), api.storage.set("likesMerged", false));
+  }
+  return Promise.all(saves).then(function () {
+    if (state.sameLikes) startLikesWatch();
+    render();
+  });
+}
+
+function sameLikesNodes() {
+  if (!canShareLikes()) {
+    return [{ type: "text", className: "ds-muted", content: "Keeping your likes the same on every device needs a newer Viboplr." }];
+  }
+  var nodes = [
+    {
+      type: "settings-row",
+      label: "Same likes on all my devices",
+      description:
+        "Songs, albums, artists and tags you like or dislike here are liked or disliked on your other devices signed in to this account, and the other way round; No rating clears them everywhere. The newest change wins. The first time, the likes you already have are merged. This copy is private, apart from Send my likes.",
+      control: { type: "toggle", label: "", action: "toggle-same-likes", checked: state.sameLikes && !!state.token, disabled: !state.token },
+    },
+  ];
+  if (!state.token) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Sign in to keep your likes the same on every device." });
+  } else if (state.sameLikes && likesLast && likesLast.error) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Couldn't reach Viboplr Community, trying again in a few minutes: " + likesLast.error });
+  } else if (state.sameLikes && likesRunning && !state.likesMerged) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Merging your likes with your other devices…" });
+  }
+  return nodes;
 }
 
 // ---------------------------------------------------------------------------
@@ -2589,18 +2858,27 @@ function sendPlaysAndReport() {
 function onTrackScrobbled(track) {
   if (!state || !track || !scrobblingOn()) return;
   if (!track.title || !track.artist_name) return { status: "skipped", message: "Viboplr Community needs an artist and a title" };
-  var nowSecs = Math.floor(Date.now() / 1000);
-  var pos = typeof api.playback.getPosition === "function" ? Number(api.playback.getPosition()) : 0;
   state.playQueue.push({
     title: track.title,
     artistName: track.artist_name,
     albumName: track.album_title || null,
     albumArtistName: track.album_artist_name || null,
-    // When the play started: the event comes at the threshold, mid-song.
-    playedAt: nowSecs - (isFinite(pos) && pos > 0 ? Math.floor(pos) : 0),
+    playedAt: playStartedAt(track),
   });
   if (state.playQueue.length > PLAY_QUEUE_MAX) state.playQueue.splice(0, state.playQueue.length - PLAY_QUEUE_MAX);
   return savePlayQueue().then(sendPlays).then(playReport);
+}
+
+// When the play started (unix seconds). A host that hands a play over later
+// than it counted (Vibo Mobile, whose plays wait while the app sleeps) says
+// so in `played_at`; otherwise the event comes at the threshold, mid-song,
+// and the position says how far in.
+function playStartedAt(track) {
+  var at = Number(track && track.played_at);
+  if (isFinite(at) && at > 0) return Math.floor(at);
+  var nowSecs = Math.floor(Date.now() / 1000);
+  var pos = typeof api.playback.getPosition === "function" ? Number(api.playback.getPosition()) : 0;
+  return nowSecs - (isFinite(pos) && pos > 0 ? Math.floor(pos) : 0);
 }
 
 // Every change to what's waiting comes through here, and the settings panel
@@ -2625,7 +2903,10 @@ function retryPlaysLater() {
 // sent stays, and is tried again in a few minutes or with the next play.
 function sendPlays() {
   if (playSending) return playSending;
-  if (!scrobblingOn() || !state.token || !state.playQueue.length) return Promise.resolve();
+  // Not before this device's id is restored: a play sent without it would
+  // come back to this device as another's (the shared history's feed).
+  // activate() sends what waits once it is.
+  if (!scrobblingOn() || !state.token || !state.deviceId || !state.playQueue.length) return Promise.resolve();
   var oldest = Math.floor(Date.now() / 1000) - PLAY_MAX_AGE_SECS;
   var fresh = state.playQueue.filter(function (p) {
     return p.playedAt >= oldest;
@@ -2637,7 +2918,7 @@ function sendPlays() {
   }
   var batch = state.playQueue.slice(0, PLAY_BATCH);
   if (!batch.length) return savePlayQueue();
-  playSending = request("POST", "/v1/plays", { plays: batch }, true)
+  playSending = request("POST", "/v1/plays", { deviceId: state.deviceId, plays: batch }, true)
     .then(
       function () {
         playError = null;
@@ -2987,6 +3268,348 @@ function sessionNodes() {
     },
   ];
   if (!state.token) nodes.push({ type: "text", className: "ds-muted", content: "Sign in to continue on your other devices." });
+  return nodes;
+}
+
+// ---------------------------------------------------------------------------
+// Shared history
+// ---------------------------------------------------------------------------
+// Each of the member's devices sends its plays (Send my plays, above) naming
+// itself; each reads back the plays the others sent (GET /v1/me/plays/feed,
+// its own left out) and adds them to its own history
+// (api.library.recordHistoryPlaysBatch), so Most played, the mixes and
+// radio's taste count everything the member listened to. A play written here
+// fires no scrobble, so nothing is sent back or scrobbled twice.
+//
+// Following starts at the newest play: older ones come in only through
+// "Merge past plays", which also sends this device's whole history
+// (POST /v1/me/plays/import) — only when the member presses it (owner
+// decision, 2026-12-16). Deletes aren't shared, and the history doesn't
+// record which device a play came from.
+//
+// The same play can reach the history twice under two times — the host
+// stamps its own when it counted, a scrobble carries its start; and plays
+// sent before devices were named come back to their own device — so a play
+// within SAME_PLAY_SECS of one the history has of the same song is skipped.
+
+var PULL_INTERVAL_MS = 5 * 60 * 1000;
+var PULL_PAGE = 500;
+var MERGE_FEED_PAGE = 1000; // the feed's maximum
+var MERGE_SEND_BATCH = 500; // the import's maximum
+var MERGE_READ_PAGE = 5000;
+var MERGE_TIMEOUT_MS = 60000;
+var SAME_PLAY_SECS = 300;
+var pullTimer = null;
+var pullRunning = null;
+// The last pull, for the settings line: { at, count } or { at, error }.
+var pullLast = null;
+// The merge under way: { phase: "reading" | "sending" | "receiving", done, total }.
+var mergeProgress = null;
+var mergeError = null;
+
+function canShareHistory() {
+  return !!(api.library && typeof api.library.recordHistoryPlaysBatch === "function" && typeof api.library.getHistoryPlaysPage === "function");
+}
+
+function historyOn() {
+  return !!(api && state && state.pullPlays && state.token && state.deviceId && canShareHistory());
+}
+
+// The history's own folding of a name (lowercase, accents off).
+function foldName(s) {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim();
+}
+
+function historyKey(artist, title) {
+  return foldName(artist) + "\n" + foldName(title);
+}
+
+function indexPlay(index, artist, title, at) {
+  var k = historyKey(artist, title);
+  (index[k] || (index[k] = [])).push(at);
+}
+
+// This device's history from `from` to `to` (unix seconds), newest first,
+// as getHistoryPlaysPage pages it. `onRow` sees each play.
+function readHistory(from, to, onRow) {
+  function page(beforeTs, beforeId) {
+    return api.library.getHistoryPlaysPage({ beforeTs: beforeTs, beforeId: beforeId, limit: MERGE_READ_PAGE }).then(function (rows) {
+      if (!api) return;
+      rows = Array.isArray(rows) ? rows : [];
+      var last = null;
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!r || !isFinite(r.played_at)) continue;
+        if (r.played_at < from) return;
+        if (r.played_at <= to) onRow(r);
+        last = r;
+      }
+      if (rows.length < MERGE_READ_PAGE || !last) return;
+      return page(last.played_at, last.id);
+    });
+  }
+  return page(isFinite(to) ? to + 1 : null, null);
+}
+
+// Add the plays another device sent to this history, skipping the ones it
+// already has (see SAME_PLAY_SECS). `index` (folded song → times) is read
+// from the history around the plays when not given. Resolves with how many
+// were new.
+function recordPulled(plays, index) {
+  var rows = plays.filter(function (p) {
+    return p && p.title && isFinite(p.playedAt);
+  });
+  if (!rows.length) return Promise.resolve(0);
+  var ready;
+  if (index) {
+    ready = Promise.resolve(index);
+  } else {
+    var min = Infinity;
+    var max = -Infinity;
+    rows.forEach(function (p) {
+      min = Math.min(min, p.playedAt);
+      max = Math.max(max, p.playedAt);
+    });
+    var around = {};
+    ready = readHistory(min - SAME_PLAY_SECS, max + SAME_PLAY_SECS, function (r) {
+      indexPlay(around, r.display_artist, r.display_title, r.played_at);
+    }).then(function () {
+      return around;
+    });
+  }
+  return ready.then(function (have) {
+    if (!api) return 0;
+    var fresh = rows.filter(function (p) {
+      var times = have[historyKey(p.artistName, p.title)];
+      return !(times && times.some(function (t) {
+        return Math.abs(t - p.playedAt) <= SAME_PLAY_SECS;
+      }));
+    });
+    if (!fresh.length) return 0;
+    fresh.forEach(function (p) {
+      indexPlay(have, p.artistName, p.title, Math.floor(p.playedAt));
+    });
+    return api.library
+      .recordHistoryPlaysBatch(
+        fresh.map(function (p) {
+          return { artist: p.artistName || "", track: p.title, playedAt: Math.floor(p.playedAt) };
+        })
+      )
+      .then(function (r) {
+        return (r && r.imported) || 0;
+      });
+  });
+}
+
+function feedPage(after, limit, timeoutMs) {
+  return request("GET", "/v1/me/plays/feed?after=" + after + "&excludeDevice=" + encodeURIComponent(state.deviceId) + "&limit=" + limit, undefined, true, timeoutMs);
+}
+
+function saveCursor(id) {
+  state.playsCursor = id;
+  return api.storage.set("playsCursor", id);
+}
+
+// Bring in what the other devices sent since the last time. One at a time,
+// and not while a merge runs (it reads the same feed).
+function pullPlays() {
+  if (pullRunning) return pullRunning;
+  if (!historyOn() || mergeProgress) return Promise.resolve();
+  var count = 0;
+  function step() {
+    return feedPage(state.playsCursor, PULL_PAGE).then(function (d) {
+      if (!api) return;
+      var latest = Number(d && d.latest) || 0;
+      // Past the newest: the plays were deleted. Read again from the start
+      // (what's left is new since), the history skipping what it has.
+      if (state.playsCursor > latest) return saveCursor(0).then(step);
+      var plays = d && Array.isArray(d.plays) ? d.plays : [];
+      if (!plays.length) return;
+      return recordPulled(plays).then(function (n) {
+        count += n;
+        return saveCursor(Number(plays[plays.length - 1].id) || latest);
+      }).then(function () {
+        if (api && d.hasMore) return step();
+      });
+    });
+  }
+  // The first time: start at the newest — the past is the merge button's.
+  var run =
+    state.playsCursor === null
+      ? feedPage(0, 0).then(function (d) {
+          if (api) return saveCursor(Number(d && d.latest) || 0);
+        })
+      : step();
+  pullRunning = run
+    .then(
+      function () {
+        pullLast = { at: Date.now(), count: count };
+        if (count) api.log("info", "Added " + plural(count, "play", "plays") + " from your other devices to the history.");
+      },
+      function (e) {
+        if (!api) return;
+        pullLast = { at: Date.now(), error: errorText(e) };
+        if (e.status !== 401) api.log("warn", "Couldn't bring in plays from your other devices: " + errorText(e));
+      }
+    )
+    .then(function () {
+      pullRunning = null;
+      render();
+    });
+  return pullRunning;
+}
+
+function startHistoryWatch() {
+  if (pullTimer || !historyOn()) return;
+  pullTimer = setInterval(pullPlays, PULL_INTERVAL_MS);
+  pullPlays();
+}
+
+function stopHistoryWatch() {
+  if (pullTimer) clearInterval(pullTimer);
+  pullTimer = null;
+}
+
+function setPullPlays(on) {
+  state.pullPlays = !!on;
+  return api.storage.set("pullPlays", state.pullPlays).then(function () {
+    if (state.pullPlays) startHistoryWatch();
+    else stopHistoryWatch();
+    render();
+  });
+}
+
+// "Merge past plays": send every play in this history (the server keeps one
+// of each), then bring in everything the other devices ever sent. Runs only
+// when the member presses it; pressing it again is harmless.
+function mergePastPlays() {
+  if (mergeProgress || !state.token || !state.deviceId || !canShareHistory()) return Promise.resolve();
+  mergeProgress = { phase: "reading", done: 0, total: 0 };
+  mergeError = null;
+  render();
+  var index = {};
+  var mine = [];
+  var result = { at: 0, sent: 0, already: 0, received: 0 };
+  return Promise.resolve(pullRunning)
+    .then(function () {
+      return readHistory(-Infinity, Infinity, function (r) {
+        indexPlay(index, r.display_artist, r.display_title, r.played_at);
+        // Community files a play under its artist: one without can't go.
+        if (r.display_title && r.display_artist) mine.push({ title: r.display_title, artistName: r.display_artist, playedAt: r.played_at });
+      });
+    })
+    .then(function () {
+      mergeProgress = { phase: "sending", done: 0, total: mine.length };
+      render();
+      function send(i) {
+        if (!api || i >= mine.length) return;
+        var batch = mine.slice(i, i + MERGE_SEND_BATCH);
+        return request("POST", "/v1/me/plays/import", { deviceId: state.deviceId, plays: batch }, true, MERGE_TIMEOUT_MS).then(function (d) {
+          result.sent += (d && d.accepted) || 0;
+          result.already += (d && d.already) || 0;
+          mergeProgress.done = i + batch.length;
+          render();
+          return send(i + batch.length);
+        });
+      }
+      return send(0);
+    })
+    .then(function () {
+      if (!api) return;
+      mergeProgress = { phase: "receiving", done: 0, total: 0 };
+      render();
+      var after = 0;
+      function step() {
+        return feedPage(after, MERGE_FEED_PAGE, MERGE_TIMEOUT_MS).then(function (d) {
+          if (!api) return;
+          var plays = d && Array.isArray(d.plays) ? d.plays : [];
+          if (!plays.length) return;
+          after = Number(plays[plays.length - 1].id) || after;
+          return recordPulled(plays, index).then(function (n) {
+            result.received += n;
+            mergeProgress.done += plays.length;
+            render();
+            if (d.hasMore) return step();
+          });
+        });
+      }
+      return step().then(function () {
+        // Following goes on from here.
+        if (api && after > (state.playsCursor || 0)) return saveCursor(after);
+      });
+    })
+    .then(
+      function () {
+        if (!api) return;
+        result.at = Date.now();
+        state.historyMerged = result;
+        api.log("info", "Merged past plays: sent " + result.sent + " (" + result.already + " already there), brought in " + result.received + ".");
+        return api.storage.set("historyMerged", result);
+      },
+      function (e) {
+        if (!api) return;
+        mergeError = errorText(e);
+        api.log("warn", "Couldn't merge past plays: " + mergeError);
+      }
+    )
+    .then(function () {
+      mergeProgress = null;
+      render();
+    });
+}
+
+function mergeProgressText() {
+  var m = mergeProgress;
+  if (m.phase === "reading") return "Reading this device's history…";
+  if (m.phase === "sending") return "Sending this device's plays: " + m.done.toLocaleString() + " of " + m.total.toLocaleString() + "…";
+  return "Bringing in your other devices' plays" + (m.done ? ": " + m.done.toLocaleString() + " read…" : "…");
+}
+
+function historyNodes() {
+  if (!canShareHistory()) {
+    return [{ type: "text", className: "ds-muted", content: "Sharing your history between devices needs a newer Viboplr." }];
+  }
+  var nodes = [
+    {
+      type: "settings-row",
+      label: "Bring in plays from my other devices",
+      description:
+        "Songs you play on your other devices signed in to this account are added to this device's history, so Most played, your mixes and radio count them too. A device's plays reach the others when it sends them (Send my plays). From now on only — Merge past plays brings in the older ones.",
+      control: { type: "toggle", label: "", action: "toggle-pull-plays", checked: state.pullPlays && !!state.token, disabled: !state.token },
+    },
+  ];
+  if (!state.token) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Sign in to share your history between devices." });
+    return nodes;
+  }
+  if (state.pullPlays && pullLast && pullLast.error) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Couldn't bring in plays from your other devices: " + pullLast.error });
+  }
+  nodes.push({
+    type: "settings-row",
+    label: "Merge past plays",
+    description:
+      "Sends every play in this device's history to your Viboplr Community history, and brings in the plays your other devices sent before. Only when you press it; plays already there aren't counted twice. Merged plays are yours alone: Community's public totals and charts don't count them.",
+    control: { type: "button", label: mergeProgress ? "Merging…" : "Merge past plays", action: "merge-past-plays", variant: "secondary", disabled: !!mergeProgress },
+  });
+  if (mergeProgress) {
+    nodes.push({ type: "text", className: "ds-muted", content: mergeProgressText() });
+  } else if (mergeError) {
+    nodes.push({ type: "text", className: "ds-muted", content: "Couldn't finish merging: " + mergeError + " Press Merge past plays again to finish: nothing is counted twice." });
+  } else if (state.historyMerged) {
+    var h = state.historyMerged;
+    nodes.push({
+      type: "text",
+      className: "ds-muted",
+      content:
+        "Merged " + new Date(h.at).toLocaleDateString() + ": sent " + plural(h.sent, "play", "plays") + (h.already ? " (" + h.already.toLocaleString() + " were already there)" : "") +
+        ", brought in " + plural(h.received, "play", "plays") + ".",
+    });
+  }
   return nodes;
 }
 
@@ -3700,6 +4323,7 @@ function settingsNodes() {
     { type: "section", title: "Account", children: accountNodes() },
     { type: "section", title: "While you listen", children: lyricsProviderNodes().concat(cueSuggestNodes()) },
     { type: "section", title: "Send from Viboplr", children: scrobbleNodes().concat(likeSyncNodes(), sessionNodes()) },
+    { type: "section", title: "Your history on every device", children: historyNodes().concat(sameLikesNodes()) },
     { type: "section", title: "Share with Viboplr Community", children: autoPublishNodes().concat(waveformNodes()) },
   ];
 }
@@ -3802,6 +4426,17 @@ var ACTIONS = {
   "toggle-share-session": function (p) {
     if (!state.token) return Promise.resolve(render());
     return setShareSession(p && p.value);
+  },
+  "toggle-same-likes": function (p) {
+    if (!state.token) return Promise.resolve(render());
+    return setSameLikes(p && p.value);
+  },
+  "toggle-pull-plays": function (p) {
+    if (!state.token) return Promise.resolve(render());
+    return setPullPlays(p && p.value);
+  },
+  "merge-past-plays": function () {
+    return mergePastPlays();
   },
   "toggle-share-waveforms": function (p) {
     if (!state.token) return Promise.resolve(render());
@@ -3948,6 +4583,13 @@ function activate(pluginApi) {
     api.storage.get("autoSent"),
     api.storage.get("shareSession"),
     api.storage.get("deviceId"),
+    api.storage.get("pullPlays"),
+    api.storage.get("playsCursor"),
+    api.storage.get("historyMerged"),
+    api.storage.get("sameLikes"),
+    api.storage.get("likesOutbox"),
+    api.storage.get("likesCursor"),
+    api.storage.get("likesMerged"),
   ]).then(function (vals) {
     var session = vals[0];
     if (session && session.token) {
@@ -3979,6 +4621,14 @@ function activate(pluginApi) {
       .concat(state.autoQueue);
     state.autoSent = Object.assign(vals[12] && typeof vals[12] === "object" ? vals[12] : {}, state.autoSent);
     state.shareSession = vals[13] !== false;
+    state.pullPlays = vals[15] !== false;
+    state.playsCursor = typeof vals[16] === "number" && vals[16] >= 0 ? vals[16] : null;
+    state.historyMerged = vals[17] && typeof vals[17] === "object" ? vals[17] : null;
+    state.sameLikes = vals[18] !== false;
+    // A change made while storage was being read joins the saved ones.
+    state.likesOutbox = (Array.isArray(vals[19]) ? vals[19] : []).concat(state.likesOutbox);
+    state.likesCursor = typeof vals[20] === "number" && vals[20] >= 0 ? vals[20] : 0;
+    state.likesMerged = vals[21] === true;
     if (typeof vals[14] === "string" && vals[14]) {
       state.deviceId = vals[14];
     } else {
@@ -3997,6 +4647,10 @@ function activate(pluginApi) {
     if (api) kickAutoPublish(FIRST_LOAD_DELAY_MS);
     // Watch for pauses; nothing is sent until something plays.
     if (api) startSessionWatch();
+    // The other devices' plays since the last run.
+    if (api) startHistoryWatch();
+    // The same likes everywhere: a merge the first time, then changes.
+    if (api) startLikesWatch();
   });
   restored
     .catch(function (e) {
@@ -4020,6 +4674,14 @@ function deactivate() {
   if (playRetryTimer) clearTimeout(playRetryTimer);
   playRetryTimer = null;
   stopSessionWatch();
+  stopHistoryWatch();
+  stopLikesWatch();
+  likesRunning = null;
+  likesLast = null;
+  pullRunning = null;
+  pullLast = null;
+  mergeProgress = null;
+  mergeError = null;
   sessionPlayed = false;
   sessionPublished = false;
   sessionLastSent = null;
