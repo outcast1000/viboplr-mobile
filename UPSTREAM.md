@@ -71,7 +71,7 @@ Status: `planned` → `copied` → `in sync` (checked against a newer upstream c
 
 | Desktop path | Mobile path | Commit | Status | Milestone | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `src/pluginWorker/rpc.ts`, `runtime.ts`, `host.ts`, `permissions.ts` | same | b0749ef0 + 51ab3435 | copied | 3 | Unchanged, plus the desktop's `continuity.onFetch` row (OWN) from 51ab3435 (worktree-1, not yet on main). Mobile's API (`src/plugins/api.ts`) stands in for `buildAPI` in `hooks/usePlugins.ts` |
+| `src/pluginWorker/rpc.ts`, `runtime.ts`, `host.ts`, `permissions.ts` | same | b0749ef0 + 51ab3435 | copied | 3 | Unchanged, plus the desktop's `continuity.onFetch` row (OWN) from 51ab3435 (worktree-1, not yet on main). Plus the `library.listLikes` / `applyLikes` rows (and their types in `types/plugin.ts`) from worktree-1's same-likes change; `plugin_list_likes` / `plugin_apply_likes` live in `src-tauri/src/likes.rs`, the DB half (`list_likes_for_sync`, `apply_synced_likes`) in `db/likes.rs`. Mobile's API (`src/plugins/api.ts`) stands in for `buildAPI` in `hooks/usePlugins.ts` |
 | `src/utils/pluginFetchAbort.ts` | same | b0749ef0 | copied | 3 | Unchanged |
 | `src/types/plugin.ts`, `pluginVisualizer.ts`, `informationTypes.ts` | same | b0749ef0 + 51ab3435 | copied | 3 | `plugin.ts` unchanged below its imports (plus `ContinuitySession` / `PluginContinuityAPI` / `continuity?` from 51ab3435, worktree-1, not yet on main), which come from `src/types/pluginDeps.ts` (loose stand-ins for desktop types not copied) |
 | `src/__tests__/pluginWorker.test.ts`, `pluginFetchAbort.test.ts` | same | b0749ef0 | copied | 3 | Unchanged |

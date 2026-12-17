@@ -107,6 +107,9 @@ export function PluginHost() {
       albumTitle: string | null;
     }>(LIKES_EVENT, (e) => {
       const c = e.payload;
+      // A bulk change (likes another device made, applied by a plugin) is no
+      // like the user made here: plugins aren't told of it.
+      if (c.kind === "bulk" || !c.name) return;
       void events.emit("likeChanged", {
         kind: c.kind,
         name: c.name,

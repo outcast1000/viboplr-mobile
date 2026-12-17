@@ -188,6 +188,21 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
       const o = (opts ?? {}) as { beforeTs?: number | null; beforeId?: number | null; limit?: number };
       return invoke("get_history_plays_page", { beforeTs: o.beforeTs ?? null, beforeId: o.beforeId ?? null, limit: o.limit ?? 20000 });
     },
+    // Desktop usePlugins.ts → listLikes / applyLikes: the Community plugin's
+    // same likes on every device.
+    "library.listLikes": async () => invoke("plugin_list_likes"),
+    "library.applyLikes": async (likes: unknown) => {
+      if (!Array.isArray(likes)) throw new TypeError("applyLikes needs a list of likes");
+      return invoke<number>("plugin_apply_likes", {
+        likes: likes.map((l: { kind?: unknown; name?: unknown; artistName?: unknown; liked?: unknown; updatedAt?: unknown }) => ({
+          kind: String(l?.kind ?? ""),
+          name: String(l?.name ?? ""),
+          artistName: typeof l?.artistName === "string" ? l.artistName : null,
+          liked: Number(l?.liked) || 0,
+          updatedAt: Math.floor(Number(l?.updatedAt) || 0),
+        })),
+      });
+    },
     "library.recordHistoryPlaysBatch": async (plays: unknown) => {
       if (!Array.isArray(plays)) throw new TypeError("recordHistoryPlaysBatch needs a list of plays");
       const tuples = plays.map((p: { artist?: unknown; track?: unknown; playedAt?: unknown }) => [String(p?.artist ?? ""), String(p?.track ?? ""), Math.floor(Number(p?.playedAt))]);

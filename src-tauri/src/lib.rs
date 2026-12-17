@@ -181,6 +181,8 @@ pub fn run() {
             library::find_album_by_name,
             likes::set_entity_like_state,
             likes::get_track_like_states,
+            likes::plugin_list_likes,
+            likes::plugin_apply_likes,
             likes::liked_tracks,
             likes::menu_show,
             radio::build_radio_station,

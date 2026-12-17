@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_vibo_menu::{MenuExt, MenuSpec};
 
-use crate::models::LikedEntityInfo;
+use crate::models::{LikedEntityInfo, SyncedLike};
 use crate::AppState;
 
 /// The app event a like change goes out as: `{ kind, key, liked }`.
@@ -140,4 +140,41 @@ pub async fn menu_show<R: Runtime>(app: AppHandle<R>, spec: MenuSpec) -> Result<
         })
     })
     .await
+}
+
+/// Plugins' `library.listLikes` (desktop `commands/plugins.rs`): every like and
+/// dislike, any kind, by name with when it was set — the Community plugin
+/// keeping the user's likes the same on their devices.
+#[tauri::command]
+pub async fn plugin_list_likes(state: State<'_, AppState>) -> Result<Vec<SyncedLike>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        db.list_likes_for_sync().map_err(|e| {
+            log::error!("plugin_list_likes failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}
+
+/// Plugins' `library.applyLikes` (desktop `commands/plugins.rs`): likes the
+/// user made on another device, each applied only when newer than this one's.
+/// One `{ kind: "bulk" }` event when anything changed — never a like change
+/// of its own, so plugins aren't told about it again.
+#[tauri::command]
+pub async fn plugin_apply_likes<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, likes: Vec<SyncedLike>) -> Result<usize, String> {
+    let db = state.db.clone();
+    let applied = crate::commands::run_blocking(move || {
+        db.apply_synced_likes(&likes).map_err(|e| {
+            log::error!("plugin_apply_likes failed: {e}");
+            e.to_string()
+        })
+    })
+    .await?;
+    if applied > 0 {
+        if let Err(e) = app.emit(LIKES_EVENT, serde_json::json!({ "kind": "bulk" })) {
+            log::error!("emitting {LIKES_EVENT} failed: {e}");
+        }
+    }
+    Ok(applied)
 }

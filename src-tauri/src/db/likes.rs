@@ -333,6 +333,83 @@ impl Database {
         rows.collect()
     }
 
+    /// Every like and dislike in the durable store by name, with when it was
+    /// set: what a plugin sending this device's likes to the user's other
+    /// devices reads (`api.library.listLikes`). A row whose metadata names
+    /// nothing (an old import) is left out — it can't be matched elsewhere.
+    pub fn list_likes_for_sync(&self) -> SqlResult<Vec<SyncedLike>> {
+        Ok(self
+            .export_all_likes()?
+            .into_iter()
+            .filter_map(|r| {
+                let meta: serde_json::Value = serde_json::from_str(r.metadata.as_deref()?).ok()?;
+                let field = |k: &str| meta.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                let name = field("name").or_else(|| field("title"))?;
+                let artist_name = if matches!(r.kind.as_str(), "track" | "album") { field("artist_name") } else { None };
+                Some(SyncedLike { kind: r.kind, name, artist_name, liked: r.liked, updated_at: r.updated_at })
+            })
+            .collect())
+    }
+
+    /// Apply likes another device made (`api.library.applyLikes`): each one
+    /// only when it is newer than what this store has for the same entity, so
+    /// the newest change wins on every device. `liked == 0` is "no rating": it
+    /// removes a like or dislike set before it, and does nothing to an entity
+    /// with neither. The library's `.liked` mirrors follow. Returns how many
+    /// changed something. Sends no `like:changed`: the change was the user's
+    /// on another device, already sent from there.
+    pub fn apply_synced_likes(&self, rows: &[SyncedLike]) -> SqlResult<usize> {
+        let mut applied: Vec<&SyncedLike> = Vec::new();
+        {
+            let conn = self.conn.lock().unwrap();
+            let tx = conn.unchecked_transaction()?;
+            for row in rows {
+                if !matches!(row.kind.as_str(), "track" | "artist" | "album" | "tag") || row.name.trim().is_empty() {
+                    continue;
+                }
+                let key = build_entity_key(&row.kind, &row.name, row.artist_name.as_deref());
+                let have: Option<(i32, i64)> = tx
+                    .query_row(
+                        "SELECT liked, updated_at FROM entity_likes WHERE kind = ?1 AND entity_key = ?2",
+                        params![row.kind, key],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let newer = have.is_none_or(|(_, at)| row.updated_at > at);
+                let changed = match (row.liked.signum(), have) {
+                    (_, _) if !newer => false,
+                    (0, None) => false,
+                    (0, Some(_)) => tx.execute("DELETE FROM entity_likes WHERE kind = ?1 AND entity_key = ?2", params![row.kind, key])? > 0,
+                    (liked, _) => {
+                        let metadata = serde_json::json!({ "title": row.name, "name": row.name, "artist_name": row.artist_name }).to_string();
+                        tx.execute(
+                            "INSERT INTO entity_likes (kind, entity_key, liked, metadata, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                             ON CONFLICT(kind, entity_key) DO UPDATE SET liked = excluded.liked, updated_at = excluded.updated_at,
+                               metadata = COALESCE(entity_likes.metadata, excluded.metadata)",
+                            params![row.kind, key, liked, metadata, row.updated_at],
+                        )?;
+                        // A newer time with the same state is kept, but changes nothing to show.
+                        have.map(|(l, _)| l) != Some(liked)
+                    }
+                };
+                if changed {
+                    applied.push(row);
+                }
+            }
+            tx.commit()?;
+        }
+        if applied.iter().any(|r| r.kind == "track") {
+            self.reconcile_track_likes_from_entity_likes()?;
+        }
+        for row in applied.iter().filter(|r| r.kind != "track") {
+            if let Err(e) = self.mirror_entity_like_to_library(&row.kind, &row.name, row.artist_name.as_deref(), None, row.liked.signum()) {
+                log::warn!("Failed to mirror a synced {} like into the library: {}", row.kind, e);
+            }
+        }
+        Ok(applied.len())
+    }
+
+
     /// Merge dumped like rows into `entity_likes` with **newer-wins** semantics
     /// (a row is applied only when its `updated_at` is strictly newer than any
     /// existing row for the same `(kind, entity_key)`), then reconcile the
