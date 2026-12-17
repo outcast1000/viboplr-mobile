@@ -181,6 +181,19 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
       });
     },
     "library.onLikeChanged": (handler: unknown) => subscribe(pluginId, "likeChanged", handler),
+    // Desktop usePlugins.ts → the play history: the Community plugin's shared
+    // history reads it (merging past plays) and adds the other devices' plays.
+    "library.getHistoryPlayCount": async () => invoke<number>("get_history_play_count"),
+    "library.getHistoryPlaysPage": async (opts?: unknown) => {
+      const o = (opts ?? {}) as { beforeTs?: number | null; beforeId?: number | null; limit?: number };
+      return invoke("get_history_plays_page", { beforeTs: o.beforeTs ?? null, beforeId: o.beforeId ?? null, limit: o.limit ?? 20000 });
+    },
+    "library.recordHistoryPlaysBatch": async (plays: unknown) => {
+      if (!Array.isArray(plays)) throw new TypeError("recordHistoryPlaysBatch needs a list of plays");
+      const tuples = plays.map((p: { artist?: unknown; track?: unknown; playedAt?: unknown }) => [String(p?.artist ?? ""), String(p?.track ?? ""), Math.floor(Number(p?.playedAt))]);
+      const [imported, skipped] = await invoke<[number, number]>("plugin_record_history_plays_batch", { plays: tuples });
+      return { imported, skipped };
+    },
 
     "ui.showNotification": (message: unknown, options?: unknown) => {
       const o = (options ?? {}) as { kind?: string; action?: { label?: unknown; id?: unknown } };

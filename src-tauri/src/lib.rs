@@ -206,6 +206,8 @@ pub fn run() {
             history::history_tracks_page,
             history::history_artists_page,
             history::get_history_play_count,
+            history::get_history_plays_page,
+            history::plugin_record_history_plays_batch,
             plays::plays_report_get,
             plays::plays_report_set,
             plays::plays_pending_reports,

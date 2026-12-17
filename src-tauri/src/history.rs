@@ -5,7 +5,7 @@
 
 use tauri::State;
 
-use crate::models::{HistoryArtistStats, HistoryEntry, HistoryMostPlayed, HistoryPage, HistoryPageQuery, SortKey};
+use crate::models::{HistoryArtistStats, HistoryEntry, HistoryMostPlayed, HistoryPage, HistoryPageQuery, HistoryPlayLite, SortKey};
 use crate::AppState;
 
 fn logged<T>(what: &str, r: rusqlite::Result<T>) -> Result<T, String> {
@@ -89,4 +89,23 @@ pub async fn history_artists_page(
 pub async fn get_history_play_count(state: State<'_, AppState>) -> Result<i64, String> {
     let db = state.db.clone();
     crate::commands::run_blocking(move || logged("get_history_play_count", db.get_history_play_count())).await
+}
+
+/// Plugins' `library.getHistoryPlaysPage` (desktop commands/history.rs): one
+/// keyset page of raw plays, newest first — what the Community plugin reads
+/// when the user merges this phone's past plays with their other devices.
+#[tauri::command]
+pub async fn get_history_plays_page(state: State<'_, AppState>, before_ts: Option<i64>, before_id: Option<i64>, limit: i64) -> Result<Vec<HistoryPlayLite>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || logged("get_history_plays_page", db.get_history_plays_page(before_ts, before_id, limit))).await
+}
+
+/// Plugins' `library.recordHistoryPlaysBatch` (desktop commands/plugins.rs):
+/// plays as (artist, title, unix seconds), a play already there at that exact
+/// time skipped — the Community plugin adding the plays the user's other
+/// devices sent. Returns (imported, skipped).
+#[tauri::command]
+pub async fn plugin_record_history_plays_batch(state: State<'_, AppState>, plays: Vec<(String, String, i64)>) -> Result<(u64, u64), String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || logged("plugin_record_history_plays_batch", db.record_history_plays_batch(&plays))).await
 }
