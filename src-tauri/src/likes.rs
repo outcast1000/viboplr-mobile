@@ -101,6 +101,25 @@ pub async fn set_entity_like_state<R: Runtime>(
     .await
 }
 
+/// The like state (1 liked, -1 disliked, 0 neither) of an artist, album or
+/// tag by name, from the durable store: the library row's mirror may be
+/// older than a like synced from another device.
+#[tauri::command]
+pub async fn get_entity_like_state(state: State<'_, AppState>, kind: String, title: String, artist_name: Option<String>) -> Result<i32, String> {
+    if !matches!(kind.as_str(), "artist" | "album" | "tag") {
+        return Err(format!("Unknown kind: {kind}"));
+    }
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || {
+        let key = crate::db::likes::build_entity_key(&kind, &title, artist_name.as_deref());
+        db.get_entity_like_state(&kind, &key).map_err(|e| {
+            log::error!("reading the like of {kind} \"{title}\" failed: {e}");
+            e.to_string()
+        })
+    })
+    .await
+}
+
 /// Like states for tracks by metadata (0 = none), parallel to `tracks`.
 #[tauri::command]
 pub async fn get_track_like_states(state: State<'_, AppState>, tracks: Vec<TrackLikeQuery>) -> Result<Vec<i32>, String> {

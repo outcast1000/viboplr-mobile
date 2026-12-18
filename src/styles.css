@@ -1386,3 +1386,8 @@ button.watch {
   color: var(--accent);
   border-color: var(--accent);
 }
+
+/* Now Playing: a disliked song's heart */
+.heart.disliked {
+  color: var(--warn);
+}

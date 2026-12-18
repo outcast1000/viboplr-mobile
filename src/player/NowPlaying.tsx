@@ -4,8 +4,8 @@ import { formatDuration } from "../library/api";
 import { Art } from "./Art";
 import { InlineVideo } from "./InlineVideo";
 import { usePlayback } from "./PlayerContext";
-import { CheckIcon, HeartIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
-import { setTrackLike, useTrackLiked } from "../likes/api";
+import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { setTrackLikeState, useTrackLikeState } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
 import { NowPlayingLines } from "../info/NowPlayingLines";
@@ -40,7 +40,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const song = p.current
     ? { title: p.current.title, artist: p.current.artist, album: p.current.album, durationSecs: p.current.durationSecs }
     : null;
-  const liked = useTrackLiked(song);
+  const liked = useTrackLikeState(song);
   // The song's information (lyrics, the plugins' tabs). The length is what
   // was measured when known: it tells one recording from another.
   const measuredSecs = p.durationMs > 0 ? Math.round(p.durationMs / 1000) : null;
@@ -163,13 +163,14 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           <NowPlayingLines track={pluginTrack} />
         </div>
         <button
-          className={liked ? "icon ghost heart on" : "icon ghost heart"}
-          aria-label={liked ? "Remove from Liked songs" : "Add to Liked songs"}
-          aria-pressed={liked === true}
+          className={liked === 1 ? "icon ghost heart on" : liked === -1 ? "icon ghost heart disliked" : "icon ghost heart"}
+          aria-label={liked === 1 ? "Remove from Liked songs" : liked === -1 ? "Disliked. Remove the dislike" : "Add to Liked songs"}
+          aria-pressed={liked === 1}
           disabled={liked == null || liking}
           onClick={() => {
             setLiking(true);
-            setTrackLike(song!, !liked)
+            // A disliked song's heart takes the dislike away; it doesn't turn it into a like.
+            setTrackLikeState(song!, liked === 0 ? 1 : 0)
               .catch((e) => {
                 console.error(`liking "${song!.title}" failed`, e);
                 p.showNotice({ kind: "error", text: `Saving the like failed: ${String(e)}` });
@@ -177,7 +178,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
               .finally(() => setLiking(false));
           }}
         >
-          <HeartIcon size={28} filled={liked === true} />
+          {liked === -1 ? <HeartOffIcon size={28} /> : <HeartIcon size={28} filled={liked === 1} />}
         </button>
       </div>
       <div className={peaks ? "seek-wrap seek-wave" : "seek-wrap"}>

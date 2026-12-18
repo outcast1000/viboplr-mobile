@@ -1,11 +1,21 @@
-import { setTrackLike, trackLiked, type SongRef } from "../likes/api";
+import {
+  entityLikeState,
+  likeChoice,
+  likeMenuItems,
+  setEntityLikeState,
+  setTrackLikeState,
+  trackLikeState,
+  type EntityRef,
+  type LikeState,
+  type SongRef,
+} from "../likes/api";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { showMenu } from "../ui/menu";
 import { events } from "../plugins/events";
 import { pluginMenuItems, type PluginMenuEntry } from "../plugins/host";
 import { useRadio } from "../radio/radio";
-import { albumById, albumTracks, artistById, type Album } from "./api";
+import { albumById, albumTracks, artistById, type Album, type Artist } from "./api";
 import { addDownloads, albumDownloadState, downloadStates, removeDownloads, unfinishedIds, type TrackDownload } from "../downloads/api";
 
 /** A plugin item's id in the sheet: never one of the app's own. */
@@ -41,9 +51,9 @@ export function useMenus() {
   };
 
   async function track(t: MenuTrack) {
-    let liked = false;
+    let liked: LikeState = 0;
     try {
-      liked = await trackLiked(t);
+      liked = await trackLikeState(t);
     } catch (e) {
       console.error(`reading the like of "${t.title}" for its menu failed`, e);
     }
@@ -62,7 +72,7 @@ export function useMenus() {
         { id: "next", label: "Play next", disabled: t.trackId == null },
         { id: "queue", label: "Add to queue", disabled: t.trackId == null },
         { id: "radio", label: "Start radio" },
-        { id: "like", label: liked ? "Remove from Liked songs" : "Add to Liked songs" },
+        ...likeMenuItems(liked, "Liked songs"),
         downloadItem(download, t.trackId == null),
         { id: "album", label: "Go to album", disabled: t.albumId == null },
         { id: "artist", label: "Go to artist", disabled: t.artistId == null },
@@ -88,8 +98,11 @@ export function useMenus() {
           await startRadio(t);
           return;
         case "like":
-          await setTrackLike(t, !liked);
-          return playback.showNotice({ kind: "info", text: liked ? "Removed from Liked songs" : "Added to Liked songs" });
+        case "dislike": {
+          const c = likeChoice(liked, choice, "Liked songs")!;
+          await setTrackLikeState(t, c.next);
+          return playback.showNotice({ kind: "info", text: c.notice });
+        }
         case "download":
           await addDownloads([t.trackId!]);
           return playback.showNotice({ kind: "info", text: `Downloading "${t.title}"` });
@@ -116,6 +129,8 @@ export function useMenus() {
 
   async function album(a: Album) {
     const plugins = pluginMenuItems("album");
+    const ref: EntityRef = { kind: "album", name: a.title, artist: a.artist_name };
+    const liked = await readEntityLike(ref);
     let ids: number[] | null = null;
     let offline: ReturnType<typeof albumDownloadState> = "none";
     let unfinished: number[] = [];
@@ -136,6 +151,7 @@ export function useMenus() {
         offline === "done" || offline === "active"
           ? { id: "undownload", label: offline === "done" ? "Remove download" : "Cancel download" }
           : { id: "download", label: "Download", disabled: ids == null },
+        ...likeMenuItems(liked, "Liked albums"),
         { id: "artist", label: "Go to artist", disabled: a.artist_id == null },
         ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
       ]);
@@ -148,6 +164,11 @@ export function useMenus() {
     if (a.artist_id != null) albumTarget.artistId = a.artist_id;
     if (pluginItem(plugins, choice, albumTarget)) return;
     try {
+      const c = likeChoice(liked, choice, "Liked albums");
+      if (c) {
+        await setEntityLikeState(ref, c.next);
+        return playback.showNotice({ kind: "info", text: c.notice });
+      }
       if (choice === "artist") {
         const ar = await artistById(a.artist_id!);
         if (ar) nav.push({ kind: "artist", artist: ar });
@@ -171,7 +192,43 @@ export function useMenus() {
     }
   }
 
-  return { track, album };
+  /** An album's or artist's like state for its menu; neither when it can't be read (logged). */
+  async function readEntityLike(ref: EntityRef): Promise<LikeState> {
+    try {
+      return await entityLikeState(ref);
+    } catch (e) {
+      console.error(`reading the like of ${ref.kind} "${ref.name}" for its menu failed`, e);
+      return 0;
+    }
+  }
+
+  async function artist(a: Artist) {
+    const plugins = pluginMenuItems("artist");
+    const ref: EntityRef = { kind: "artist", name: a.name };
+    const liked = await readEntityLike(ref);
+    let choice: string | null;
+    try {
+      choice = await showMenu(a.name, null, [
+        ...likeMenuItems(liked, "Liked artists"),
+        ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
+      ]);
+    } catch (e) {
+      return fail("Opening the menu", e);
+    }
+    if (!choice) return;
+    if (pluginItem(plugins, choice, { kind: "artist", artistId: a.id, artistName: a.name })) return;
+    try {
+      const c = likeChoice(liked, choice, "Liked artists");
+      if (c) {
+        await setEntityLikeState(ref, c.next);
+        return playback.showNotice({ kind: "info", text: c.notice });
+      }
+    } catch (e) {
+      fail(`"${choice}" on "${a.name}"`, e);
+    }
+  }
+
+  return { track, album, artist };
 }
 
 

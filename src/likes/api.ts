@@ -22,17 +22,60 @@ export interface LikedTrack {
 
 export const LIKES_EVENT = "entity-likes-changed";
 
-export function setTrackLike(song: SongRef, liked: boolean): Promise<number> {
+/** 1 liked, -1 disliked, 0 neither: the same three states as the desktop. */
+export type LikeState = -1 | 0 | 1;
+
+const asState = (n: number | undefined): LikeState => (n === 1 ? 1 : n === -1 ? -1 : 0);
+
+export function setTrackLikeState(song: SongRef, state: LikeState): Promise<number> {
   return invoke<number>("set_entity_like_state", {
     kind: "track",
     entity: { title: song.title, artistName: song.artist, albumTitle: song.album ?? null, durationSecs: song.durationSecs ?? null, source: null },
-    likeState: liked ? 1 : 0,
+    likeState: state,
   });
 }
 
-export async function trackLiked(song: SongRef): Promise<boolean> {
+export const setTrackLike = (song: SongRef, liked: boolean) => setTrackLikeState(song, liked ? 1 : 0);
+
+export async function trackLikeState(song: SongRef): Promise<LikeState> {
   const [state] = await invoke<number[]>("get_track_like_states", { tracks: [{ title: song.title, artistName: song.artist }] });
-  return state === 1;
+  return asState(state);
+}
+
+/** An album, artist or tag, as its like is keyed (name + artist). */
+export interface EntityRef {
+  kind: "album" | "artist" | "tag";
+  name: string;
+  artist?: string | null;
+}
+
+export async function entityLikeState(e: EntityRef): Promise<LikeState> {
+  return asState(await invoke<number>("get_entity_like_state", { kind: e.kind, title: e.name, artistName: e.artist ?? null }));
+}
+
+export function setEntityLikeState(e: EntityRef, state: LikeState): Promise<number> {
+  return invoke<number>("set_entity_like_state", {
+    kind: e.kind,
+    entity: { title: e.name, artistName: e.artist ?? null, albumTitle: e.kind === "album" ? e.name : null, durationSecs: null, source: null },
+    likeState: state,
+  });
+}
+
+/** The like and dislike entries of a menu, for the current state. Liking a
+ *  disliked thing (or the reverse) replaces it, as on the desktop. */
+export function likeMenuItems(state: LikeState, liked: string): { id: string; label: string }[] {
+  return [
+    { id: "like", label: state === 1 ? `Remove from ${liked}` : `Add to ${liked}` },
+    { id: "dislike", label: state === -1 ? "Remove dislike" : "Dislike" },
+  ];
+}
+
+/** What picking `choice` ("like" / "dislike") from `likeMenuItems` sets, and
+ *  the notice that says so; null for any other choice. */
+export function likeChoice(state: LikeState, choice: string | null, liked: string): { next: LikeState; notice: string } | null {
+  if (choice === "like") return state === 1 ? { next: 0, notice: `Removed from ${liked}` } : { next: 1, notice: `Added to ${liked}` };
+  if (choice === "dislike") return state === -1 ? { next: 0, notice: "Dislike removed" } : { next: -1, notice: "Disliked. Radio and mixes leave it out" };
+  return null;
 }
 
 export const likedTracks = (limit?: number) => invoke<LikedTrack[]>("liked_tracks", { limit: limit ?? null });
@@ -47,24 +90,24 @@ export function useLikesChanged(onChange: () => void, deps: unknown[]) {
   }, deps);
 }
 
-/** Whether `song` is liked, kept current; null while unknown. */
-export function useTrackLiked(song: SongRef | null): boolean | null {
-  const [liked, setLiked] = useState<boolean | null>(null);
+/** `song`'s like state, kept current; null while unknown. */
+export function useTrackLikeState(song: SongRef | null): LikeState | null {
+  const [state, setState] = useState<LikeState | null>(null);
   const key = song ? `${song.title}\u0000${song.artist ?? ""}` : "";
   const [tick, setTick] = useState(0);
   useLikesChanged(() => setTick((t) => t + 1), []);
   useEffect(() => {
     let live = true;
     if (!song) {
-      setLiked(null);
+      setState(null);
       return;
     }
-    trackLiked(song)
-      .then((l) => live && setLiked(l))
+    trackLikeState(song)
+      .then((l) => live && setState(l))
       .catch((e) => console.error(`reading the like of "${song.title}" failed`, e));
     return () => {
       live = false;
     };
   }, [key, tick]);
-  return liked;
+  return state;
 }

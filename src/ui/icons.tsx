@@ -67,6 +67,15 @@ export const MoreIcon = ({ size }: P) =>
       <circle cx="12" cy="19" r="1.6" fill="currentColor" />
     </>,
   );
+/** A heart struck through: a disliked song. */
+export const HeartOffIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <path d="M12 20.5s-7.5-4.6-9.6-9.3C.9 7.7 3.2 4 6.8 4c2.1 0 3.6 1.1 5.2 3 1.6-1.9 3.1-3 5.2-3 3.6 0 5.9 3.7 4.4 7.2C19.5 15.9 12 20.5 12 20.5z" />
+      <path d="M4 3l16 18" />
+    </>,
+  );
 export const HeartIcon = ({ size, filled }: P & { filled?: boolean }) =>
   svg(
     size,

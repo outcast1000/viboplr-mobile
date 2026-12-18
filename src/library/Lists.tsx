@@ -204,11 +204,12 @@ export function artistDetail(a: Artist): string {
 
 export function ArtistRows({ artists }: { artists: Artist[] }) {
   const nav = useNav();
+  const menus = useMenus();
   return (
     <ul className="list">
       {artists.map((a) => (
         <li key={a.id}>
-          <button className="item" onClick={() => nav.push({ kind: "artist", artist: a })}>
+          <button className="item" onClick={() => nav.push({ kind: "artist", artist: a })} {...longPress(() => void menus.artist(a))}>
             <Art trackId={a.id} subject="artist" px={128} className="item-art round" />
             <span className="item-text">
               <span className="item-title">{a.name}</span>
@@ -407,6 +408,7 @@ export function AlbumView({ album }: { album: Album }) {
 
 export function ArtistView({ artist }: { artist: Artist }) {
   const { data, error } = useLoad(() => allPages((o, l) => browseAlbums(artist.id, o, l)), "artist albums", [artist.id]);
+  const menus = useMenus();
   return (
     <section>
       <div className="hero">
@@ -414,6 +416,11 @@ export function ArtistView({ artist }: { artist: Artist }) {
         <h1 className="hero-title">{artist.name}</h1>
         <p className="hint">{artistDetail(artist)}</p>
         <TitleLine entity={artistEntity(artist)} />
+        <div className="hero-actions">
+          <button className="icon secondary" aria-label={`More for ${artist.name}`} onClick={() => void menus.artist(artist)}>
+            <MoreIcon size={20} />
+          </button>
+        </div>
       </div>
       <h2 className="section-title">Albums</h2>
       <Status error={error} loading={!data && !error} empty={data?.length === 0 && "No albums by this artist."} />
