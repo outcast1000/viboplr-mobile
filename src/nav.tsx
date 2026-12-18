@@ -10,6 +10,7 @@ export type Page =
   | { kind: "search"; query?: string }
   | { kind: "history" }
   | { kind: "liked" }
+  | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "pluginSettings"; pluginId: string }
   | { kind: "nowPlaying" }

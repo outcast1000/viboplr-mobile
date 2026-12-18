@@ -1368,3 +1368,21 @@ button.watch {
   height: 48px;
   margin-top: -24px;
 }
+
+/* Downloads: the mark on a downloaded track's row, and the album's button */
+.offline-mark {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--accent);
+}
+.hero-actions .icon.secondary {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+.hero-actions .icon.secondary.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}

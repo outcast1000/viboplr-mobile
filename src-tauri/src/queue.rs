@@ -273,11 +273,14 @@ pub fn play_report(remote_id: &str, client: &ServerClient) -> PlayReport {
 }
 
 /// `artwork`: the cover's cache file (`art::cover_path`), filled by `art::prefetch`.
-fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<String>) -> Result<QueueItem, String> {
+/// `local`: the downloaded copy's `file://` URL (`downloads::local_url`),
+/// played in place of the stream; the play is still reported to the server.
+fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<String>, local: Option<String>) -> Result<QueueItem, String> {
     let id = remote_id(track)?;
-    let url = match client {
-        ServerClient::Subsonic(c) => c.stream_url(id),
-        ServerClient::Jellyfin(c) => c.stream_url_for(id, track.media_type == "video"),
+    let url = match (local, client) {
+        (Some(file), _) => file,
+        (None, ServerClient::Subsonic(c)) => c.stream_url(id),
+        (None, ServerClient::Jellyfin(c)) => c.stream_url_for(id, track.media_type == "video"),
     };
     let artwork_url = artwork;
     Ok(QueueItem {
@@ -321,7 +324,8 @@ fn items_for<R: Runtime>(app: &AppHandle<R>, entries: &[Entry]) -> Result<Vec<Qu
                 None
             }
         };
-        items.push(queue_item(&e.key, track, &clients[&collection_id], artwork)?);
+        let local = crate::downloads::local_url(app, &track.path);
+        items.push(queue_item(&e.key, track, &clients[&collection_id], artwork, local)?);
     }
     crate::art::prefetch(app, entries.iter().map(|e| e.track_id).collect(), ARTWORK_PX);
     Ok(items)
@@ -352,8 +356,18 @@ fn save<R: Runtime>(app: &AppHandle<R>, q: &Queue, entries_changed: bool) {
     }
 }
 
+/// The tracks the playback service holds: their downloaded files must stay
+/// until it lets go of them (`downloads::sweep`). None while it holds no queue.
+pub fn held_paths(q: &Queue) -> std::collections::HashSet<String> {
+    if !q.in_service {
+        return Default::default();
+    }
+    q.entries.iter().map(|e| e.path.clone()).collect()
+}
+
 fn changed<R: Runtime>(app: &AppHandle<R>, q: &Queue) {
     save(app, q, true);
+    crate::downloads::sweep(app, &held_paths(q));
     if let Err(e) = app.emit(QUEUE_EVENT, q.view()) {
         log::error!("emitting {QUEUE_EVENT} failed: {e}");
     }

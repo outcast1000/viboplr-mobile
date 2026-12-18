@@ -59,6 +59,7 @@ export function pageView(top: Page | undefined): { view: string; entity: UiConte
     case "nowPlaying":
       return { view: "nowplaying", entity: null };
     case "queue":
+    case "downloads":
       return { view: "other", entity: null };
   }
 }

@@ -6,6 +6,7 @@ import { events } from "../plugins/events";
 import { pluginMenuItems, type PluginMenuEntry } from "../plugins/host";
 import { useRadio } from "../radio/radio";
 import { albumById, albumTracks, artistById, type Album } from "./api";
+import { addDownloads, albumDownloadState, downloadStates, removeDownloads, unfinishedIds, type TrackDownload } from "../downloads/api";
 
 /** A plugin item's id in the sheet: never one of the app's own. */
 const menuId = (e: PluginMenuEntry) => `plugin:${e.pluginId}:${e.itemId}`;
@@ -46,6 +47,14 @@ export function useMenus() {
     } catch (e) {
       console.error(`reading the like of "${t.title}" for its menu failed`, e);
     }
+    let download: TrackDownload | undefined;
+    if (t.trackId != null) {
+      try {
+        download = (await downloadStates([t.trackId])).get(t.trackId);
+      } catch (e) {
+        console.error(`reading the download state of "${t.title}" for its menu failed`, e);
+      }
+    }
     const plugins = pluginMenuItems("track");
     let choice: string | null;
     try {
@@ -54,6 +63,7 @@ export function useMenus() {
         { id: "queue", label: "Add to queue", disabled: t.trackId == null },
         { id: "radio", label: "Start radio" },
         { id: "like", label: liked ? "Remove from Liked songs" : "Add to Liked songs" },
+        downloadItem(download, t.trackId == null),
         { id: "album", label: "Go to album", disabled: t.albumId == null },
         { id: "artist", label: "Go to artist", disabled: t.artistId == null },
         ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
@@ -80,6 +90,12 @@ export function useMenus() {
         case "like":
           await setTrackLike(t, !liked);
           return playback.showNotice({ kind: "info", text: liked ? "Removed from Liked songs" : "Added to Liked songs" });
+        case "download":
+          await addDownloads([t.trackId!]);
+          return playback.showNotice({ kind: "info", text: `Downloading "${t.title}"` });
+        case "undownload":
+          await removeDownloads([t.trackId!]);
+          return playback.showNotice({ kind: "info", text: download?.state === "done" ? "Download removed" : "Download cancelled" });
         case "album": {
           const a = await albumById(t.albumId!);
           if (a) nav.push({ kind: "album", album: a });
@@ -100,12 +116,26 @@ export function useMenus() {
 
   async function album(a: Album) {
     const plugins = pluginMenuItems("album");
+    let ids: number[] | null = null;
+    let offline: ReturnType<typeof albumDownloadState> = "none";
+    let unfinished: number[] = [];
+    try {
+      ids = (await albumTracks(a.id)).map((t) => t.id);
+      const states = await downloadStates(ids);
+      offline = albumDownloadState(ids, states);
+      unfinished = unfinishedIds(ids, states);
+    } catch (e) {
+      console.error(`reading the tracks of "${a.title}" for its menu failed`, e);
+    }
     let choice: string | null;
     try {
       choice = await showMenu(a.title, [a.artist_name, a.year].filter(Boolean).join(" · ") || null, [
         { id: "play", label: "Play" },
         { id: "next", label: "Play next" },
         { id: "queue", label: "Add to queue" },
+        offline === "done" || offline === "active"
+          ? { id: "undownload", label: offline === "done" ? "Remove download" : "Cancel download" }
+          : { id: "download", label: "Download", disabled: ids == null },
         { id: "artist", label: "Go to artist", disabled: a.artist_id == null },
         ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
       ]);
@@ -124,10 +154,18 @@ export function useMenus() {
         else playback.showNotice({ kind: "error", text: "That artist is no longer in the library." });
         return;
       }
-      const ids = (await albumTracks(a.id)).map((t) => t.id);
-      if (choice === "play") await playback.play(ids, 0);
-      else if (choice === "next") await playback.playNext(ids);
-      else if (choice === "queue") await playback.addToQueue(ids);
+      const tracks = ids ?? (await albumTracks(a.id)).map((t) => t.id);
+      if (choice === "play") await playback.play(tracks, 0);
+      else if (choice === "next") await playback.playNext(tracks);
+      else if (choice === "queue") await playback.addToQueue(tracks);
+      else if (choice === "download") {
+        const n = await addDownloads(tracks);
+        playback.showNotice({ kind: "info", text: n > 0 ? `Downloading ${n} ${n === 1 ? "song" : "songs"} of "${a.title}"` : `"${a.title}" is already downloaded` });
+      } else if (choice === "undownload") {
+        // Cancelling leaves the songs already downloaded.
+        await removeDownloads(offline === "done" ? tracks : unfinished);
+        playback.showNotice({ kind: "info", text: offline === "done" ? "Download removed" : "Download cancelled" });
+      }
     } catch (e) {
       fail(`"${choice}" on "${a.title}"`, e);
     }
@@ -137,3 +175,18 @@ export function useMenus() {
 }
 
 
+
+/** The track menu's download entry for its current state. */
+function downloadItem(d: TrackDownload | undefined, notInLibrary: boolean) {
+  switch (d?.state) {
+    case "done":
+      return { id: "undownload", label: "Remove download" };
+    case "queued":
+    case "downloading":
+      return { id: "undownload", label: "Cancel download" };
+    case "failed":
+      return { id: "download", label: "Try the download again" };
+    default:
+      return { id: "download", label: "Download", disabled: notInLibrary };
+  }
+}

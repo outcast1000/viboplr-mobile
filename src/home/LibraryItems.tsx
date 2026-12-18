@@ -2,7 +2,9 @@ import { useState } from "react";
 import { flushReports, historyPlayCount, pendingReports } from "../history/api";
 import { playsLabel } from "../history/historyView";
 import { useNav, type Page } from "../nav";
-import { HeartIcon, HistoryIcon } from "../ui/icons";
+import { DownloadIcon, HeartIcon, HistoryIcon } from "../ui/icons";
+import { downloadsStatus, useDownloadsOverview } from "../downloads/DownloadsPage";
+import { progressPercent, useDownloadProgress } from "../downloads/api";
 import { likedTracks, useLikesChanged } from "../likes/api";
 import { useLoad } from "../library/Lists";
 
@@ -31,6 +33,7 @@ export function LibraryItems() {
       <ul className="list">
         <LikedRow />
         <HistoryRow />
+        <DownloadsRow />
       </ul>
     </div>
   );
@@ -101,6 +104,27 @@ function LikedRow() {
         <span className="item-text">
           <span className="item-title">Liked songs</span>
           <span className="hint">{liked.error ? "Couldn't read your likes" : n == null ? " " : `${n} ${n === 1 ? "song" : "songs"}`}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** Downloads: what is on the phone, or what the downloads are doing. */
+function DownloadsRow() {
+  const nav = useNav();
+  const { data, error } = useDownloadsOverview();
+  const progress = useDownloadProgress();
+  const status = data ? downloadsStatus(data, progressPercent(progress)) : null;
+  return (
+    <li>
+      <button className="item" onClick={() => nav.push({ kind: "downloads" })}>
+        <span className="item-art icon-art">
+          <DownloadIcon />
+        </span>
+        <span className="item-text">
+          <span className="item-title">Downloads</span>
+          <span className={status?.warn ? "hint warn" : "hint"}>{error ? "Couldn't read the downloads" : (status?.text ?? " ")}</span>
         </span>
       </button>
     </li>

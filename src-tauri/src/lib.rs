@@ -12,6 +12,8 @@ pub mod cue_sheets;
 mod cues;
 mod entity_image;
 pub mod db;
+mod downloader;
+mod downloads;
 pub mod error_chain;
 pub mod image_provider;
 pub mod jellyfin;
@@ -102,6 +104,7 @@ pub fn run() {
         // Installs the app's own update APK (app_update.rs).
         .plugin(tauri_plugin_vibo_update::init())
         .manage(app_update::PendingUpdate::default())
+        .manage(downloads::Downloads::default())
         // Cover art for the webview, fetched by the core (art.rs).
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
             art::handle(ctx.app_handle().clone(), request, responder)
@@ -143,6 +146,9 @@ pub fn run() {
             }
             queue::follow_player(app.handle());
             plays::follow(app.handle());
+            if let Err(e) = downloads::start(app.handle()) {
+                log::error!("downloads won't run: {e}");
+            }
             servers::start_auto_update(app.handle(), &db);
             Ok(())
         })
@@ -232,6 +238,13 @@ pub fn run() {
             waveforms::get_cached_waveform,
             waveforms::cache_waveform,
             waveforms::track_audio_extras,
+            downloads::downloads_add,
+            downloads::downloads_remove,
+            downloads::downloads_clear,
+            downloads::downloads_retry,
+            downloads::downloads_states,
+            downloads::downloads_overview,
+            downloads::downloads_set_settings,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

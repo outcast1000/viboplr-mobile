@@ -82,6 +82,14 @@ pub struct QueueItem {
     pub video: bool,
 }
 
+/// The phone's network, as downloads need it (`Player::network`).
+#[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
+pub struct Network {
+    pub connected: bool,
+    /// Mobile data (or another network that charges by use), not Wi-Fi.
+    pub metered: bool,
+}
+
 pub struct Player<R: Runtime> {
     #[cfg(target_os = "android")]
     handle: tauri::plugin::PluginHandle<R>,
@@ -205,6 +213,12 @@ impl<R: Runtime> Player<R> {
     /// Open the full-screen picture of the video playing now.
     pub fn show_video(&self) -> Result<(), String> {
         self.call("showVideo", serde_json::json!({})).map(|_| ())
+    }
+
+    /// Whether the phone is online, and on mobile data or Wi-Fi.
+    pub fn network(&self) -> Result<Network, String> {
+        let v = self.call("getNetwork", serde_json::json!({}))?;
+        serde_json::from_value(v).map_err(|e| format!("player: unreadable network state: {e}"))
     }
 
     pub fn state(&self) -> Result<serde_json::Value, String> {

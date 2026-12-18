@@ -56,6 +56,7 @@ export const HistoryIcon = ({ size }: P) =>
       <path d="M12 7.5V12l3 2" />
     </>,
   );
+export const DownloadIcon = ({ size }: P) => svg(size, <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />);
 export const CheckIcon = ({ size }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);
 export const MoreIcon = ({ size }: P) =>
   svg(

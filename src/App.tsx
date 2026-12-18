@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { HistoryPage } from "./history/HistoryPage";
 import { Home } from "./home/Home";
 import { LikedPage } from "./likes/LikedPage";
+import { DownloadsPage } from "./downloads/DownloadsPage";
 import { KindList, AlbumView, ArtistView, TagView } from "./library/Lists";
 import { NavContext, type Nav, type Page } from "./nav";
 import { MiniPlayer } from "./player/MiniPlayer";
@@ -96,6 +97,7 @@ function Shell() {
           {top?.kind === "search" && <SearchPage initialQuery={top.query} />}
           {top?.kind === "history" && <HistoryPage />}
           {top?.kind === "liked" && <LikedPage />}
+          {top?.kind === "downloads" && <DownloadsPage />}
           {top?.kind === "settings" && <Settings />}
           {top?.kind === "pluginSettings" && <PluginSettingsPage pluginId={top.pluginId} />}
           {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}

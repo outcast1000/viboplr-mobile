@@ -2,7 +2,16 @@ import { useEffect, useState } from "react";
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
-import { MoreIcon, PlayIcon } from "../ui/icons";
+import { DownloadIcon, MoreIcon, PlayIcon } from "../ui/icons";
+import {
+  addDownloads,
+  albumDownloadState,
+  unfinishedIds,
+  progressPercent,
+  removeDownloads,
+  useDownloadProgress,
+  useDownloadStates,
+} from "../downloads/api";
 import { longPress } from "../ui/menu";
 import { useMenus, type MenuTrack } from "./menus";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
@@ -119,6 +128,7 @@ export function TrackRows({
   };
   const current = usePlayback().current?.trackId;
   const menus = useMenus();
+  const downloads = useDownloadStates(tracks.map((t) => t.id));
   return (
     <ul className="list">
       {tracks.map((t, i) => (
@@ -136,11 +146,18 @@ export function TrackRows({
             <span className="item-text">
               <span className="item-title">{t.title}</span>
               <span className="hint">
+                {downloads.get(t.id)?.state === "done" && (
+                  <span className="offline-mark" aria-label="Downloaded">
+                    <DownloadIcon size={14} />
+                  </span>
+                )}
                 {starting === t.id
                   ? "Starting…"
-                  : [numbered ? null : t.artist_name, numbered ? null : t.album_title, formatDuration(t.duration_secs)]
-                      .filter(Boolean)
-                      .join(" · ")}
+                  : downloads.get(t.id)?.state === "downloading"
+                    ? <Downloading trackId={t.id} />
+                    : [numbered ? null : t.artist_name, numbered ? null : t.album_title, formatDuration(t.duration_secs)]
+                        .filter(Boolean)
+                        .join(" · ")}
               </span>
             </span>
           </button>
@@ -151,6 +168,14 @@ export function TrackRows({
       ))}
     </ul>
   );
+}
+
+/** "Downloading 42%" for the row whose file is on its way; only that row
+ *  follows the progress events (four a second). */
+function Downloading({ trackId }: { trackId: number }) {
+  const progress = useDownloadProgress();
+  const percent = progress?.trackId === trackId ? progressPercent(progress) : null;
+  return <>{`Downloading${percent != null ? ` ${percent}%` : "…"}`}</>;
 }
 
 export function AlbumRows({ albums }: { albums: Album[] }) {
@@ -321,6 +346,28 @@ export function AlbumView({ album }: { album: Album }) {
   const { data, error } = useLoad(() => albumTracks(album.id), "album tracks", [album.id]);
   const playback = usePlayback();
   const { play } = usePlayTracks();
+  const ids = data?.map((t) => t.id) ?? [];
+  const downloadStates = useDownloadStates(ids);
+  const offline = albumDownloadState(ids, downloadStates);
+
+  async function toggleDownload() {
+    try {
+      if (offline === "done") {
+        await removeDownloads(ids);
+        playback.showNotice({ kind: "info", text: "Download removed" });
+      } else if (offline === "active") {
+        // Only what hasn't finished: the songs already downloaded stay.
+        await removeDownloads(unfinishedIds(ids, downloadStates));
+        playback.showNotice({ kind: "info", text: "Download cancelled" });
+      } else {
+        const n = await addDownloads(ids);
+        playback.showNotice({ kind: "info", text: `Downloading ${n} ${n === 1 ? "song" : "songs"}` });
+      }
+    } catch (e) {
+      console.error(`changing the download of "${album.title}" failed`, e);
+      playback.showNotice({ kind: "error", text: `Changing the download failed: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
 
   return (
     <section>
@@ -336,6 +383,14 @@ export function AlbumView({ album }: { album: Album }) {
             </button>
             <button className="secondary" onClick={() => void playback.playNext(data.map((t) => t.id))}>
               Play next
+            </button>
+            <button
+              className={offline === "done" ? "icon secondary on" : "icon secondary"}
+              aria-label={offline === "done" ? "Remove download" : offline === "active" ? "Cancel download" : "Download album"}
+              aria-pressed={offline === "done"}
+              onClick={() => void toggleDownload()}
+            >
+              <DownloadIcon size={20} />
             </button>
             <button className="play-round" aria-label="Play album" onClick={() => void play(data, 0)}>
               <PlayIcon size={22} />

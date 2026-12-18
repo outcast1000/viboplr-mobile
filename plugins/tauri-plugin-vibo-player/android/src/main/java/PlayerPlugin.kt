@@ -2,6 +2,9 @@ package com.alex.viboplr.player
 
 import android.app.Activity
 import android.content.ComponentName
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -560,6 +563,39 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         resumed = false
         super.onPause()
     }
+
+    /** Whether the phone is online, and on a metered network (mobile data)
+     *  or not (Wi-Fi): downloads run on Wi-Fi only unless the user allows
+     *  mobile data. A network Android calls temporarily unmetered counts as
+     *  unmetered. Behind a VPN (often how a home server is reached), the VPN
+     *  itself usually reports metered, so the networks under it decide. */
+    @Command
+    fun getNetwork(invoke: Invoke) {
+        val o = JSObject()
+        val cm = activity.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.let { m -> m.activeNetwork?.let { m.getNetworkCapabilities(it) } }
+        val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val unmetered = when {
+            caps == null || cm == null -> false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> {
+                // The physical networks under it: Android carries the VPN
+                // over Wi-Fi whenever Wi-Fi is up, even with mobile data on.
+                @Suppress("DEPRECATION")
+                val under = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }
+                    .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+                under.any { isUnmetered(it) }
+            }
+            else -> isUnmetered(caps)
+        }
+        o.put("connected", connected)
+        o.put("metered", connected && !unmetered)
+        invoke.resolve(o)
+    }
+
+    private fun isUnmetered(caps: NetworkCapabilities): Boolean =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
 
     @Command
     fun getState(invoke: Invoke) {

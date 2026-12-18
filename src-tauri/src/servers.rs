@@ -241,13 +241,15 @@ pub fn resync_server<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, 
 
 /// Remove a server and everything synced from it.
 #[tauri::command]
-pub async fn remove_server(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
+pub async fn remove_server<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
     if is_syncing(collection_id) {
         return Err("This server is syncing. Try again when the sync finishes".into());
     }
     let db = state.db.clone();
     crate::commands::run_blocking(move || {
         db.remove_collection(collection_id).map_err(|e| e.to_string())?;
+        // Its offline copies go with it.
+        crate::downloads::forget_collection(&app, collection_id);
         db.rebuild_fts().map_err(|e| e.to_string())?;
         db.recompute_counts().map_err(|e| e.to_string())
     })
@@ -533,6 +535,8 @@ pub async fn update_server_connection<R: Runtime>(
         if old_prefix != new_prefix {
             let moved = db.rewrite_playlist_source_prefix(&old_prefix, &new_prefix).map_err(|e| e.to_string())?;
             log::info!("server {collection_id} moved {old_prefix} -> {new_prefix} ({moved} playlist entries)");
+            // Its tracks' URIs carry the address: the downloads follow them.
+            crate::downloads::rehost(&app, collection_id, &old_prefix, &new_prefix);
         }
         db.get_collection_by_id(collection_id).map_err(|e| e.to_string())
     })
