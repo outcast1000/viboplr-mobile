@@ -39,6 +39,13 @@ export const DENIED_CONTRIBUTES: readonly string[] = [
 ];
 
 /**
+ * The only names `env.get` answers, as on the desktop: the Last.fm plugin's
+ * key and secret, compiled into the app at build time (plugins.rs
+ * `PLUGIN_ENV_NAMES`). Not the phone's environment; every other name is denied.
+ */
+export const PLUGIN_ENV_NAMES: readonly string[] = ["LASTFM_API_KEY", "LASTFM_API_SECRET"];
+
+/**
  * Permissions denied on mobile, in the desktop's vocabulary
  * (src/pluginWorker/permissions.ts). `lyrics:write` stays allowed: lyrics go
  * to Vibo's own store.
@@ -47,7 +54,7 @@ export function isDeniedPermission(perm: string): boolean {
   return (
     perm === "programs:run" ||
     perm.startsWith("exec:") ||
-    perm.startsWith("env:") ||
+    (perm.startsWith("env:") && !PLUGIN_ENV_NAMES.includes(perm.slice("env:".length))) ||
     perm === "files:read" ||
     perm === "files:trash" ||
     perm === "lyrics:files" ||
@@ -84,7 +91,6 @@ const DENIED_PATHS: readonly string[] = [
   "system.programs.",
   "system.getDependency",
   "system.onDependencyInstalled",
-  "env.",
   // Hidden browser windows.
   "network.openBrowseWindow",
   // Sharing waveforms: the phone computes none (design doc, Community plugin).
@@ -94,6 +100,16 @@ const DENIED_PATHS: readonly string[] = [
   "contextImages.",
   "assistant.",
 ];
+
+/**
+ * Long-press items of bundled plugins that can only change the queue
+ * (`playback:control`, denied): left off the menu rather than offered and
+ * failing. Plugin id → item ids.
+ */
+const DENIED_MENU_ITEMS: Readonly<Record<string, readonly string[]>> = {
+  // Last.fm: both play tracks through playback.playTracks / playWithBackfill.
+  lastfm: ["play-full-album", "lastfm-radio"],
+};
 
 export function isDeniedPath(path: string): boolean {
   return DENIED_PATHS.some((d) => (d.endsWith(".") ? path.startsWith(d) : path === d));
@@ -125,6 +141,15 @@ export function forMobile(manifest: PluginManifest): MobileManifest {
   const contributes = { ...(manifest.contributes ?? {}) };
   const deniedContributes = Object.keys(contributes).filter((k) => DENIED_CONTRIBUTES.includes(k));
   for (const k of deniedContributes) delete contributes[k];
+  const deniedItems = DENIED_MENU_ITEMS[manifest.id] ?? [];
+  if (deniedItems.length > 0 && Array.isArray(contributes.contextMenuItems)) {
+    const kept = (contributes.contextMenuItems as { id?: string }[]).filter((item) => !deniedItems.includes(item.id ?? ""));
+    if (kept.length > 0) contributes.contextMenuItems = kept;
+    else {
+      delete contributes.contextMenuItems;
+      deniedContributes.push("contextMenuItems");
+    }
+  }
   const deniedPermissions = (manifest.permissions ?? []).filter(isDeniedPermission);
   return {
     manifest: { ...manifest, contributes },

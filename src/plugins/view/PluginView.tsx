@@ -2,7 +2,8 @@
 // (the Community tab) and a plugin's settings panel. Mobile's own, after the
 // desktop's components/PluginViewRenderer.tsx and pluginViews/pluginViews.tsx,
 // for the element kinds the plugins mobile runs use: text, button, layout,
-// section, settings-row, toggle, select, confirm and track-row-list (rows act
+// section, settings-row, toggle, select, confirm, toolbar, progress-bar and
+// track-row-list (rows act
 // through the native bottom sheet, never a menu drawn here). Any other kind is
 // drawn as a visible "not on mobile yet" line naming it, never dropped.
 
@@ -26,6 +27,8 @@ export const MOBILE_VIEW_KINDS: ReadonlySet<string> = new Set([
   "track-row-list",
   "spacer",
   "loading",
+  "toolbar",
+  "progress-bar",
 ]);
 
 export function PluginView({ node, onAction }: { node: PluginViewData; onAction: OnViewAction }) {
@@ -117,6 +120,36 @@ function ViewNode({ node, onAction }: { node: PluginViewData; onAction: OnViewAc
       return <PluginConfirm node={node} onAction={onAction} />;
     case "track-row-list":
       return <TrackRowList node={node} onAction={onAction} />;
+    case "toolbar":
+      // Desktop PluginViewRenderer.tsx "toolbar": a title, buttons, a status line.
+      return (
+        <div className="pv-toolbar">
+          {node.title && <h3 className="pv-section-title">{node.title}</h3>}
+          <div className="pv-layout pv-horizontal">
+            {node.buttons.map((b, i) => (
+              <button
+                key={i}
+                className={b.variant === "accent" ? "small-btn" : "secondary small-btn"}
+                disabled={b.disabled}
+                onClick={() => onAction(b.action, b.data)}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+          {node.status && <p className={node.statusVariant === "error" ? "hint warn" : "hint"}>{node.status}</p>}
+        </div>
+      );
+    case "progress-bar": {
+      // Desktop PluginProgressBar: value of max, with an optional label.
+      const pct = node.max > 0 ? Math.min(100, Math.max(0, (node.value / node.max) * 100)) : 0;
+      return (
+        <div className="pv-progress">
+          <progress value={pct} max={100} aria-label={node.label ?? "Progress"} />
+          {node.label && <span className="hint">{node.label}</span>}
+        </div>
+      );
+    }
     default:
       return <p className="hint warn">Not shown on mobile yet: a “{node.type}” element.</p>;
   }

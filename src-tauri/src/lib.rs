@@ -171,6 +171,7 @@ pub fn run() {
             plugins::plugin_storage_delete,
             plugins::plugin_fetch,
             plugins::plugin_fetch_cancel,
+            plugins::plugin_getenv,
             servers::update_server,
             servers::update_server_connection,
             servers::test_server_connection,

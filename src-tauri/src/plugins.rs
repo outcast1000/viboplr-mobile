@@ -28,7 +28,8 @@ struct Bundled {
 
 /// The plugins in the app (see UPSTREAM.md for their versions): Community,
 /// pre-installed (design doc), from its release files; and the desktop's
-/// built-in Artwork plugin, the artist photos and album covers.
+/// built-in Artwork (artist photos and album covers), Lyrics (LRCLIB and
+/// Lyrics.ovh) and Last.fm plugins.
 const BUNDLED: &[Bundled] = &[
     Bundled {
         id: "community",
@@ -39,6 +40,16 @@ const BUNDLED: &[Bundled] = &[
         id: "artwork",
         manifest: include_str!("../bundled-plugins/artwork/manifest.json"),
         code: include_str!("../bundled-plugins/artwork/index.js"),
+    },
+    Bundled {
+        id: "lyrics",
+        manifest: include_str!("../bundled-plugins/lyrics/manifest.json"),
+        code: include_str!("../bundled-plugins/lyrics/index.js"),
+    },
+    Bundled {
+        id: "lastfm",
+        manifest: include_str!("../bundled-plugins/lastfm/manifest.json"),
+        code: include_str!("../bundled-plugins/lastfm/index.js"),
     },
 ];
 
@@ -128,6 +139,46 @@ pub async fn plugin_storage_set(state: State<'_, AppState>, plugin_id: String, k
 pub async fn plugin_storage_delete(state: State<'_, AppState>, plugin_id: String, key: String) -> Result<(), String> {
     let db = state.db.clone();
     crate::commands::run_blocking(move || db.plugin_storage_delete(&plugin_id, &key)).await
+}
+
+// --- Copied from ViboPLR src-tauri/src/commands/plugins.rs @ 848276f9 (plugin_getenv); trimmed for mobile. ---
+
+/// The only names `env.get` answers: the Last.fm plugin's key and secret,
+/// compiled in at build time (CI secrets), as on the desktop. Not the phone's
+/// environment: every other name stays denied (`src/plugins/mobileRules.ts`).
+pub const PLUGIN_ENV_NAMES: [&str; 2] = ["LASTFM_API_KEY", "LASTFM_API_SECRET"];
+
+const LASTFM_API_KEY: Option<&str> = option_env!("LASTFM_API_KEY");
+const LASTFM_API_SECRET: Option<&str> = option_env!("LASTFM_API_SECRET");
+
+/// One of `PLUGIN_ENV_NAMES`, or `None` when this build has no value for it.
+#[tauri::command]
+pub fn plugin_getenv(key: String) -> Result<Option<String>, String> {
+    let value = match key.as_str() {
+        "LASTFM_API_KEY" => LASTFM_API_KEY,
+        "LASTFM_API_SECRET" => LASTFM_API_SECRET,
+        _ => {
+            log::error!("plugin_getenv: {key} is not one of the names plugins may read");
+            return Err(format!("UNSUPPORTED_ON_MOBILE: env:{key} — not available on mobile"));
+        }
+    };
+    Ok(value.filter(|v| !v.is_empty()).map(str::to_string))
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_two_lastfm_names_are_served() {
+        for name in PLUGIN_ENV_NAMES {
+            assert!(plugin_getenv(name.to_string()).is_ok(), "{name}");
+        }
+        for name in ["HOME", "PATH", "AWS_SECRET_ACCESS_KEY", "lastfm_api_key"] {
+            let err = plugin_getenv(name.to_string()).unwrap_err();
+            assert!(err.starts_with("UNSUPPORTED_ON_MOBILE"), "{name}: {err}");
+        }
+    }
 }
 
 // --- Copied from ViboPLR src-tauri/src/commands/plugins.rs @ b0749ef0 (plugin_fetch). ---

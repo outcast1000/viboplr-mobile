@@ -1200,6 +1200,21 @@ button.watch {
   border-radius: 14px;
   background: var(--surface);
 }
+.pv-toolbar {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0;
+}
+.pv-progress {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+}
+.pv-progress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
 .pv-row {
   display: flex;
   align-items: center;

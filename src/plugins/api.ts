@@ -20,7 +20,7 @@ import { announceLyrics } from "../utils/lyricsEvents";
 import { announceCueSheet } from "../utils/cueEvents";
 import { saveCueSheet } from "../cues/cueOps";
 import { handlerKey } from "../utils/providerKey";
-import { isDeniedPath, notYet, unsupported } from "./mobileRules";
+import { isDeniedPath, notYet, PLUGIN_ENV_NAMES, unsupported } from "./mobileRules";
 import { events, type PluginEventName } from "./events";
 import { invokeInfoFetch, pluginNames } from "./information";
 import { getUiContext } from "./uiContextStore";
@@ -115,6 +115,14 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     },
     "storage.delete": async (key: unknown) => {
       await invoke("plugin_storage_delete", { pluginId, key });
+    },
+
+    // Desktop usePlugins.ts → env.get: two build-time names only (plugins.rs
+    // plugin_getenv). The bridge has already checked the plugin's `env:<NAME>`.
+    "env.get": async (name: unknown) => {
+      if (typeof name !== "string" || !PLUGIN_ENV_NAMES.includes(name)) throw unsupported(`env.get("${String(name)}")`);
+      // null when this build has no value, as on the desktop.
+      return invoke<string | null>("plugin_getenv", { key: name });
     },
 
     // Desktop usePlugins.ts → network.fetch (no `insecure` on mobile).

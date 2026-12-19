@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "the-key") }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 import { PERMISSION_TABLE } from "../pluginWorker/permissions";
@@ -31,7 +32,7 @@ describe("mobile plugin rules", () => {
 
   it("denies the owner's list loudly, naming what was denied", async () => {
     const tree = api();
-    for (const path of ["playback.playTrack", "downloads.onResolveByUri", "system.programs.run", "env.get", "assistant.registerTool", "network.openBrowseWindow", "collections.trashPath", "search.registerProvider"]) {
+    for (const path of ["playback.playTrack", "downloads.onResolveByUri", "system.programs.run", "assistant.registerTool", "network.openBrowseWindow", "collections.trashPath", "search.registerProvider"]) {
       await expect(at(tree, path)()).rejects.toMatchObject({ code: UNSUPPORTED_ON_MOBILE, message: expect.stringContaining(path) });
     }
   });
@@ -69,5 +70,46 @@ describe("mobile plugin rules", () => {
 
   it("a plugin with nothing left is desktop only", () => {
     expect(forMobile({ id: "y", contributes: { streamResolvers: [] } }).desktopOnly).toBe(true);
+  });
+
+  it("env.get answers the two Last.fm names only", async () => {
+    const tree = api();
+    await expect(at(tree, "env.get")("LASTFM_API_KEY")).resolves.toBe("the-key");
+    await expect(at(tree, "env.get")("LASTFM_API_SECRET")).resolves.toBe("the-key");
+    await expect(at(tree, "env.get")("HOME")).rejects.toMatchObject({ code: UNSUPPORTED_ON_MOBILE, message: expect.stringContaining("HOME") });
+    expect(isDeniedPermission("env:LASTFM_API_KEY")).toBe(false);
+    expect(isDeniedPermission("env:LASTFM_API_SECRET")).toBe(false);
+    expect(isDeniedPermission("env:PATH")).toBe(true);
+  });
+
+  it("leaves Last.fm's queue-only long-press items off the menu", () => {
+    const m = forMobile({
+      id: "lastfm",
+      contributes: { contextMenuItems: [{ id: "play-full-album" }, { id: "lastfm-radio" }, { id: "other" }] },
+    });
+    expect(m.manifest.contributes?.contextMenuItems).toEqual([{ id: "other" }]);
+    const none = forMobile({ id: "lastfm", contributes: { contextMenuItems: [{ id: "lastfm-radio" }], informationTypes: [] } });
+    expect(none.manifest.contributes?.contextMenuItems).toBeUndefined();
+    expect(none.deniedContributes).toEqual(["contextMenuItems"]);
+  });
+});
+
+describe("the bundled plugins on mobile", () => {
+  const bundled = (id: string) =>
+    JSON.parse(readFileSync(new URL(`../../src-tauri/bundled-plugins/${id}/manifest.json`, import.meta.url), "utf8"));
+
+  it("Lyrics needs nothing mobile denies", () => {
+    const m = forMobile(bundled("lyrics"));
+    expect(m.deniedPermissions).toEqual([]);
+    expect(m.deniedContributes).toEqual(["assistant"]);
+    expect(m.manifest.contributes?.informationTypes).toHaveLength(2);
+  });
+
+  it("Last.fm keeps its information, scrobbling and settings; loses only queue control, search and the assistant", () => {
+    const m = forMobile(bundled("lastfm"));
+    expect(m.deniedPermissions).toEqual(["playback:control"]);
+    expect([...m.deniedContributes].sort()).toEqual(["assistant", "autoContinue", "contextMenuItems", "searchProviders"]);
+    expect(Object.keys(m.manifest.contributes ?? {})).toEqual(expect.arrayContaining(["informationTypes", "eventHooks", "settingsPanel"]));
+    expect(m.desktopOnly).toBe(false);
   });
 });
