@@ -13,11 +13,12 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.1.2";
+var VERSION = "0.1.3";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
 var MAX_RECENT = 12;
+var MAX_OFFERED = 100;
 var MAX_HEARD = 500;
 var HEARD_SHOWN = 200;
 // The directory caches its own answers for 10 minutes: asking sooner gets
@@ -218,7 +219,15 @@ function hostName(url) {
 function addHeard(list, entry) {
   var last = list[0];
   if (last && last.title === entry.title && last.artist === entry.artist && last.station === entry.station) return list;
-  return [entry].concat(list).slice(0, MAX_HEARD);
+  // The time is also the row's id: two songs never share one.
+  var at = last && last.at >= entry.at ? last.at + 1 : entry.at;
+  return [withFields(entry, { at: at })].concat(list).slice(0, MAX_HEARD);
+}
+
+/** When a song was heard: Vibo Mobile hands over the songs of a screen-off
+ *  hour together, each with its own time in `at`. */
+function heardAt(change, now) {
+  return typeof change.at === "number" && change.at > 0 && change.at <= now ? change.at : now;
 }
 
 function pad(n) {
@@ -244,6 +253,9 @@ var unsubs = [];
 var server = DEFAULT_SERVER;
 var favorites = [];
 var recents = [];
+// What the last searches from outside the view answered (Home, Cmd/Ctrl+K), so
+// the host can ask to play one of them.
+var offered = [];
 var heard = [];
 var countries = [];
 var tab = "stations";
@@ -356,6 +368,17 @@ function isFavorite(station) {
 
 function findStation(id) {
   return favorites.concat(recents, results.stations).filter(function (s) { return s.id === id; })[0] || null;
+}
+
+/** The station the host's own list asks to play: `url`, and `name` / `image` in
+ *  case it isn't known here any more (the plugin restarted since). */
+function stationByUrl(data) {
+  var url = trim(data && data.url);
+  if (!isHttp(url)) return null;
+  return favorites.concat(recents, results.stations, offered).filter(function (s) { return s.url === url; })[0] || {
+    id: url, uuid: null, name: trim(data.name) || url, url: url, image: isHttp(trim(data.image)) ? trim(data.image) : null,
+    country: null, tags: [], codec: null, bitrate: null
+  };
 }
 
 function play(station) {
@@ -648,7 +671,7 @@ function onStreamTitle(change) {
     title: change.song.title,
     artist: change.song.artistName,
     station: change.station.title,
-    at: Date.now()
+    at: heardAt(change, Date.now())
   });
   if (next === heard) return;
   heard = next;
@@ -680,7 +703,10 @@ function registerActions() {
   on("set-order", function (d) { filters.order = trim(d && d.value) || "clickcount"; search(false); });
   on("retry", function () { search(results.stations.length > 0); loadCountries(); });
   on("more", function () { if (!results.loading) search(true); });
-  on("play-station", withStation(play));
+  on("play-station", function (d) {
+    var station = findStation(rowIds(d)[0]) || stationByUrl(d);
+    if (station) play(station);
+  });
   on("favorite", withStation(function (s) { setFavorite(s, true); }));
   on("unfavorite", withStation(function (s) { setFavorite(s, false); }));
   // Typing must not re-render: the host's input owns the text meanwhile.
@@ -735,6 +761,7 @@ async function activate(hostApi) {
     try {
       var found = toStations(await directory(searchPath({ query: trim(query), order: "clickcount" }, 0, Math.max(limit || 10, 10))));
       if (!found.length) return { status: "empty" };
+      offered = dedupe(found.concat(offered)).slice(0, MAX_OFFERED);
       return {
         status: "ok",
         tracks: found.slice(0, limit || 10).map(function (s) {

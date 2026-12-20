@@ -55,8 +55,6 @@ async function deliverNow(heard: HeardTitle[]) {
       at: h.at,
     });
     localStorage.setItem(HEARD_KEY, String(h.at));
-    // Live Radio names its rows by the millisecond it was told.
-    await new Promise((r) => setTimeout(r, 2));
   }
 }
 

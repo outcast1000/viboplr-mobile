@@ -21,8 +21,6 @@ const SEARCH_DEBOUNCE_MS = 500;
 
 interface StationRow extends Station {
   detail: string;
-  /** The plugin's own id, on its Home shelf. */
-  id?: string;
 }
 
 /** A plugin's answer (`HomeShelfResult`, `PluginSearchResult`) as stations. Pure — tested. */
@@ -31,12 +29,24 @@ export function stationRows(answer: unknown): StationRow[] {
   if (a.status === "error") throw new Error(a.message || "the station list failed");
   if (a.status !== "ok") return [];
   const rows = a.items
-    ? (a.items as { id?: string; subtitle?: string; tracks?: unknown[] }[]).map((i) => ({ track: i.tracks?.[0], detail: i.subtitle, id: i.id }))
-    : (a.tracks ?? []).map((t) => ({ track: t, detail: (t as { snippet?: string }).snippet, id: undefined }));
-  return rows.flatMap(({ track, detail, id }) => {
+    ? (a.items as { subtitle?: string; tracks?: unknown[] }[]).map((i) => ({ track: i.tracks?.[0], detail: i.subtitle }))
+    : (a.tracks ?? []).map((t) => ({ track: t, detail: (t as { snippet?: string }).snippet }));
+  return rows.flatMap(({ track, detail }) => {
     const s = toStation(track);
-    return s ? [{ ...s, detail: detail ?? "", id }] : [];
+    return s ? [{ ...s, detail: detail ?? "" }] : [];
   });
+}
+
+/** Plays a station through the plugin, which keeps it in "Recently played" and
+ *  reports the play to the station directory. */
+function usePlayStation() {
+  const { showNotice } = usePlayback();
+  return (s: StationRow) => {
+    events.runAction(PLUGIN, "play-station", { url: s.url, name: s.title, image: s.imageUrl }).catch((e) => {
+      console.error(`playing the station "${s.title}" failed`, e);
+      showNotice({ kind: "error", text: `Couldn't play ${s.title}: ${e instanceof Error ? e.message : String(e)}` });
+    });
+  };
 }
 
 type Load = { rows: StationRow[]; favorites: boolean; error: string | null } | null;
@@ -45,7 +55,7 @@ type Load = { rows: StationRow[]; favorites: boolean; error: string | null } | n
  *  the directory's most played, so there is something to play right away. */
 export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   const nav = useNav();
-  const playback = usePlayback();
+  const play = usePlayStation();
   const [load, setLoad] = useState<Load>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -67,16 +77,6 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
       live = false;
     };
   }, [popular, attempt]);
-
-  // A favorite plays through the plugin, which reports the play to the station
-  // directory. It can't be told of any other station yet (UPSTREAM.md).
-  const play = (s: StationRow) => {
-    if (!load?.favorites || !s.id) return void playback.playStations([s], 0);
-    events.runAction(PLUGIN, "play-station", { itemId: s.id }).catch((e) => {
-      console.error(`playing the station "${s.title}" failed`, e);
-      playback.showNotice({ kind: "error", text: `Couldn't play ${s.title}: ${e instanceof Error ? e.message : String(e)}` });
-    });
-  };
 
   if (load && !load.error && load.rows.length === 0) {
     return (
@@ -129,7 +129,7 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
 /** Search: stations by name, under what the library has. */
 export function StationResults({ query }: { query: string }) {
   const nav = useNav();
-  const playback = usePlayback();
+  const play = usePlayStation();
   const [rows, setRows] = useState<StationRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -165,7 +165,7 @@ export function StationResults({ query }: { query: string }) {
       <ul className="list">
         {rows.map((s) => (
           <li key={s.url}>
-            <button className="item" onClick={() => void playback.playStations([s], 0)}>
+            <button className="item" onClick={() => play(s)}>
               <StationArt src={s.imageUrl} className="item-art" />
               <span className="item-text">
                 <span className="item-title">{s.title}</span>
