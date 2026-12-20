@@ -25,12 +25,19 @@ pub struct HomeMix {
     pub tracks: Vec<Track>,
 }
 
-#[derive(Debug, Serialize)]
+/// The desktop's six "Your lists" (`useHome.ts` `YOUR_LISTS`), in shelf order.
+/// Each list fails apart, as on the desktop: an unreadable one is named in
+/// `failed` (and logged) and comes back empty; only all six failing is an error.
+#[derive(Debug, Default, Serialize)]
 pub struct YourLists {
     pub latest_additions: Vec<Track>,
+    pub most_played_30d: Vec<Track>,
     pub most_played: Vec<Track>,
-    pub liked: Vec<Track>,
+    pub recently_liked: Vec<Track>,
+    pub random_liked: Vec<Track>,
     pub never_played: Vec<Track>,
+    /// The names of the lists that couldn't be read.
+    pub failed: Vec<String>,
 }
 
 /// "Latest additions" holds only tracks added in this window (the desktop's
@@ -93,43 +100,78 @@ pub async fn pick_forgotten_mixes(state: State<'_, AppState>, max_mixes: usize, 
     crate::commands::run_blocking(move || db.pick_forgotten_mixes(max_mixes, mix_size).map_err(|e| err("pick_forgotten_mixes", e))).await
 }
 
-/// The four "Your lists", each up to `size` tracks.
+/// One list of Your lists, or its name in `failed` when it can't be read.
+fn one_list(failed: &mut Vec<String>, name: &str, read: impl FnOnce() -> Result<Vec<Track>, String>) -> Vec<Track> {
+    match read() {
+        Ok(tracks) => tracks,
+        Err(e) => {
+            log::error!("your_lists: {name}: {e}");
+            failed.push(name.to_string());
+            Vec::new()
+        }
+    }
+}
+
+/// The six "Your lists", each up to `size` tracks.
 #[tauri::command]
 pub async fn your_lists(state: State<'_, AppState>, size: u32) -> Result<YourLists, String> {
     let db = state.db.clone();
     crate::commands::run_blocking(move || {
         let now = now_secs();
-        let newest = db
-            .search_entity(
-                "",
-                "tracks",
-                &TrackQuery {
-                    sort_chain: Some(vec![SortKey { field: "added".into(), dir: "desc".into() }]),
-                    limit: Some(size as i64),
-                    ..Default::default()
-                },
-            )
-            .map_err(|e| err("latest additions", e))?
-            .tracks
-            .unwrap_or_default();
-        let most: Vec<i64> = db
-            .get_history_most_played_since(now - MOST_PLAYED_WINDOW_SECS, size as i64, 2)
-            .map_err(|e| err("most played", e))?
-            .into_iter()
-            .filter_map(|r| r.display_track_id)
-            .collect();
-        let liked: Vec<i64> = db
-            .pick_liked_entities("track", "recent", size)
-            .map_err(|e| err("liked", e))?
-            .into_iter()
-            .filter_map(|r| r.track_id)
-            .collect();
-        Ok(YourLists {
-            latest_additions: recent_additions(newest, now - LATEST_ADDITIONS_WINDOW_SECS),
-            most_played: tracks_in_order(&db, &most).map_err(|e| err("most played tracks", e))?,
-            liked: tracks_in_order(&db, &liked).map_err(|e| err("liked tracks", e))?,
-            never_played: db.pick_never_played_tracks(size).map_err(|e| err("never played", e))?,
-        })
+        let mut failed = Vec::new();
+        let latest_additions = one_list(&mut failed, "Latest additions", || {
+            let newest = db
+                .search_entity(
+                    "",
+                    "tracks",
+                    &TrackQuery {
+                        sort_chain: Some(vec![SortKey { field: "added".into(), dir: "desc".into() }]),
+                        limit: Some(size as i64),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| err("latest additions", e))?
+                .tracks
+                .unwrap_or_default();
+            Ok(recent_additions(newest, now - LATEST_ADDITIONS_WINDOW_SECS))
+        });
+        let most_played_30d = one_list(&mut failed, "Most played · 30 days", || {
+            let ids: Vec<i64> = db
+                .get_history_most_played_since(now - MOST_PLAYED_WINDOW_SECS, size as i64, 2)
+                .map_err(|e| err("most played (30 days)", e))?
+                .into_iter()
+                .filter_map(|r| r.display_track_id)
+                .collect();
+            tracks_in_order(&db, &ids).map_err(|e| err("most played tracks (30 days)", e))
+        });
+        let most_played = one_list(&mut failed, "Most played · all time", || {
+            let ids: Vec<i64> = db
+                .get_history_most_played(size as i64)
+                .map_err(|e| err("most played (all time)", e))?
+                .into_iter()
+                .filter_map(|r| r.display_track_id)
+                .collect();
+            tracks_in_order(&db, &ids).map_err(|e| err("most played tracks (all time)", e))
+        });
+        let mut liked = |order: &str, what: &str| -> Result<Vec<Track>, String> {
+            let ids: Vec<i64> = db
+                .pick_liked_entities("track", order, size)
+                .map_err(|e| err(what, e))?
+                .into_iter()
+                .filter_map(|r| r.track_id)
+                .collect();
+            tracks_in_order(&db, &ids).map_err(|e| err(what, e))
+        };
+        // "random" is reshuffled at every call, as on the desktop.
+        let recently_liked = one_list(&mut failed, "Recently liked", || liked("recent", "recently liked"));
+        let random_liked = one_list(&mut failed, "Random liked", || liked("random", "random liked"));
+        let never_played = one_list(&mut failed, "Never played", || {
+            db.pick_never_played_tracks(size).map_err(|e| err("never played", e))
+        });
+        if failed.len() == 6 {
+            return Err(format!("none of your lists could be read ({})", failed.join(", ")));
+        }
+        Ok(YourLists { latest_additions, most_played_30d, most_played, recently_liked, random_liked, never_played, failed })
     })
     .await
 }
@@ -137,6 +179,15 @@ pub async fn your_lists(state: State<'_, AppState>, size: u32) -> Result<YourLis
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_that_fails_is_named_and_the_others_stand() {
+        let mut failed = Vec::new();
+        let broken = one_list(&mut failed, "Random liked", || Err("disk".into()));
+        let fine = one_list(&mut failed, "Never played", || Ok(Vec::new()));
+        assert!(broken.is_empty() && fine.is_empty());
+        assert_eq!(failed, vec!["Random liked".to_string()]);
+    }
 
     #[test]
     fn latest_additions_keep_only_the_window() {

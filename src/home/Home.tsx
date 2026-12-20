@@ -30,7 +30,7 @@ const COOLDOWN_KEY = "vibo.home.radioSeedCooldown";
 /** Home, the app's one root screen: search on top (with the library's
  *  totals), what another device left to continue, Radio, the library itself
  *  (browse, Liked songs, History), then the desktop's shelves in the desktop's
- *  order (Your lists, Made for you, Discover by decade, Forgotten favorites)
+ *  order (Made for you, Your lists, Discover by decade, Forgotten favorites)
  *  and Recently added. A shelf with nothing to show is left out; one that
  *  fails says so. */
 export function Home() {
@@ -76,8 +76,8 @@ export function Home() {
           <ContinueCard />
           <RadioShelf />
           <LibraryItems />
-          <ListsShelf lists={lists.data} error={lists.error} />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
+          <ListsShelf lists={lists.data} error={lists.error} />
           <MixShelf title="Discover by decade" mixes={mixes.data ? decades(mixes.data) : null} error={mixes.error} />
           <MixShelf
             title="Forgotten favorites"
@@ -110,17 +110,30 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
     );
   }
   if (!lists) return null;
-  const tiles: { key: string; title: string; sub: string; tracks: Track[]; icon: ReactNode; color: string }[] = [
-    { key: "latest", title: "Latest additions", sub: "New in 30 days", tracks: lists.latest_additions, icon: <SearchIcon size={40} />, color: "#2e5c4a" },
-    { key: "most", title: "Most played", sub: "Top this month", tracks: lists.most_played, icon: <HistoryIcon size={40} />, color: "#5c4a2e" },
-    { key: "liked", title: "Liked songs", sub: "Songs you liked", tracks: lists.liked, icon: <HeartIcon filled size={40} />, color: "#5a3a1a" },
-    { key: "never", title: "Never played", sub: "Not played yet", tracks: lists.never_played, icon: <PersonIcon size={40} />, color: "#3f3f5e" },
+  // The desktop's cards (useHome.ts YOUR_LISTS), named as there; the subtitle
+  // is the track count, as on the desktop.
+  const tiles: { key: string; title: string; tracks: Track[]; icon: ReactNode; color: string }[] = [
+    { key: "latest", title: "Latest additions", tracks: lists.latest_additions, icon: <SearchIcon size={40} />, color: "#2e5c4a" },
+    { key: "most30", title: "Most played · 30 days", tracks: lists.most_played_30d, icon: <HistoryIcon size={40} />, color: "#5c4a2e" },
+    { key: "most", title: "Most played · all time", tracks: lists.most_played, icon: <HistoryIcon size={40} />, color: "#4a2e5c" },
+    { key: "recentLiked", title: "Recently liked", tracks: lists.recently_liked, icon: <HeartIcon filled size={40} />, color: "#5a3a1a" },
+    { key: "randomLiked", title: "Random liked", tracks: lists.random_liked, icon: <HeartIcon size={40} />, color: "#5c2e3f" },
+    { key: "never", title: "Never played", tracks: lists.never_played, icon: <PersonIcon size={40} />, color: "#3f3f5e" },
   ];
   const shown = tiles.filter((t) => t.tracks.length > 0);
-  if (shown.length === 0) return null;
+  const failed = lists.failed.length > 0 && <p className="error pad">Couldn't load {lists.failed.join(", ")}.</p>;
+  if (shown.length === 0) {
+    return failed ? (
+      <>
+        <h2 className="section-title">Your lists</h2>
+        {failed}
+      </>
+    ) : null;
+  }
   return (
     <>
       <h2 className="section-title">Your lists</h2>
+      {failed}
       <div className="shelf">
         {shown.map((t) => (
           <button key={t.key} className="tile" onClick={() => void playback.play(t.tracks.map((x) => x.id), 0)}>
@@ -130,7 +143,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
               </span>
               <span className="mix-name">{t.title}</span>
             </span>
-            <span className="hint tile-sub">{t.sub}</span>
+            <span className="hint tile-sub">{trackCountLabel(t.tracks.length)}</span>
           </button>
         ))}
       </div>

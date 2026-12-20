@@ -14,11 +14,16 @@ export interface TrackMix {
   tracks: Track[];
 }
 
+/** The desktop's six Your lists (`home.rs`), in shelf order. */
 export interface YourLists {
   latest_additions: Track[];
+  most_played_30d: Track[];
   most_played: Track[];
-  liked: Track[];
+  recently_liked: Track[];
+  random_liked: Track[];
   never_played: Track[];
+  /** Names of the lists that couldn't be read (each fails apart). */
+  failed: string[];
 }
 
 export const homeMixes = () => invoke<HomeMix[]>("home_mixes");
