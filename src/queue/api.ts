@@ -4,6 +4,14 @@ import type { QueueMode, QueueView } from "./types";
 export const queueGet = () => invoke<QueueView>("queue_get");
 export const queuePlay = (trackIds: number[], startIndex: number, startMs?: number) =>
   invoke<{ view: QueueView; leftOut: number }>("queue_play", { trackIds, startIndex, startMs: startMs ?? null });
+/** A live station, as the core plays it (`queue.rs` `Station`). */
+export interface Station {
+  title: string;
+  url: string;
+  imageUrl: string | null;
+}
+export const queuePlayStations = (stations: Station[], startIndex: number) =>
+  invoke<QueueView>("queue_play_stations", { stations, startIndex });
 export const queueInsert = (trackIds: number[], position?: number) =>
   invoke<QueueView>("queue_insert", { trackIds, position: position ?? null });
 export const queueRemove = (keys: string[]) => invoke<QueueView>("queue_remove", { keys });

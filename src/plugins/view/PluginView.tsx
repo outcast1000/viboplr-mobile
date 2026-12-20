@@ -2,13 +2,15 @@
 // (the Community tab) and a plugin's settings panel. Mobile's own, after the
 // desktop's components/PluginViewRenderer.tsx and pluginViews/pluginViews.tsx,
 // for the element kinds the plugins mobile runs use: text, button, layout,
-// section, settings-row, toggle, select, confirm, toolbar, progress-bar and
+// section, settings-row, toggle, select, confirm, toolbar, progress-bar, tabs,
+// search-input, text-input and
 // track-row-list (rows act
 // through the native bottom sheet, never a menu drawn here). Any other kind is
 // drawn as a visible "not on mobile yet" line naming it, never dropped.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { PluginViewData, TrackRowItem } from "../../types/plugin";
+import { StationArt } from "../../player/StationArt";
 import { longPress, showMenu } from "../../ui/menu";
 import { sanitizeHTML } from "./htmlSanitize";
 
@@ -29,6 +31,9 @@ export const MOBILE_VIEW_KINDS: ReadonlySet<string> = new Set([
   "loading",
   "toolbar",
   "progress-bar",
+  "tabs",
+  "search-input",
+  "text-input",
 ]);
 
 export function PluginView({ node, onAction }: { node: PluginViewData; onAction: OnViewAction }) {
@@ -150,6 +155,27 @@ function ViewNode({ node, onAction }: { node: PluginViewData; onAction: OnViewAc
         </div>
       );
     }
+    case "tabs":
+      return (
+        <div className="segmented pv-tabs" role="tablist">
+          {node.tabs.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={t.id === node.activeTab}
+              className={t.id === node.activeTab ? "seg on" : "seg"}
+              onClick={() => onAction(node.action, { tabId: t.id })}
+            >
+              {t.label}
+              {!!t.count && <span className="chip-count">{t.count}</span>}
+            </button>
+          ))}
+        </div>
+      );
+    case "search-input":
+      return <PluginSearchInput node={node} onAction={onAction} />;
+    case "text-input":
+      return <PluginTextInput node={node} onAction={onAction} />;
     default:
       return <p className="hint warn">Not shown on mobile yet: a “{node.type}” element.</p>;
   }
@@ -163,6 +189,64 @@ function PluginText({ content, className }: { content: string; className?: strin
     return <div className={cls} dangerouslySetInnerHTML={{ __html: sanitizeHTML(content) }} />;
   }
   return <div className={cls}>{content}</div>;
+}
+
+/** Text the user types: the field owns it, and takes the plugin's `value`
+ *  only when that changes (a form the plugin cleared). */
+function useFieldText(value: string | undefined) {
+  const [text, setText] = useState(value ?? "");
+  useEffect(() => setText(value ?? ""), [value]);
+  return [text, setText] as const;
+}
+
+function PluginSearchInput({ node, onAction }: { node: Extract<PluginViewData, { type: "search-input" }>; onAction: OnViewAction }) {
+  const [text, setText] = useFieldText(node.value);
+  return (
+    <form
+      className="pv-search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur();
+        onAction(node.action, { query: text });
+      }}
+    >
+      <input
+        type="search"
+        enterKeyHint="search"
+        value={text}
+        placeholder={node.placeholder}
+        aria-label={node.placeholder ?? "Search"}
+        onChange={(e) => {
+          setText(e.currentTarget.value);
+          if (!node.submitOnly) onAction(node.action, { query: e.currentTarget.value });
+        }}
+      />
+      {node.submitOnly && <button className="small-btn">{node.buttonLabel ?? "Search"}</button>}
+    </form>
+  );
+}
+
+/** Every change goes to `action`, Enter to `<action>:submit` (as on the desktop). */
+function PluginTextInput({ node, onAction }: { node: Extract<PluginViewData, { type: "text-input" }>; onAction: OnViewAction }) {
+  const [text, setText] = useFieldText(node.value);
+  const change = (value: string) => {
+    setText(value);
+    onAction(node.action, { value });
+  };
+  if (node.multiline && !node.password) {
+    return <textarea rows={node.rows ?? 4} value={text} placeholder={node.placeholder} aria-label={node.placeholder} onChange={(e) => change(e.currentTarget.value)} />;
+  }
+  return (
+    <input
+      type={node.password ? "password" : "text"}
+      autoCapitalize="off"
+      value={text}
+      placeholder={node.placeholder}
+      aria-label={node.placeholder}
+      onChange={(e) => change(e.currentTarget.value)}
+      onKeyDown={(e) => e.key === "Enter" && onAction(`${node.action}:submit`, { value: text })}
+    />
+  );
 }
 
 type ConfirmNode = Extract<PluginViewData, { type: "confirm" }>;
@@ -213,8 +297,9 @@ export function rowActions<T extends { id: string }>(declared: T[] | undefined, 
   return declared.filter((a) => want.has(a.id));
 }
 
-/** A plugin's rows. A tap opens the row when the list says so (its `action`),
- *  otherwise the row's actions in the native sheet; a long press always
+/** A plugin's rows. A station plays at a tap (a long press has the rest).
+ *  Otherwise a tap opens the row when the list says so (its `action`), or shows
+ *  the row's actions in the native sheet; a long press always
  *  offers the sheet. The payload is the desktop's for one row. */
 function TrackRowList({ node, onAction }: { node: RowListNode; onAction: OnViewAction }) {
   async function sheet(item: TrackRowItem) {
@@ -236,10 +321,14 @@ function TrackRowList({ node, onAction }: { node: RowListNode; onAction: OnViewA
         <li key={item.id}>
           <button
             className="pv-rowbtn"
-            onClick={() => (opens && item.action ? onAction(item.action, { itemId: item.id }) : void sheet(item))}
+            onClick={() => ((opens || item.isLive) && item.action ? onAction(item.action, { itemId: item.id }) : void sheet(item))}
             {...longPress(() => void sheet(item))}
           >
-            {item.imageUrl && /^https:\/\//i.test(item.imageUrl) && <img className="pv-row-art" src={item.imageUrl} alt="" loading="lazy" />}
+            {item.isLive ? (
+              <StationArt src={item.imageUrl} className="pv-row-art" />
+            ) : (
+              item.imageUrl && /^https:\/\//i.test(item.imageUrl) && <img className="pv-row-art" src={item.imageUrl} alt="" loading="lazy" />
+            )}
             <span className="pv-row-text">
               <span className="item-title">{item.title}</span>
               {(item.badge || item.subtitle) && (

@@ -42,6 +42,7 @@ export interface HostOptions {
   snapshot: () => HostSnapshot;
   notify: (message: string, kind: "info" | "error", action?: { label: string; run: () => void }) => void;
   navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
+  playTracks: (tracks: unknown, startIndex: unknown) => Promise<void>;
 }
 
 // The views plugins draw with `ui.setViewData` (a settings panel): the
@@ -137,6 +138,7 @@ async function start(p: ListedPlugin, opts: HostOptions): Promise<LoadedPlugin> 
         listPlugins: () =>
           loaded.map((l) => ({ id: l.id, name: l.name, version: l.version, enabled: l.status.state === "active" })),
         navigate: opts.navigate,
+        playTracks: opts.playTracks,
         setViewData: (viewId, data) => setView(p.id, viewId, data),
         runAction: (actionId) => {
           events.runAction(p.id, actionId, {}).catch((e) => {

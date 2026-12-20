@@ -8,12 +8,15 @@ import {
   queueMove,
   queuePlay,
   queuePlayAt,
+  queuePlayStations,
   queueRandomize,
   queueRemove,
   queueSetMode,
+  type Station,
 } from "../queue/api";
 import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueEntry, QueueView } from "../queue/types";
+import { onAir, type OnAir } from "../utils/liveStream";
 
 /** The playback service's state (`player-event` of type "state"). */
 export interface PlayerState {
@@ -33,11 +36,25 @@ export interface PlayerState {
   counted?: boolean;
   /** The item playing now is a video (shown full screen by the service). */
   video?: boolean;
+  /** The item is a live station; `streamTitle` is what it says is on the air. */
+  live?: boolean;
+  streamTitle?: string | null;
+  /** Only in `player_state`: the latest titles stations sent, oldest first. */
+  heard?: HeardTitle[];
   /** Wall-clock ms when the service read `positionMs`. */
   at: number;
 }
 
+/** A title a station sent (the service's `LiveNow`). */
+export interface HeardTitle {
+  at: number;
+  station: string;
+  title: string;
+}
+
 interface PlayerError {
+  /** A station the service gave up on; `message` is its name. */
+  live?: boolean;
   code: string;
   message: string;
   mediaId: string | null;
@@ -58,6 +75,8 @@ interface Playback {
   queue: QueueView;
   currentIndex: number;
   current: QueueEntry | null;
+  /** What to show and look up for `current`: the song a station is playing. */
+  onAir: OnAir | null;
   positionMs: number;
   durationMs: number;
   /** Shows Pause (playing or about to); false shows Play. */
@@ -69,6 +88,7 @@ interface Playback {
   showNotice: (n: Notice) => void;
   /** `startMs`: into the start track (continuing where another device paused). */
   play: (trackIds: number[], startIndex: number, startMs?: number) => Promise<void>;
+  playStations: (stations: Station[], startIndex: number) => Promise<void>;
   playNext: (trackIds: number[]) => Promise<void>;
   addToQueue: (trackIds: number[]) => Promise<void>;
   remove: (keys: string[]) => Promise<void>;
@@ -112,7 +132,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setState(e.payload);
       } else if (e.payload.type === "error") {
         console.error("playback error", e.payload);
-        setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
+        setNotice({
+          kind: "error",
+          text: e.payload.live
+            ? `Couldn't connect to ${e.payload.message || "the station"}. It may be off the air.`
+            : `Couldn't play a track (${e.payload.message}); skipped it.`,
+        });
       } else if (e.payload.type === "warning") {
         // It plays on, but not as it should (a video without its sound).
         console.error("playback warning", e.payload);
@@ -152,6 +177,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playingIntent = live && !!state && state.playWhenReady && state.status !== "ended";
   const loading = live && !!state && state.status === "buffering" && state.playWhenReady;
 
+  const streamTitle = live && state?.mediaId === current?.key ? (state?.streamTitle ?? null) : null;
+  const air = useMemo(() => (current ? onAir(current, streamTitle) : null), [current, streamTitle]);
+
   /** Runs an action; a failure becomes a visible notice (feedback rule). */
   const run = useCallback(async (what: string, f: () => Promise<unknown>) => {
     setNotice(null);
@@ -170,6 +198,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       queue,
       currentIndex,
       current,
+      onAir: air,
       positionMs: Math.min(positionMs, durationMs || positionMs),
       durationMs,
       playingIntent,
@@ -185,6 +214,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             setNotice({ kind: "info", text: `The queue holds ${r.view.entries.length} tracks; ${r.leftOut} were left out.` });
           }
         }),
+      playStations: (stations, start) => run("queue_play_stations", async () => apply(await queuePlayStations(stations, start))),
       playNext: (ids) =>
         run("queue_insert", async () => {
           apply(await queueInsert(ids, playNextPosition(currentIndex)));
@@ -206,7 +236,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }),
       control: (action, pos) => run(`player_control ${action}`, () => playerControl(action, pos)),
     };
-  }, [state, queue, currentIndex, current, positionMs, durationMs, playingIntent, loading, notice, run]);
+  }, [state, queue, currentIndex, current, air, positionMs, durationMs, playingIntent, loading, notice, run]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

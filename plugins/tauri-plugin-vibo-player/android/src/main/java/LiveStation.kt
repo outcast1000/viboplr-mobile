@@ -1,0 +1,263 @@
+package com.alex.viboplr.player
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
+
+/**
+ * Live stations (internet radio). A station is not a song: it has no length,
+ * it can't be seeked, and the end of its data means the connection dropped,
+ * not that it finished (desktop `src/utils/liveStream.ts`).
+ *
+ * The addresses in the queue, by media id, and how their connections fare.
+ */
+object LiveStations {
+    private val urls = ConcurrentHashMap<String, String>()
+    private val retries = ConcurrentHashMap<String, StationRetries>()
+
+    fun register(mediaId: String, url: String) {
+        urls[mediaId] = url
+        retries.putIfAbsent(url, StationRetries())
+    }
+
+    fun retainOnly(keep: Set<String>) {
+        urls.keys.retainAll(keep)
+        retries.keys.retainAll(urls.values.toSet())
+    }
+
+    fun isStation(uri: Uri): Boolean = retries.containsKey(uri.toString())
+
+    fun retriesOf(mediaId: String): StationRetries? = urls[mediaId]?.let { retries[it] }
+
+    fun retriesOf(uri: Uri): StationRetries? = retries[uri.toString()]
+
+    /** The mark travels in the item's metadata, so it survives the session. */
+    fun isLive(item: MediaItem?): Boolean = item?.mediaMetadata?.mediaType == MediaMetadata.MEDIA_TYPE_RADIO_STATION
+}
+
+/** When to try a station again. No Android dependency, so tests can drive it. */
+object ReconnectSchedule {
+    /** The desktop's schedule, its first step one second instead of none: a
+     *  server that takes connections and drops them mustn't be hammered. */
+    private val DROPPED = longArrayOf(1_000, 2_000, 5_000, 10_000, 20_000, 30_000)
+    /** Then every 30 s, about ten minutes in all: a phone is out of reach for
+     *  longer than a desktop (a tunnel, a lift). */
+    private const val DROPPED_ATTEMPTS = 24
+    /** A station that never made a sound is more likely dead than dropped. */
+    private val FIRST_CONNECT = longArrayOf(500, 2_000)
+
+    /** The wait before retry number [attempt] (from 1), or null to give up. */
+    fun delayMs(attempt: Int, hasPlayed: Boolean): Long? = when {
+        !hasPlayed -> FIRST_CONNECT.getOrNull(attempt - 1)
+        attempt > DROPPED_ATTEMPTS -> null
+        else -> DROPPED.getOrElse(attempt - 1) { DROPPED.last() }
+    }
+}
+
+/**
+ * One station's failures in a row. Media3's own count won't do: it starts over
+ * only after the delay for the next failure was asked for, so the first drop
+ * after a long outage would count as one more of that outage's.
+ */
+class StationRetries {
+    private companion object {
+        /** A connection that held this long was a good one (desktop `LIVE_STABLE_SECS`). */
+        const val STABLE_MS = 30_000L
+    }
+
+    private var hasPlayed = false
+    private var sounding = false
+    private var failures = 0
+    /** When sound last began, or the last failure while it went on. */
+    private var goodSince: Long? = null
+
+    @Synchronized
+    fun playing(isPlaying: Boolean, nowMs: Long) {
+        sounding = isPlaying
+        if (isPlaying) hasPlayed = true
+        if (isPlaying && goodSince == null) goodSince = nowMs
+        // A connection that held stays counted as good when the sound stops
+        // before the failure is known.
+        if (!isPlaying && !held(nowMs)) goodSince = null
+    }
+
+    private fun held(nowMs: Long): Boolean = goodSince?.let { nowMs - it >= STABLE_MS } == true
+
+    /** A failure: the wait before the next try, or null to give up. */
+    @Synchronized
+    fun failed(nowMs: Long): Long? {
+        if (held(nowMs)) failures = 0
+        // Sound may go on from the buffer: what follows has to hold anew.
+        goodSince = if (sounding) nowMs else null
+        failures++
+        return ReconnectSchedule.delayMs(failures, hasPlayed)
+    }
+
+    /** The user pressed play: every try again. */
+    @Synchronized
+    fun reset() {
+        failures = 0
+        goodSince = null
+    }
+}
+
+/** Thrown when a station's stream ends: the connection dropped. */
+class StationDroppedException : IOException("the station closed the connection")
+
+/**
+ * Retries a station on [ReconnectSchedule]. The player stays "buffering"
+ * meanwhile, which keeps its wake lock and the foreground service, so a
+ * station comes back with the screen off. Everything else keeps Media3's own
+ * rules.
+ */
+class StationRetryPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        // An HLS station's segments and playlists have addresses of their own:
+        // while a station plays, every load is its.
+        val station = LiveStations.retriesOf(info.loadEventInfo.dataSpec.uri)
+            ?: LiveNow.mediaId?.let(LiveStations::retriesOf)
+            ?: return super.getRetryDelayMsFor(info)
+        // TIME_UNSET: give up, which the player then reports as an error.
+        return station.failed(SystemClock.elapsedRealtime()) ?: C.TIME_UNSET
+    }
+
+    // Past this many the player reports the error even while a retry waits.
+    // A station ends its tries above. This isn't told which load it is, so it
+    // goes by what is playing.
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (LiveNow.mediaId != null) Int.MAX_VALUE else super.getMinimumLoadableRetryCount(dataType)
+}
+
+/**
+ * Opens what the player plays. A station may redirect between http and https
+ * (common for radio; never allowed for the user's own servers, whose address
+ * carries the credential), and its end of data is a drop.
+ */
+class StationDataSource(private val normal: DataSource, private val station: DataSource) : DataSource {
+    class Factory(context: Context) : DataSource.Factory {
+        private val normal = DefaultDataSource.Factory(context)
+        private val station = DefaultDataSource.Factory(
+            context,
+            DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true),
+        )
+
+        override fun createDataSource(): DataSource = StationDataSource(normal.createDataSource(), station.createDataSource())
+    }
+
+    private var open: DataSource? = null
+    private var endless = false
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        normal.addTransferListener(transferListener)
+        station.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val live = LiveStations.isStation(dataSpec.uri)
+        val source = if (live) station else normal
+        open = source
+        val length = source.open(dataSpec)
+        // An HLS playlist is a small file that does end; so does one with a length.
+        endless = live && length == C.LENGTH_UNSET.toLong() && !isPlaylist(source)
+        return length
+    }
+
+    private fun isPlaylist(source: DataSource): Boolean {
+        val type = source.responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull().orEmpty()
+        return type.contains("mpegurl", ignoreCase = true) || source.uri?.path?.endsWith(".m3u8", ignoreCase = true) == true
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val n = checkNotNull(open) { "read before open" }.read(buffer, offset, length)
+        if (n == C.RESULT_END_OF_INPUT && endless) throw StationDroppedException()
+        return n
+    }
+
+    override fun getUri(): Uri? = open?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = open?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        val source = open ?: return
+        open = null
+        source.close()
+    }
+}
+
+/** A title a station sent. */
+data class HeardTitle(val at: Long, val station: String, val title: String)
+
+/**
+ * What the playing station says is on the air (the ICY stream title), written
+ * by the service and read by the plugin in the same process. The latest titles
+ * are kept for the webview, which Android pauses with the screen off: it
+ * catches up from here.
+ */
+object LiveNow {
+    private const val KEEP = 200
+
+    @Volatile var mediaId: String? = null
+        private set
+    @Volatile var title: String? = null
+        private set
+    private val heard = ArrayDeque<HeardTitle>()
+    private val failureListeners = CopyOnWriteArraySet<(String, String, String) -> Unit>()
+
+    /** The item playing changed: [mediaId] is null when it is no station. The
+     *  title stays across one station's reconnects. Returns whether it changed. */
+    fun begin(mediaId: String?): Boolean {
+        if (mediaId == this.mediaId) return false
+        this.mediaId = mediaId
+        title = null
+        return true
+    }
+
+    /** Returns whether it is news. */
+    fun setTitle(station: String, raw: String, nowMs: Long): Boolean {
+        val clean = cleanTitle(raw)
+        if (clean == title) return false
+        title = clean
+        if (clean != null) {
+            synchronized(heard) {
+                // Each has its own time: the webview asks for what is newer.
+                val at = maxOf(nowMs, (heard.lastOrNull()?.at ?: 0) + 1)
+                heard.addLast(HeardTitle(at, station, clean))
+                while (heard.size > KEEP) heard.removeFirst()
+            }
+        }
+        return true
+    }
+
+    fun heard(): List<HeardTitle> = synchronized(heard) { heard.toList() }
+
+    /** One line, or null when there is nothing to read in it ("-"). */
+    fun cleanTitle(raw: String): String? =
+        raw.replace(Regex("\\s+"), " ").trim().takeIf { t -> t.any(Char::isLetterOrDigit) }
+
+    /** A station was given up on: (mediaId, station, reason). */
+    fun onFailure(fn: (String, String, String) -> Unit) {
+        failureListeners.add(fn)
+    }
+
+    fun offFailure(fn: (String, String, String) -> Unit) {
+        failureListeners.remove(fn)
+    }
+
+    fun failed(mediaId: String, station: String, reason: String) {
+        failureListeners.forEach { it(mediaId, station, reason) }
+    }
+}

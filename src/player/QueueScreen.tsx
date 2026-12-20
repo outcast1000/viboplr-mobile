@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { formatDuration } from "../library/api";
 import type { QueueEntry } from "../queue/types";
-import { Art } from "./Art";
+import { EntryArt } from "./StationArt";
 import { usePlayback } from "./PlayerContext";
 
 /** Where a held row is: its index, how far it has been dragged, its height. */
@@ -132,10 +132,10 @@ function QueueRow(props: {
           else props.onPlay();
         }}
       >
-        <Art trackId={entry.trackId} px={128} className="row-art" />
+        <EntryArt entry={entry} px={128} className="row-art" />
         <span className="queue-text">
           <span className="row-title">{entry.title}</span>
-          <span className="hint">{entry.artist ?? ""}</span>
+          <span className="hint">{entry.live ? "Live radio" : (entry.artist ?? "")}</span>
         </span>
         <span className="hint">{current ? "Playing" : formatDuration(entry.durationSecs)}</span>
       </button>

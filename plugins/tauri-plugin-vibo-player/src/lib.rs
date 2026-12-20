@@ -14,8 +14,12 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
 /// title, artist, album, positionMs, durationMs, repeatMode, counted, video, at}`
 /// (`counted`: the item playing now has counted as a play; `video`: it is a
-/// video, shown full screen by the service's `VideoActivity`),
+/// video, shown full screen by the service's `VideoActivity`; a station adds
+/// `live: true` and `streamTitle`, and [`Player::state`] adds `heard`, the
+/// latest stream titles as `{at, station, title}`),
 /// `{"type":"error", code, message, index, mediaId}`,
+/// `{"type":"error", live: true, code, message, mediaId}` when a station was
+/// given up on (`message` is its name),
 /// `{"type":"warning", message, mediaId}` when an item plays on but not
 /// whole (a video whose sound this phone can't decode), or `{"type":"played"}`
 /// when a play counted and went into the journal ([`Player::read_journal`]).
@@ -80,6 +84,9 @@ pub struct QueueItem {
     pub duration_ms: Option<u64>,
     /// A video: the service shows it full screen while the app is in front.
     pub video: bool,
+    /// An internet radio station: never counted, seeked or skipped; the
+    /// service reconnects it after a drop.
+    pub live: bool,
 }
 
 /// The phone's network, as downloads need it (`Player::network`).

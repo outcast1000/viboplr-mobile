@@ -56,6 +56,15 @@ export const HistoryIcon = ({ size }: P) =>
       <path d="M12 7.5V12l3 2" />
     </>,
   );
+/** A mast and its waves: live radio. */
+export const RadioIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2" />
+      <circle cx="12" cy="12" r="2" />
+    </>,
+  );
 export const DownloadIcon = ({ size }: P) => svg(size, <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />);
 export const CheckIcon = ({ size }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);
 export const MoreIcon = ({ size }: P) =>

@@ -16,6 +16,7 @@ import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
+import { PluginViewPage } from "./plugins/PluginViewPage";
 import { BackIcon } from "./ui/icons";
 import { UpdateProvider } from "./update/UpdateContext";
 import { UpdateBanner } from "./update/UpdateViews";
@@ -100,6 +101,7 @@ function Shell() {
           {top?.kind === "downloads" && <DownloadsPage />}
           {top?.kind === "settings" && <Settings />}
           {top?.kind === "pluginSettings" && <PluginSettingsPage pluginId={top.pluginId} />}
+          {top?.kind === "pluginView" && <PluginViewPage pluginId={top.pluginId} viewId={top.viewId} title={top.title} />}
           {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
           {top?.kind === "queue" && <QueueScreen />}
           {!top && <Home />}

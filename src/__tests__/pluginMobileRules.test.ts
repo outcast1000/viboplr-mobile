@@ -12,9 +12,11 @@ type Tree = Record<string, unknown>;
 const at = (tree: Tree, path: string) =>
   path.split(".").reduce<unknown>((o, k) => (o as Tree | undefined)?.[k], tree) as (...a: unknown[]) => unknown;
 
-const api = () =>
+const playTracks = vi.fn(async () => {});
+const api = (pluginId = "t") =>
   buildMobileApi({
-    pluginId: "t",
+    pluginId,
+    playTracks,
     permissions: [],
     snapshot: () => ({ currentTrack: null, isPlaying: false, positionSecs: 0, queue: { tracks: [], index: 0 } }),
     notify: () => {},
@@ -32,7 +34,7 @@ describe("mobile plugin rules", () => {
 
   it("denies the owner's list loudly, naming what was denied", async () => {
     const tree = api();
-    for (const path of ["playback.playTrack", "downloads.onResolveByUri", "system.programs.run", "assistant.registerTool", "network.openBrowseWindow", "collections.trashPath", "search.registerProvider"]) {
+    for (const path of ["playback.playTrack", "playback.playTracks", "search.onQuery", "downloads.onResolveByUri", "system.programs.run", "assistant.registerTool", "network.openBrowseWindow", "collections.trashPath", "search.registerProvider"]) {
       await expect(at(tree, path)()).rejects.toMatchObject({ code: UNSUPPORTED_ON_MOBILE, message: expect.stringContaining(path) });
     }
   });
@@ -95,6 +97,20 @@ describe("mobile plugin rules", () => {
 });
 
 describe("the bundled plugins on mobile", () => {
+  it("Live Radio alone may play, search and have a screen of its own", async () => {
+    const m = forMobile(bundled("live-radio"));
+    expect(m.deniedPermissions).toEqual([]);
+    expect(m.deniedContributes).toEqual([]);
+    const tree = api("live-radio");
+    await at(tree, "playback.playTracks")([{ title: "FM" }], 0);
+    expect(playTracks).toHaveBeenCalledWith([{ title: "FM" }], 0);
+    // The rest of playback:control stays denied, for it too.
+    for (const path of ["playback.insertTracks", "playback.playWithBackfill", "playback.onAutoContinue", "playback.onStreamResolve"]) {
+      await expect(at(tree, path)()).rejects.toMatchObject({ code: UNSUPPORTED_ON_MOBILE });
+    }
+    expect(forMobile({ ...bundled("live-radio"), id: "other" }).deniedPermissions).toEqual(["playback:control"]);
+  });
+
   const bundled = (id: string) =>
     JSON.parse(readFileSync(new URL(`../../src-tauri/bundled-plugins/${id}/manifest.json`, import.meta.url), "utf8"));
 

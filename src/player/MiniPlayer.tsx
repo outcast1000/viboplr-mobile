@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { formatDuration } from "../library/api";
-import { Art } from "./Art";
+import { EntryArt } from "./StationArt";
 import { usePlayback } from "./PlayerContext";
 import { NextIcon, PauseIcon, PlayIcon } from "../ui/icons";
 
@@ -10,11 +10,15 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
   const p = usePlayback();
   const start = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
-  if (!p.current) return null;
+  if (!p.current || !p.onAir) return null;
 
   const pct = p.durationMs > 0 ? Math.min(100, (p.positionMs / p.durationMs) * 100) : 0;
   const detail = p.loading
-    ? "Loading…"
+    ? p.current.live
+      ? "Connecting…"
+      : "Loading…"
+    : p.current.live
+      ? p.onAir.subtitle
     : [p.current.artist, `${formatDuration(p.positionMs / 1000) || "0:00"} / ${formatDuration(p.durationMs / 1000)}`]
         .filter(Boolean)
         .join(" · ");
@@ -42,9 +46,9 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
             }
           }}
         >
-          <Art trackId={p.current.trackId} px={128} className="mini-art" />
+          <EntryArt entry={p.current} px={128} className="mini-art" />
           <span className="mini-text">
-            <strong>{p.current.title}</strong>
+            <strong>{p.onAir.title}</strong>
             <span className="hint">{detail}</span>
           </span>
         </button>

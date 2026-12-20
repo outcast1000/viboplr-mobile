@@ -29,7 +29,8 @@ struct Bundled {
 /// The plugins in the app (see UPSTREAM.md for their versions): Community,
 /// pre-installed (design doc), from its release files; and the desktop's
 /// built-in Artwork (artist photos and album covers), Lyrics (LRCLIB and
-/// Lyrics.ovh) and Last.fm plugins.
+/// Lyrics.ovh) and Last.fm plugins; and Live Radio (internet radio), the one
+/// plugin that may play (`src/plugins/mobileRules.ts` `GRANTS`).
 const BUNDLED: &[Bundled] = &[
     Bundled {
         id: "community",
@@ -50,6 +51,11 @@ const BUNDLED: &[Bundled] = &[
         id: "lastfm",
         manifest: include_str!("../bundled-plugins/lastfm/manifest.json"),
         code: include_str!("../bundled-plugins/lastfm/index.js"),
+    },
+    Bundled {
+        id: "live-radio",
+        manifest: include_str!("../bundled-plugins/live-radio/manifest.json"),
+        code: include_str!("../bundled-plugins/live-radio/index.js"),
     },
 ];
 

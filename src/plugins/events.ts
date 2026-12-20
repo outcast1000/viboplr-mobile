@@ -11,7 +11,8 @@ export type PluginEventName =
   | "contextChanged"
   | "lyricsChanged"
   | "cuesChanged"
-  | "waveformLookup";
+  | "waveformLookup"
+  | "streamTitle";
 
 interface PluginHandlers {
   events: Map<PluginEventName, Set<AnyFn>>;
@@ -22,6 +23,10 @@ interface PluginHandlers {
   /** `imageProviders.onFetch` handlers, by `<entity>:<provider>`, in registration order. */
   imageFetchers: Map<string, AnyFn>;
   nowPlayingFetchers: Map<string, AnyFn>;
+  /** `home.onFetchShelf` handlers, by shelf id. */
+  shelfFetchers: Map<string, AnyFn>;
+  /** `search.onQuery` handlers, by provider id. */
+  searchers: Map<string, AnyFn>;
   /** `continuity.onFetch`: hands Home a session another device left. */
   continuityFetcher: AnyFn | null;
   /** The last scrobble outcome the plugin reported (Settings shows it). */
@@ -34,7 +39,7 @@ const scrobbleReportListeners = new Set<(pluginId: string, report: unknown) => v
 function of(pluginId: string): PluginHandlers {
   let p = plugins.get(pluginId);
   if (!p) {
-    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), imageFetchers: new Map(), nowPlayingFetchers: new Map(), continuityFetcher: null, scrobbleReport: null };
+    p = { events: new Map(), actions: new Map(), menuActions: new Map(), nowPlayingItems: new Map(), infoFetchers: new Map(), imageFetchers: new Map(), nowPlayingFetchers: new Map(), shelfFetchers: new Map(), searchers: new Map(), continuityFetcher: null, scrobbleReport: null };
     plugins.set(pluginId, p);
   }
   return p;
@@ -90,6 +95,32 @@ export const events = {
   addNowPlayingFetcher(pluginId: string, itemId: string, fn: AnyFn | null) {
     if (fn) of(pluginId).nowPlayingFetchers.set(itemId, fn);
     else of(pluginId).nowPlayingFetchers.delete(itemId);
+  },
+  setShelfFetcher(pluginId: string, shelfId: string, fn: AnyFn): () => void {
+    of(pluginId).shelfFetchers.set(shelfId, fn);
+    return () => {
+      const p = plugins.get(pluginId);
+      if (p?.shelfFetchers.get(shelfId) === fn) p.shelfFetchers.delete(shelfId);
+    };
+  },
+  setSearcher(pluginId: string, providerId: string, fn: AnyFn): () => void {
+    of(pluginId).searchers.set(providerId, fn);
+    return () => {
+      const p = plugins.get(pluginId);
+      if (p?.searchers.get(providerId) === fn) p.searchers.delete(providerId);
+    };
+  },
+  /** Ask a plugin for a Home shelf. Throws when it offers none. */
+  async fetchShelf(pluginId: string, shelfId: string, limit: number): Promise<unknown> {
+    const fn = plugins.get(pluginId)?.shelfFetchers.get(shelfId);
+    if (!fn) throw new Error(`the plugin has no "${shelfId}" shelf`);
+    return fn(limit);
+  },
+  /** Ask one of a plugin's search providers. Throws when it has none. */
+  async search(pluginId: string, providerId: string, query: string, limit: number): Promise<unknown> {
+    const fn = plugins.get(pluginId)?.searchers.get(providerId);
+    if (!fn) throw new Error(`the plugin has no "${providerId}" search`);
+    return fn(query, limit);
   },
   /** Run a plugin's `ui.onAction` handler (a button in its tab or panel).
    *  Throws when it has none, or when the handler fails: the caller says so. */

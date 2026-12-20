@@ -927,6 +927,7 @@ button.small-btn {
 /* Long press opens a native menu: no text selection or browser callout. */
 .item,
 .tile,
+.pv-rowbtn,
 .top-open {
   -webkit-user-select: none;
   user-select: none;
@@ -1165,6 +1166,7 @@ button.watch {
 /* Plugin views (plugins/view/PluginView.tsx) */
 .plugin-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .pv-layout {
@@ -1405,4 +1407,66 @@ button.watch {
 /* Now Playing: a disliked song's heart */
 .heart.disliked {
   color: var(--warn);
+}
+
+/* Live radio */
+.station-art {
+  object-fit: contain;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+/* The stage makes its art a block; the mark needs centring. */
+.now-stage .now-art.station-art.placeholder {
+  display: flex;
+}
+.now-art.station-art svg {
+  width: 35%;
+  height: 35%;
+}
+.tile-art.station-art svg {
+  width: 48px;
+  height: 48px;
+}
+.live-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  min-height: 28px;
+}
+.live-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.live-badge.on {
+  background: var(--accent);
+  color: var(--bg);
+}
+.pv-tabs {
+  margin: 0;
+}
+/* Filters side by side: each takes its share, however long its options are. */
+.pv-horizontal > .pv-select {
+  flex: 1 1 0;
+  min-width: 96px;
+  gap: 4px;
+}
+.pv-select select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.pv-search {
+  display: flex;
+  gap: 8px;
+}
+.pv-search input {
+  flex: 1;
+  min-width: 0;
 }

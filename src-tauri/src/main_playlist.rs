@@ -95,6 +95,7 @@ mod tests {
                 format: None,
                 image_url: None,
                 media_type: None,
+                is_live: None,
             }],
         };
         let state = MainPlaylistState { queue_index: 0, queue_mode: "repeat-all".into(), position_ms: 1234 };

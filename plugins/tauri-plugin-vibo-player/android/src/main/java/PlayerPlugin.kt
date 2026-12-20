@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -47,6 +48,8 @@ class QueueItem {
     var durationMs: Long? = null
     /** Shown on [VideoActivity]'s surface. */
     var video: Boolean = false
+    /** An internet radio station ([LiveStations]). */
+    var live: Boolean = false
 }
 
 @InvokeArg
@@ -149,7 +152,19 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** A station was given up on after its retries. */
+    private val stationListener: (String, String, String) -> Unit = { mediaId, station, reason ->
+        val ev = JSObject()
+        ev.put("type", "error")
+        ev.put("live", true)
+        ev.put("code", reason)
+        ev.put("message", station)
+        ev.put("mediaId", mediaId)
+        main.post { send(ev) }
+    }
+
     init {
+        LiveNow.onFailure(stationListener)
         PlayJournal.init(activity)
         PlayJournal.addListener(journalListener)
         PlayReporter.init(activity)
@@ -183,6 +198,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
         override fun onPlayerError(error: PlaybackException) {
             val c = controller ?: return
+            // The service says when a station is given up on.
+            if (LiveStations.isLive(c.currentMediaItem)) return
             val ev = JSObject()
             ev.put("type", "error")
             ev.put("code", error.errorCodeName)
@@ -254,6 +271,11 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         )
         o.put("counted", PlayCountState.isCounted(item?.mediaId))
         o.put("video", VideoActivity.isVideo(item))
+        if (LiveStations.isLive(item)) {
+            o.put("live", true)
+            o.put("durationMs", null)
+            o.put("streamTitle", LiveNow.title?.takeIf { LiveNow.mediaId == item?.mediaId })
+        }
         o.put("at", System.currentTimeMillis())
         return o
     }
@@ -320,7 +342,17 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         // Never the real URL: it carries the credential (see ArtworkUrls).
         q.artworkUrl?.let { meta.setArtworkUri(ArtworkUrls.register(q.id, it)) }
         q.durationMs?.let { meta.setDurationMs(it) }
-        meta.setMediaType(if (q.video) MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC)
+        meta.setMediaType(
+            when {
+                q.live -> MediaMetadata.MEDIA_TYPE_RADIO_STATION
+                q.video -> MediaMetadata.MEDIA_TYPE_VIDEO
+                else -> MediaMetadata.MEDIA_TYPE_MUSIC
+            },
+        )
+        if (q.live) {
+            meta.setStation(q.title)
+            LiveStations.register(q.id, q.url)
+        }
         PlayInfos.register(
             q.id,
             PlayInfo(q.trackId, q.report?.let { ReportSpec(it.method, it.url, it.headers, it.fallbackUrl, it.failIfBodyContains) }),
@@ -334,13 +366,20 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         val items = args.items.map(::mediaItemOf)
         ArtworkUrls.retainOnly(args.items.map { it.id }.toSet())
         PlayInfos.retainOnly(args.items.map { it.id }.toSet())
+        LiveStations.retainOnly(args.items.map { it.id }.toSet())
         withController(invoke) { c ->
             if (items.isEmpty()) {
                 c.stop()
                 c.clearMediaItems()
             } else {
-                c.setMediaItems(items, args.index.coerceIn(0, items.size - 1), args.positionMs)
-                c.prepare()
+                val index = args.index.coerceIn(0, items.size - 1)
+                val live = LiveStations.isLive(items[index])
+                // A station starts at its live edge, not at the start of what
+                // it still offers (an HLS window).
+                c.setMediaItems(items, index, if (live) C.TIME_UNSET else args.positionMs)
+                if (live && args.play) LiveStations.retriesOf(items[index].mediaId)?.reset()
+                // A paused station stays disconnected; play connects it.
+                if (args.play || !live) c.prepare()
                 if (args.play) c.play()
             }
             invoke.resolve()
@@ -397,8 +436,16 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject("playAt: ${args.index} is outside the queue (${c.mediaItemCount})")
                 return@withController
             }
-            c.seekTo(args.index, 0)
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            val item = c.getMediaItemAt(args.index)
+            if (LiveStations.isLive(item)) {
+                LiveStations.retriesOf(item.mediaId)?.reset()
+                c.seekToDefaultPosition(args.index)
+            } else {
+                c.seekTo(args.index, 0)
+            }
+            // Always: the service stops a station chosen while paused. Nothing
+            // happens when the player is already prepared.
+            c.prepare()
             c.play()
             invoke.resolve()
         }
@@ -446,8 +493,15 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                 // Pause and must pause.
                 "toggle" -> if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) c.pause() else resume(c)
                 "next" -> c.seekToNextMediaItem()
-                "previous" -> c.seekToPrevious()
-                "seek" -> c.seekTo(args.positionMs ?: 0)
+                // A station has no start to go back to, and can't be seeked.
+                "previous" -> if (LiveStations.isLive(c.currentMediaItem)) c.seekToPreviousMediaItem() else c.seekToPrevious()
+                "seek" -> {
+                    if (LiveStations.isLive(c.currentMediaItem)) {
+                        invoke.reject("A live station can't be seeked")
+                        return@withController
+                    }
+                    c.seekTo(args.positionMs ?: 0)
+                }
                 "stop" -> c.stop()
                 else -> {
                     invoke.reject("unknown player action: ${args.action}")
@@ -599,11 +653,25 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun getState(invoke: Invoke) {
-        withController(invoke) { c -> invoke.resolve(stateOf(c)) }
+        withController(invoke) { c ->
+            val o = stateOf(c)
+            // What stations played, for a webview that was paused meanwhile.
+            val heard = app.tauri.plugin.JSArray()
+            LiveNow.heard().forEach {
+                val h = JSObject()
+                h.put("at", it.at)
+                h.put("station", it.station)
+                h.put("title", it.title)
+                heard.put(h)
+            }
+            o.put("heard", heard)
+            invoke.resolve(o)
+        }
     }
 
     override fun onDestroy() {
         PlayJournal.removeListener(journalListener)
+        LiveNow.offFailure(stationListener)
         // The service keeps playing; only this activity's connection goes.
         main.post {
             inline.destroy()

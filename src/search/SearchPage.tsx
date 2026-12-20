@@ -4,6 +4,7 @@ import { AlbumShelf, ArtistRows, artistDetail, KindList, TrackRows, usePlayTrack
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
 import { BackIcon, CloseIcon, PlayIcon, SearchIcon } from "../ui/icons";
+import { StationResults } from "../liveRadio/LiveRadio";
 import { useRadio } from "../radio/radio";
 import { addRecent, loadRecents, removeRecent, saveRecents, type Recent } from "./recents";
 
@@ -93,11 +94,11 @@ export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
         </button>
         <label className="field focused">
           <SearchIcon size={20} />
-          <span className="sr-only">Search your library</span>
+          <span className="sr-only">Search music and radio</span>
           <input
             ref={input}
             value={text}
-            placeholder="Search your library"
+            placeholder="Search music and radio"
             enterKeyHint="search"
             autoCapitalize="off"
             autoCorrect="off"
@@ -156,6 +157,7 @@ export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
           onPlayed={() => remember({ kind: "query", text: query })}
         />
       )}
+      {query && kind === "all" && <StationResults query={query} />}
       {query && active && (
         <div onClickCapture={() => remember({ kind: "query", text: query })}>
           <KindList
@@ -171,7 +173,7 @@ export function SearchPage({ initialQuery = "" }: { initialQuery?: string }) {
 }
 
 function RecentList({ recents, onPick, onRemove }: { recents: Recent[]; onPick: (r: Recent) => void; onRemove: (r: Recent | null) => void }) {
-  if (recents.length === 0) return <p className="hint pad">Search artists, albums, tracks and videos on your servers. It works offline.</p>;
+  if (recents.length === 0) return <p className="hint pad">Search artists, albums, tracks and videos on your servers (it works offline), and live radio stations.</p>;
   return (
     <>
       <div className="section-head">

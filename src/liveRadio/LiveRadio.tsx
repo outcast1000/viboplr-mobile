@@ -1,0 +1,180 @@
+// Live radio on Home and in Search: the app's side of the bundled Live Radio
+// plugin, which has the stations (its Home shelf and its search) and its own
+// screen. It needs no server, so it is what a new user can play at once.
+
+import { useEffect, useState } from "react";
+import { useNav, type Page } from "../nav";
+import { usePlayback } from "../player/PlayerContext";
+import { StationArt } from "../player/StationArt";
+import { events } from "../plugins/events";
+import { pluginsStarted } from "../plugins/host";
+import { toStation } from "../plugins/livePlay";
+import type { Station } from "../queue/api";
+import { RadioIcon } from "../ui/icons";
+
+const PLUGIN = "live-radio";
+const PAGE: Page = { kind: "pluginView", pluginId: PLUGIN, viewId: "radio", title: "Live radio" };
+const SHELF_SIZE = 12;
+const SEARCH_RESULTS = 5;
+/** Longer than the library's: each query goes to the station directory. */
+const SEARCH_DEBOUNCE_MS = 500;
+
+interface StationRow extends Station {
+  detail: string;
+  /** The plugin's own id, on its Home shelf. */
+  id?: string;
+}
+
+/** A plugin's answer (`HomeShelfResult`, `PluginSearchResult`) as stations. Pure — tested. */
+export function stationRows(answer: unknown): StationRow[] {
+  const a = (answer ?? {}) as { status?: string; message?: string; items?: unknown[]; tracks?: unknown[] };
+  if (a.status === "error") throw new Error(a.message || "the station list failed");
+  if (a.status !== "ok") return [];
+  const rows = a.items
+    ? (a.items as { id?: string; subtitle?: string; tracks?: unknown[] }[]).map((i) => ({ track: i.tracks?.[0], detail: i.subtitle, id: i.id }))
+    : (a.tracks ?? []).map((t) => ({ track: t, detail: (t as { snippet?: string }).snippet, id: undefined }));
+  return rows.flatMap(({ track, detail, id }) => {
+    const s = toStation(track);
+    return s ? [{ ...s, detail: detail ?? "", id }] : [];
+  });
+}
+
+type Load = { rows: StationRow[]; favorites: boolean; error: string | null } | null;
+
+/** The user's stations; with `popular` (no server yet) and none of their own,
+ *  the directory's most played, so there is something to play right away. */
+export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
+  const nav = useNav();
+  const playback = usePlayback();
+  const [load, setLoad] = useState<Load>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setLoad(null);
+    (async () => {
+      await pluginsStarted();
+      const mine = stationRows(await events.fetchShelf(PLUGIN, "favorites", SHELF_SIZE));
+      if (mine.length > 0 || !popular) return { rows: mine, favorites: true, error: null };
+      return { rows: stationRows(await events.search(PLUGIN, "stations", "", SHELF_SIZE)), favorites: false, error: null };
+    })()
+      .catch((e) => {
+        console.error("loading the live radio shelf failed", e);
+        return { rows: [], favorites: false, error: e instanceof Error ? e.message : String(e) };
+      })
+      .then((r) => live && setLoad(r));
+    return () => {
+      live = false;
+    };
+  }, [popular, attempt]);
+
+  // A favorite plays through the plugin, which reports the play to the station
+  // directory. It can't be told of any other station yet (UPSTREAM.md).
+  const play = (s: StationRow) => {
+    if (!load?.favorites || !s.id) return void playback.playStations([s], 0);
+    events.runAction(PLUGIN, "play-station", { itemId: s.id }).catch((e) => {
+      console.error(`playing the station "${s.title}" failed`, e);
+      playback.showNotice({ kind: "error", text: `Couldn't play ${s.title}: ${e instanceof Error ? e.message : String(e)}` });
+    });
+  };
+
+  if (load && !load.error && load.rows.length === 0) {
+    return (
+      <ul className="list">
+        <li>
+          <button className="item" onClick={() => nav.push(PAGE)}>
+            <span className="item-art icon-art">
+              <RadioIcon />
+            </span>
+            <span className="item-text">
+              <span className="item-title">Live radio</span>
+              <span className="hint">Find internet radio stations</span>
+            </span>
+          </button>
+        </li>
+      </ul>
+    );
+  }
+  return (
+    <>
+      <div className="section-head">
+        <h2 className="section-title">Live radio</h2>
+        <button className="link" onClick={() => nav.push(PAGE)}>
+          All stations
+        </button>
+      </div>
+      {load && !load.favorites && !load.error && <p className="hint shelf-sub">Popular stations around the world. No account or server needed</p>}
+      {!load && <p className="hint pad">Loading stations…</p>}
+      {load?.error && (
+        <p className="error pad">
+          {load.error}.{" "}
+          <button className="link" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      )}
+      <div className="shelf">
+        {load?.rows.map((s) => (
+          <button key={s.url} className="tile" onClick={() => play(s)}>
+            <StationArt src={s.imageUrl} className="tile-art" />
+            <span className="tile-title">{s.title}</span>
+            <span className="hint tile-sub">{s.detail}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Search: stations by name, under what the library has. */
+export function StationResults({ query }: { query: string }) {
+  const nav = useNav();
+  const playback = usePlayback();
+  const [rows, setRows] = useState<StationRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setRows([]);
+    setError(null);
+    if (query.length < 2) return;
+    const t = setTimeout(() => {
+      pluginsStarted()
+        .then(() => events.search(PLUGIN, "stations", query, SEARCH_RESULTS))
+        .then((a) => live && setRows(stationRows(a).slice(0, SEARCH_RESULTS)))
+        .catch((e) => {
+          console.error(`searching stations for "${query}" failed`, e);
+          if (live) setError(e instanceof Error ? e.message : String(e));
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [query]);
+
+  if (!error && rows.length === 0) return null;
+  return (
+    <>
+      <div className="section-head">
+        <h2 className="section-title">Live radio</h2>
+        <button className="link" onClick={() => nav.push(PAGE)}>
+          All stations
+        </button>
+      </div>
+      {error && <p className="hint pad">{error}</p>}
+      <ul className="list">
+        {rows.map((s) => (
+          <li key={s.url}>
+            <button className="item" onClick={() => void playback.playStations([s], 0)}>
+              <StationArt src={s.imageUrl} className="item-art" />
+              <span className="item-text">
+                <span className="item-title">{s.title}</span>
+                <span className="hint">{s.detail}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

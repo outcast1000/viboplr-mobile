@@ -30,6 +30,8 @@ val media3 = "1.11.1"
 
 dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
+    // Radio stations that stream as HLS (.m3u8).
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-session:$media3")
     // DataSourceBitmapLoader, wrapped by ArtworkLoader.
     implementation("androidx.media3:media3-datasource:$media3")

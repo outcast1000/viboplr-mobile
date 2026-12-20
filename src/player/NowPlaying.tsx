@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDuration } from "../library/api";
-import { Art } from "./Art";
+import { EntryArt } from "./StationArt";
 import { InlineVideo } from "./InlineVideo";
 import { usePlayback } from "./PlayerContext";
 import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
@@ -37,35 +37,33 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const p = usePlayback();
   // While the thumb is held the bar shows where it is, not where playback is.
   const [dragMs, setDragMs] = useState<number | null>(null);
-  const song = p.current
-    ? { title: p.current.title, artist: p.current.artist, album: p.current.album, durationSecs: p.current.durationSecs }
-    : null;
+  // A station is never the song: what it says is on the air is, when it says.
+  const station = p.current?.live === true;
+  const song = p.onAir?.song ?? null;
   const liked = useTrackLikeState(song);
   // The song's information (lyrics, the plugins' tabs). The length is what
   // was measured when known: it tells one recording from another.
   const measuredSecs = p.durationMs > 0 ? Math.round(p.durationMs / 1000) : null;
   const entity = useMemo<InfoEntity | null>(() => {
-    const c = p.current;
+    const c = song;
     if (!c) return null;
-    const e: InfoEntity = { kind: "track", name: c.title, id: c.trackId };
+    const e: InfoEntity = { kind: "track", name: c.title, id: p.current?.trackId ?? 0 };
     if (c.artist) e.artistName = c.artist;
     if (c.album) e.albumTitle = c.album;
     const secs = measuredSecs ?? c.durationSecs;
     if (secs) e.durationSecs = secs;
     return e;
-  }, [p.current, measuredSecs]);
+  }, [song, p.current, measuredSecs]);
   // The song as plugins receive it (desktop QueueTrack).
   const pluginTrack = useMemo(
     () =>
-      p.current
-        ? { title: p.current.title, artist_name: p.current.artist, album_title: p.current.album, duration_secs: p.current.durationSecs }
-        : null,
-    [p.current],
+      song ? { title: song.title, artist_name: song.artist, album_title: song.album, duration_secs: song.durationSecs } : null,
+    [song],
   );
   const [liking, setLiking] = useState(false);
   const isVideo = p.state?.video === true && p.state.mediaId === p.current?.key;
   // The song's cue sheet (a plugin saved it, e.g. Community's import), over the art.
-  const cueSheet = useCueSheet(p.current ? { title: p.current.title, artist: p.current.artist } : null);
+  const cueSheet = useCueSheet(p.current && !station ? { title: p.current.title, artist: p.current.artist } : null);
   const cues = cueSheet?.sheet.cues ?? [];
   const [cuesHidden, setCuesHidden] = useState(readCuesHidden);
   const showCues = cues.length > 0 && !cuesHidden && !isVideo;
@@ -86,7 +84,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   );
   // A waveform someone shared (Community), for the seek bar.
   const peaks = useWaveform(
-    p.current
+    p.current && !station
       ? {
           trackId: p.current.trackId,
           title: p.current.title,
@@ -97,7 +95,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         }
       : null,
   );
-  if (!p.current) {
+  if (!p.current || !p.onAir) {
     return <p className="hint">Nothing is playing.</p>;
   }
   const shown = dragMs ?? p.positionMs;
@@ -133,7 +131,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         </>
       ) : (
         <div className="now-stage">
-          <Art trackId={p.current.trackId} px={1024} className="now-art" />
+          <EntryArt entry={p.current} px={1024} className="now-art" />
           {showCues && cueSheet?.sheet.mode === "clip" && (
             <CueClipOverlay
               key={`${p.current.key}:${cueSheet.updatedAt}`}
@@ -157,57 +155,68 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
       )}
       <div className="now-title-row">
         <div className="now-text">
-          <h2>{p.current.title}</h2>
-          <p className="hint">{[p.current.artist, p.current.album].filter(Boolean).join(" · ")}</p>
+          <h2>{p.onAir.title}</h2>
+          <p className="hint">{p.onAir.subtitle}</p>
           <TitleLine entity={entity} />
           <NowPlayingLines track={pluginTrack} />
         </div>
-        <button
-          className={liked === 1 ? "icon ghost heart on" : liked === -1 ? "icon ghost heart disliked" : "icon ghost heart"}
-          aria-label={liked === 1 ? "Remove from Liked songs" : liked === -1 ? "Disliked. Remove the dislike" : "Add to Liked songs"}
-          aria-pressed={liked === 1}
-          disabled={liked == null || liking}
-          onClick={() => {
-            setLiking(true);
-            // A disliked song's heart takes the dislike away; it doesn't turn it into a like.
-            setTrackLikeState(song!, liked === 0 ? 1 : 0)
-              .catch((e) => {
-                console.error(`liking "${song!.title}" failed`, e);
-                p.showNotice({ kind: "error", text: `Saving the like failed: ${String(e)}` });
-              })
-              .finally(() => setLiking(false));
-          }}
-        >
-          {liked === -1 ? <HeartOffIcon size={28} /> : <HeartIcon size={28} filled={liked === 1} />}
-        </button>
-      </div>
-      <div className={peaks ? "seek-wrap seek-wave" : "seek-wrap"}>
-        {peaks && (
-          <WaveformSeekBar
-            peaks={peaks}
-            progress={p.durationMs > 0 ? Math.min(1, p.positionMs / p.durationMs) : 0}
-            hoverPct={dragMs != null && p.durationMs > 0 ? Math.min(1, dragMs / p.durationMs) : null}
-          />
+        {song && (
+          <button
+            className={liked === 1 ? "icon ghost heart on" : liked === -1 ? "icon ghost heart disliked" : "icon ghost heart"}
+            aria-label={liked === 1 ? "Remove from Liked songs" : liked === -1 ? "Disliked. Remove the dislike" : "Add to Liked songs"}
+            aria-pressed={liked === 1}
+            disabled={liked == null || liking}
+            onClick={() => {
+              setLiking(true);
+              // A disliked song's heart takes the dislike away; it doesn't turn it into a like.
+              setTrackLikeState(song, liked === 0 ? 1 : 0)
+                .catch((e) => {
+                  console.error(`liking "${song.title}" failed`, e);
+                  p.showNotice({ kind: "error", text: `Saving the like failed: ${String(e)}` });
+                })
+                .finally(() => setLiking(false));
+            }}
+          >
+            {liked === -1 ? <HeartOffIcon size={28} /> : <HeartIcon size={28} filled={liked === 1} />}
+          </button>
         )}
-      <input
-        className="seek"
-        type="range"
-        min={0}
-        max={Math.max(1, p.durationMs)}
-        step={1000}
-        value={Math.min(shown, Math.max(1, p.durationMs))}
-        disabled={p.durationMs <= 0}
-        aria-label="Position"
-        onChange={(e) => setDragMs(Number(e.currentTarget.value))}
-        onPointerUp={commit}
-        onKeyUp={commit}
-      />
-        {markPct != null && !counted && <span className="count-mark" style={{ left: `${markPct}%` }} title="The play counts here" />}
       </div>
-      <div className="now-times hint">
-        <span>{formatDuration(shown / 1000) || "0:00"}</span>
-        <span>{p.loading ? "Loading…" : formatDuration(p.durationMs / 1000)}</span>
-      </div>
+      {station ? (
+        <p className="live-line" role="status">
+          <span className={p.state?.playing ? "live-badge on" : "live-badge"}>LIVE</span>
+          <span className="hint">{p.loading ? "Connecting…" : p.playingIntent ? "" : "Play joins the station live"}</span>
+        </p>
+      ) : (
+        <>
+          <div className={peaks ? "seek-wrap seek-wave" : "seek-wrap"}>
+            {peaks && (
+              <WaveformSeekBar
+                peaks={peaks}
+                progress={p.durationMs > 0 ? Math.min(1, p.positionMs / p.durationMs) : 0}
+                hoverPct={dragMs != null && p.durationMs > 0 ? Math.min(1, dragMs / p.durationMs) : null}
+              />
+            )}
+          <input
+            className="seek"
+            type="range"
+            min={0}
+            max={Math.max(1, p.durationMs)}
+            step={1000}
+            value={Math.min(shown, Math.max(1, p.durationMs))}
+            disabled={p.durationMs <= 0}
+            aria-label="Position"
+            onChange={(e) => setDragMs(Number(e.currentTarget.value))}
+            onPointerUp={commit}
+            onKeyUp={commit}
+          />
+            {markPct != null && !counted && <span className="count-mark" style={{ left: `${markPct}%` }} title="The play counts here" />}
+          </div>
+          <div className="now-times hint">
+            <span>{formatDuration(shown / 1000) || "0:00"}</span>
+            <span>{p.loading ? "Loading…" : formatDuration(p.durationMs / 1000)}</span>
+          </div>
+        </>
+      )}
       <div className="now-controls">
         <button className="icon ghost" aria-label="Previous" onClick={() => void p.control("previous")}>
           <PrevIcon size={28} />
@@ -229,6 +238,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <button
           className={p.queue.mode === "normal" ? "secondary" : ""}
           aria-label={MODE_LABEL[p.queue.mode]}
+          disabled={station}
           onClick={() => void p.cycleMode()}
         >
           {MODE_LABEL[p.queue.mode]}
@@ -245,7 +255,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           </button>
         )}
       </div>
-      <InfoTabs entity={entity} livePositionSecs={p.positionMs / 1000} />
+      <InfoTabs entity={entity} livePositionSecs={station ? undefined : p.positionMs / 1000} />
     </section>
   );
 }

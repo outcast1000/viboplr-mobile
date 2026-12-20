@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef } from "react";
 import { onOpenUrl, getCurrent } from "@tauri-apps/plugin-deep-link";
-import { usePlayback } from "../player/PlayerContext";
+import { usePlayback, type HeardTitle } from "../player/PlayerContext";
+import { cleanStreamTitle, parseStreamSong } from "../utils/liveStream";
+import { playPluginTracks } from "./livePlay";
 import type { HostSnapshot } from "./api";
 import { events } from "./events";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LIKES_EVENT } from "../likes/api";
-import { startPlugins } from "./host";
+import { onPluginsChanged, startPlugins } from "./host";
 import { deliverPlays } from "./scrobble";
 import { keepPluginsUpdated } from "./selfUpdate";
 import { navigateToEntity } from "./navigate";
@@ -18,8 +21,50 @@ const running = new Promise<void>((resolve) => {
 const whenPluginsRun = () => running;
 
 /** The playing entry as plugins receive it: a metadata-only `QueueTrack`. */
-function queueTrack(e: { title: string; artist: string | null; album: string | null; durationSecs: number | null }) {
-  return { title: e.title, artist_name: e.artist, album_title: e.album, duration_secs: e.durationSecs };
+function queueTrack(e: { title: string; artist: string | null; album: string | null; durationSecs: number | null; live: boolean }) {
+  return { title: e.title, artist_name: e.artist, album_title: e.album, duration_secs: e.durationSecs, ...(e.live ? { is_live: true } : {}) };
+}
+
+/** The newest stream title the plugins were given (wall-clock ms). Kept, since
+ *  the service's list outlives the webview. */
+const HEARD_KEY = "vibo.liveRadio.heardUntil";
+
+/** `playback.onStreamTitle`: what stations said since the last time, oldest
+ *  first. With the screen off the webview is paused and the service keeps the
+ *  titles; `at` is when each was heard (mobile's own field). One call at a
+ *  time, and a title counts as given only once it was. */
+let delivering: Promise<void> = Promise.resolve();
+function deliverStreamTitles(heard: HeardTitle[]): Promise<void> {
+  const next = delivering.then(() => deliverNow(heard));
+  delivering = next.catch(() => {}); // the caller logs it; the next call goes on
+  return next;
+}
+
+async function deliverNow(heard: HeardTitle[]) {
+  await whenPluginsRun();
+  const until = Number(localStorage.getItem(HEARD_KEY)) || 0;
+  const fresh = heard.filter((h) => h.at > until);
+  for (const h of fresh) {
+    // Nobody listens while the plugins restart: these wait for them.
+    if (events.listeners("streamTitle").length === 0) return;
+    const text = cleanStreamTitle(h.title, h.station, []);
+    if (text) await events.emit("streamTitle", {
+      station: { title: h.station, artist_name: null, album_title: null, duration_secs: null, is_live: true },
+      text,
+      song: parseStreamSong(text, h.station),
+      at: h.at,
+    });
+    localStorage.setItem(HEARD_KEY, String(h.at));
+    // Live Radio names its rows by the millisecond it was told.
+    await new Promise((r) => setTimeout(r, 2));
+  }
+}
+
+/** Ask the service for the titles it kept, and hand on the new ones. */
+function catchUpStreamTitles() {
+  invoke<{ heard?: HeardTitle[] }>("player_state")
+    .then((s) => deliverStreamTitles(s.heard ?? []))
+    .catch((e) => console.error("handing the kept stream titles to the plugins failed", e));
 }
 
 /** Starts the plugins once and keeps them told what plays and which links arrive. */
@@ -35,6 +80,8 @@ export function PluginHost() {
   };
   const notify = useRef(p.showNotice);
   notify.current = p.showNotice;
+  const playback = useRef(p);
+  playback.current = p;
 
   useEffect(() => {
     let stopUpdates: (() => void) | null = null;
@@ -42,6 +89,7 @@ export function PluginHost() {
       snapshot: () => snap.current,
       notify: (text, kind, action) => notify.current({ kind, text, action }),
       navigate: navigateToEntity,
+      playTracks: (tracks, start) => playPluginTracks(playback.current, tracks, start),
     })
       .then(() => {
         pluginsRunning();
@@ -125,12 +173,34 @@ export function PluginHost() {
     };
   }, []);
 
+  // A station named another song, or the app came back from the background: ask
+  // the service for the titles it kept (player_state carries them).
+  const { state } = p;
+  useEffect(() => {
+    if (state?.heard) {
+      deliverStreamTitles(state.heard).catch((e) => console.error("handing stream titles to the plugins failed", e));
+    } else if (state?.live && state.streamTitle) {
+      catchUpStreamTitles();
+    }
+  }, [state?.heard, state?.live, state?.streamTitle]);
+  // And when Live Radio comes (back) up: what was named meanwhile.
+  useEffect(() => {
+    let wasUp = false;
+    return onPluginsChanged((all) => {
+      const up = all.some((x) => x.id === "live-radio" && x.status.state === "active");
+      if (up && !wasUp) catchUpStreamTitles();
+      wasUp = up;
+    });
+  }, []);
+
   // playback.onTrackStarted: each new item that plays.
   const started = useRef<string | null>(null);
   const key = p.state?.playing ? p.state.mediaId : null;
   useEffect(() => {
     if (!key || key === started.current || !p.current || p.current.key !== key) return;
     started.current = key;
+    // Never for a station: it isn't a song (onStreamTitle says what it plays).
+    if (p.current.live) return;
     void events.emit("trackStarted", queueTrack(p.current));
   }, [key, p.current]);
 

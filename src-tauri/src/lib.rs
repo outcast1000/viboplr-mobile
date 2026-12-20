@@ -201,6 +201,7 @@ pub fn run() {
             continuity::continue_match,
             queue::queue_get,
             queue::queue_play,
+            queue::queue_play_stations,
             queue::queue_insert,
             queue::queue_remove,
             queue::queue_move,

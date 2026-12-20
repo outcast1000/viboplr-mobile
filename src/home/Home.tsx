@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { searchKind, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
 import { ContinueCard } from "./ContinueCard";
+import { LiveRadioShelf } from "../liveRadio/LiveRadio";
 import { LibraryItems } from "./LibraryItems";
 import { useNav } from "../nav";
 import { Art } from "../player/Art";
@@ -28,7 +29,7 @@ import {
 const COOLDOWN_KEY = "vibo.home.radioSeedCooldown";
 
 /** Home, the app's one root screen: search on top (with the library's
- *  totals), what another device left to continue, Radio, the library itself
+ *  totals), what another device left to continue, Live radio, Radio, the library itself
  *  (browse, Liked songs, History), then the desktop's shelves in the desktop's
  *  order (Made for you, Your lists, Discover by decade, Forgotten favorites)
  *  and Recently added. A shelf with nothing to show is left out; one that
@@ -52,7 +53,7 @@ export function Home() {
       <div className="page-head search-head-home">
         <button className="field" onClick={() => nav.push({ kind: "search" })}>
           <SearchIcon size={20} />
-          <span>Search your library</span>
+          <span>Search music and radio</span>
         </button>
         <button className="avatar" aria-label="Settings and servers" onClick={() => nav.push({ kind: "settings" })}>
           <PersonIcon />
@@ -66,14 +67,19 @@ export function Home() {
       {totals.error && <p className="error pad">{totals.error}</p>}
       {!totals.data && !totals.error && <p className="hint pad">Loading…</p>}
       {tracks === 0 && (
-        <div className="empty-card">
-          <p>Add a Subsonic or Jellyfin server to start listening. Your library syncs to this phone, so it opens fast and works offline.</p>
-          <button onClick={() => nav.push({ kind: "settings" })}>Add a server</button>
-        </div>
+        <>
+          <LiveRadioShelf popular />
+          <h2 className="section-title">Your own music</h2>
+          <div className="empty-card">
+            <p>Have a music server? Add a Subsonic or Jellyfin server to play it here. Your library syncs to this phone, so it opens fast and works offline.</p>
+            <button onClick={() => nav.push({ kind: "settings" })}>Add a server</button>
+          </div>
+        </>
       )}
       {tracks != null && tracks > 0 && (
         <>
           <ContinueCard />
+          <LiveRadioShelf />
           <RadioShelf />
           <LibraryItems />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />

@@ -13,6 +13,8 @@ export type Page =
   | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "pluginSettings"; pluginId: string }
+  /** A plugin's own screen (`contributes.sidebarItems`). */
+  | { kind: "pluginView"; pluginId: string; viewId: string; title: string }
   | { kind: "nowPlaying" }
   | { kind: "queue" };
 

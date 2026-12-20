@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { countThresholdSecs, currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueView } from "../queue/types";
 
-const entry = (key: string) => ({ key, trackId: 1, title: key, artist: null, album: null, durationSecs: null });
+const entry = (key: string) => ({ key, trackId: 1, title: key, artist: null, album: null, durationSecs: null, live: false, imageUrl: null });
 const view = (keys: string[], index: number, inService: boolean): QueueView => ({
   entries: keys.map(entry),
   index,

@@ -44,6 +44,7 @@ const ARTWORK_PX: u32 = 512;
 pub struct Entry {
     /// Unique in the queue (a track may be queued twice); the service's media id.
     pub key: String,
+    /// The library track; 0 for a station, which is in no library.
     pub track_id: i64,
     #[serde(skip)]
     pub path: String,
@@ -51,6 +52,24 @@ pub struct Entry {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub duration_secs: Option<f64>,
+    /// An internet radio station, not a song: `path` is its stream's address
+    /// and `title` its name (desktop `QueueTrack.is_live`).
+    pub live: bool,
+    /// A station's logo.
+    pub image_url: Option<String>,
+}
+
+/// A station to play (`queue_play_stations`).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Station {
+    pub title: String,
+    pub url: String,
+    pub image_url: Option<String>,
+}
+
+fn is_http(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,7 +129,27 @@ impl Queue {
             artist: t.artist_name.clone(),
             album: t.album_title.clone(),
             duration_secs: t.duration_secs,
+            live: false,
+            image_url: None,
         }
+    }
+
+    /// A station's entry; an address that isn't http(s) is refused.
+    fn entry_of_station(&mut self, s: &Station) -> Result<Entry, String> {
+        if !is_http(&s.url) {
+            return Err(format!("\"{}\" has no address that can be played", s.title));
+        }
+        Ok(Entry {
+            key: self.mint_key(),
+            track_id: 0,
+            path: s.url.clone(),
+            title: s.title.clone(),
+            artist: None,
+            album: None,
+            duration_secs: None,
+            live: true,
+            image_url: s.image_url.clone().filter(|u| is_http(u)),
+        })
     }
 
     /// Where `insert` puts entries for `position`: past the end appends.
@@ -217,8 +256,9 @@ impl Queue {
                     file: Some(e.path.clone()),
                     thumb: None,
                     format: None,
-                    image_url: None,
+                    image_url: e.image_url.clone(),
                     media_type: None,
+                    is_live: e.live.then_some(true),
                 })
                 .collect(),
         }
@@ -294,7 +334,30 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<S
         artwork_url,
         duration_ms: track.duration_secs.filter(|d| *d > 0.0).map(|d| (d * 1000.0) as u64),
         video: track.media_type == "video",
+        live: false,
     })
+}
+
+/// A station's item: its own address, nothing to report to a server.
+fn station_item(e: &Entry) -> QueueItem {
+    QueueItem {
+        id: e.key.clone(),
+        track_id: 0,
+        report: None,
+        url: e.path.clone(),
+        title: e.title.clone(),
+        artist: None,
+        album: None,
+        artwork_url: e.image_url.clone(),
+        duration_ms: None,
+        video: false,
+        live: true,
+    }
+}
+
+/// The library tracks among `entries` (stations have no cover to fetch).
+fn library_ids(entries: &[Entry]) -> Vec<i64> {
+    entries.iter().filter(|e| !e.live).map(|e| e.track_id).collect()
 }
 
 /// The service's items for `entries`. A track gone from the library fails the
@@ -302,11 +365,15 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<S
 /// mirror and the service out of step.
 fn items_for<R: Runtime>(app: &AppHandle<R>, entries: &[Entry]) -> Result<Vec<QueueItem>, String> {
     let db = app.state::<AppState>().db.clone();
-    let ids: Vec<i64> = entries.iter().map(|e| e.track_id).collect();
+    let ids = library_ids(entries);
     let by_id: HashMap<i64, Track> = db.get_tracks_by_ids(&ids).map_err(|e| e.to_string())?.into_iter().map(|t| (t.id, t)).collect();
     let mut clients: HashMap<i64, ServerClient> = HashMap::new();
     let mut items = Vec::with_capacity(entries.len());
     for e in entries {
+        if e.live {
+            items.push(station_item(e));
+            continue;
+        }
         let track = by_id
             .get(&e.track_id)
             .ok_or_else(|| format!("\"{}\" is no longer in the library. Sync the server and try again", e.title))?;
@@ -327,7 +394,7 @@ fn items_for<R: Runtime>(app: &AppHandle<R>, entries: &[Entry]) -> Result<Vec<Qu
         let local = crate::downloads::local_url(app, &track.path);
         items.push(queue_item(&e.key, track, &clients[&collection_id], artwork, local)?);
     }
-    crate::art::prefetch(app, entries.iter().map(|e| e.track_id).collect(), ARTWORK_PX);
+    crate::art::prefetch(app, ids, ARTWORK_PX);
     Ok(items)
 }
 
@@ -384,7 +451,7 @@ fn sync_with_service<R: Runtime>(app: &AppHandle<R>, q: &mut Queue) -> Result<()
         let items = items_for(app, &q.entries)?;
         let index = q.index.clamp(0, items.len() as i32 - 1) as usize;
         // The current cover first, ahead of the queue-wide prefetch.
-        crate::art::prefetch(app, vec![q.entries[index].track_id], ARTWORK_PX);
+        crate::art::prefetch(app, library_ids(&q.entries[index..=index]), ARTWORK_PX);
         app.player().set_queue(&items, index, q.position_ms, false)?;
         app.player().set_repeat_mode(&q.mode)?;
         q.index = index as i32;
@@ -428,7 +495,8 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Queue {
     let Ok(dir) = profile_dir(app) else { return q };
     let (manifest, state) = crate::main_playlist::read(&dir);
     let Some(manifest) = manifest else { return q };
-    let paths: Vec<String> = manifest.tracks.iter().filter_map(|t| t.file.clone()).collect();
+    let is_live = |t: &BundleTrack| t.is_live == Some(true);
+    let paths: Vec<String> = manifest.tracks.iter().filter(|t| !is_live(t)).filter_map(|t| t.file.clone()).collect();
     let db = app.state::<AppState>().db.clone();
     let ids: HashMap<String, i64> = match db.find_track_ids_by_paths(&paths) {
         Ok(pairs) => pairs.into_iter().collect(),
@@ -440,6 +508,19 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Queue {
     let saved_index = state.as_ref().map(|s| s.queue_index).unwrap_or(-1);
     let mut index = -1;
     for (i, t) in manifest.tracks.iter().enumerate() {
+        if is_live(t) {
+            let station = Station { title: t.title.clone(), url: t.file.clone().unwrap_or_default(), image_url: t.image_url.clone() };
+            match q.entry_of_station(&station) {
+                Ok(e) => {
+                    if i as i32 == saved_index {
+                        index = q.entries.len() as i32;
+                    }
+                    q.entries.push(e);
+                }
+                Err(e) => log::error!("restoring the queue: a station was left out: {e}"),
+            }
+            continue;
+        }
         let Some(id) = t.file.as_ref().and_then(|p| ids.get(p)) else {
             log::warn!("restoring the queue: \"{}\" is no longer in the library; left out", t.title);
             continue;
@@ -456,6 +537,8 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Queue {
             artist: Some(t.artist.clone()).filter(|a| !a.is_empty()),
             album: t.album.clone(),
             duration_secs: t.duration_secs,
+            live: false,
+            image_url: None,
         });
     }
     if let Some(s) = state {
@@ -500,7 +583,9 @@ pub fn follow_player<R: Runtime>(app: &AppHandle<R>) {
                         q.index = i as i32;
                     }
                 }
-                q.position_ms = ev["positionMs"].as_u64().unwrap_or(0);
+                // A station has no place to resume at: it is joined live.
+                let live = ev["live"].as_bool() == Some(true);
+                q.position_ms = if live { 0 } else { ev["positionMs"].as_u64().unwrap_or(0) };
                 if let Some(mode) = ev["repeatMode"].as_str() {
                     q.mode = mode.to_string();
                 }
@@ -561,6 +646,31 @@ pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, star
                 Ok(PlayResult { view: q.view(), left_out })
             })
         })())
+    })
+    .await
+}
+
+/// Replace the queue with live stations and play the one at `start_index`
+/// (the Live Radio plugin's `playback.playTracks`, and its Home shelf).
+#[tauri::command]
+pub async fn queue_play_stations<R: Runtime>(app: AppHandle<R>, stations: Vec<Station>, start_index: usize) -> Result<QueueView, String> {
+    crate::commands::run_blocking(move || {
+        logged("queue_play_stations", with_queue(&app, |q| {
+            if stations.is_empty() || stations.len() > QUEUE_MAX {
+                return Err(format!("between 1 and {QUEUE_MAX} stations can be played at once"));
+            }
+            let entries = stations.iter().map(|s| q.entry_of_station(s)).collect::<Result<Vec<_>, _>>()?;
+            let items: Vec<QueueItem> = entries.iter().map(station_item).collect();
+            let index = start_index.min(entries.len() - 1);
+            app.player().set_queue(&items, index, 0, true)?;
+            app.player().set_repeat_mode(&q.mode)?;
+            q.entries = entries;
+            q.index = index as i32;
+            q.position_ms = 0;
+            q.in_service = true;
+            changed(&app, q);
+            Ok(q.view())
+        }))
     })
     .await
 }
@@ -781,6 +891,8 @@ mod tests {
                 artist: None,
                 album: None,
                 duration_secs: None,
+                live: false,
+                image_url: None,
             });
         }
         q.index = index;
@@ -855,6 +967,25 @@ mod tests {
         let ids: Vec<String> = ["a", "x"].iter().map(|s| s.to_string()).collect();
         assert!(m.reconcile(&ids, 0).is_err());
         assert_eq!(keys(&m), vec!["a"]);
+    }
+
+    #[test]
+    fn a_station_is_played_from_its_own_address_and_saved_as_live() {
+        let mut m = Queue::new();
+        let s = |url: &str, logo: &str| Station { title: "FM".into(), url: url.into(), image_url: Some(logo.into()) };
+        let e = m.entry_of_station(&s("http://radio.example:8000/live", "https://radio.example/logo.png")).unwrap();
+        let item = station_item(&e);
+        assert_eq!((item.url.as_str(), item.live, item.report.is_none()), ("http://radio.example:8000/live", true, true));
+        m.entries.push(e);
+        assert!(library_ids(&m.entries).is_empty());
+        let saved = &m.manifest().tracks[0];
+        assert_eq!((saved.is_live, saved.file.as_deref()), (Some(true), Some("http://radio.example:8000/live")));
+        assert_eq!(saved.image_url.as_deref(), Some("https://radio.example/logo.png"));
+        // No file, no app data: web addresses only.
+        for bad in ["", "file:///data/x", "content://x", "javascript:1"] {
+            assert!(m.entry_of_station(&s(bad, "")).is_err(), "{bad}");
+        }
+        assert_eq!(m.entry_of_station(&s("https://a.example/", "file:///x")).unwrap().image_url, None);
     }
 
     #[test]

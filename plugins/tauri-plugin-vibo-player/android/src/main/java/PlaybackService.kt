@@ -10,9 +10,12 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Metadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -57,6 +60,8 @@ class PlaybackService : MediaSessionService() {
     private fun checkCount() {
         main.removeCallbacks(countCheck)
         val player = session?.player ?: return
+        // A station is never a play, whatever length its stream claims.
+        if (LiveStations.isLive(player.currentMediaItem)) return
         if (player.duration != C.TIME_UNSET) counter.setDuration(player.duration)
         val wait = counter.check(SystemClock.elapsedRealtime(), System.currentTimeMillis()) ?: return
         // A little past the threshold, so the check lands on the far side of it.
@@ -78,7 +83,11 @@ class PlaybackService : MediaSessionService() {
         // (a film's AC-3 or DTS sound).
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val sources = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(StationDataSource.Factory(this))
+            .setLoadErrorHandlingPolicy(StationRetryPolicy())
         val player = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(sources)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -98,6 +107,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) skipsInARow = 0
+                player.currentMediaItem?.let { LiveStations.retriesOf(it.mediaId)?.playing(isPlaying, SystemClock.elapsedRealtime()) }
                 counter.playing(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 checkCount()
             }
@@ -107,10 +117,41 @@ class PlaybackService : MediaSessionService() {
             private var countedId: String? = null
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val station = mediaItem?.takeIf(LiveStations::isLive)
+                val another = LiveNow.begin(station?.mediaId)
+                if (station != null) {
+                    // Paused, it must not connect: it would play old sound later.
+                    if (!player.playWhenReady) player.stop()
+                    // The item may still name the song it played last time.
+                    if (another) showStation(player, station, null)
+                }
                 val id = mediaItem?.mediaId
                 if (id != countedId || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                     countedId = id
                     beginCount(mediaItem)
+                }
+            }
+
+            // Pausing a station disconnects it: what it holds would be old by
+            // the time play is pressed. Play then connects again, live.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                val item = player.currentMediaItem
+                if (!LiveStations.isLive(item)) return
+                if (playWhenReady) {
+                    item?.let { LiveStations.retriesOf(it.mediaId)?.reset() }
+                    return
+                }
+                player.stop()
+                player.seekToDefaultPosition()
+            }
+
+            /** The station's own word on what is on the air. */
+            override fun onMetadata(metadata: Metadata) {
+                val item = player.currentMediaItem ?: return
+                if (!LiveStations.isLive(item)) return
+                for (i in 0 until metadata.length()) {
+                    val raw = (metadata[i] as? IcyInfo)?.title ?: continue
+                    onStationTitle(player, item, raw)
                 }
             }
 
@@ -125,6 +166,21 @@ class PlaybackService : MediaSessionService() {
             // track's fault: playback stops on that item rather than running
             // through the whole queue, and so it does after a few skips in a row.
             override fun onPlayerError(error: PlaybackException) {
+                val station = player.currentMediaItem?.takeIf(LiveStations::isLive)
+                if (station != null && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    // Held too long (a phone call): the station is fine, join it live.
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    return
+                }
+                if (station != null) {
+                    // Already retried (StationRetryPolicy): it is given up on,
+                    // and the queue stays where it is.
+                    Log.e(TAG, "a station failed: ${error.errorCodeName}", error)
+                    player.pause()
+                    LiveNow.failed(station.mediaId, stationName(station), error.errorCodeName)
+                    return
+                }
                 Log.e(TAG, "playback error at item ${player.currentMediaItemIndex}: ${error.errorCodeName}", error)
                 val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
@@ -147,6 +203,28 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat_vibo) },
         )
+    }
+
+    /** The station's name: kept in `station` while `title` shows the song. */
+    private fun stationName(item: MediaItem): String =
+        (item.mediaMetadata.station ?: item.mediaMetadata.title)?.toString().orEmpty()
+
+    /** Put what is on the air on the notification and lock screen, the station
+     *  under it. Same address, so the stream plays on. */
+    private fun onStationTitle(player: Player, item: MediaItem, raw: String) {
+        if (!LiveNow.setTitle(stationName(item), raw, System.currentTimeMillis())) return
+        showStation(player, item, LiveNow.title)
+    }
+
+    private fun showStation(player: Player, item: MediaItem, title: String?) {
+        val name = stationName(item)
+        val shown = item.mediaMetadata
+        if (shown.title?.toString() == (title ?: name) && shown.artist?.toString() == name.takeIf { title != null }) return
+        val meta = item.mediaMetadata.buildUpon()
+            .setTitle(title ?: name)
+            .setArtist(if (title != null) name else null)
+            .build()
+        player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(meta).build())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

@@ -5,6 +5,10 @@
 // with UNSUPPORTED_ON_MOBILE and the name of what was denied. Never a silent
 // no-op, never an empty answer.
 
+//
+// One exception, the owner's (2026-12-20): the bundled Live Radio plugin plays
+// its stations (GRANTS), because most people have no server of their own.
+
 /** The error code of every denial. */
 export const UNSUPPORTED_ON_MOBILE = "UNSUPPORTED_ON_MOBILE";
 /** The error code of a mobile-supported part that isn't built yet. */
@@ -46,11 +50,28 @@ export const DENIED_CONTRIBUTES: readonly string[] = [
 export const PLUGIN_ENV_NAMES: readonly string[] = ["LASTFM_API_KEY", "LASTFM_API_SECRET"];
 
 /**
+ * What a denied part is allowed for, by plugin id. Only the plugins that come
+ * with the app load, and their updates must be signed by Vibo's plugin key for
+ * that very id (plugin_update.rs), so an id can't be borrowed.
+ *
+ * Live Radio: a screen of its own, station search, and playing. What it plays
+ * is still held to live stations and the user's own library (livePlay.ts).
+ */
+const GRANTS: Readonly<Record<string, { contributes: readonly string[]; permissions: readonly string[]; paths: readonly string[] }>> = {
+  "live-radio": {
+    contributes: ["sidebarItems", "searchProviders"],
+    permissions: ["playback:control"],
+    paths: ["playback.playTracks", "search.onQuery"],
+  },
+};
+
+/**
  * Permissions denied on mobile, in the desktop's vocabulary
  * (src/pluginWorker/permissions.ts). `lyrics:write` stays allowed: lyrics go
  * to Vibo's own store.
  */
-export function isDeniedPermission(perm: string): boolean {
+export function isDeniedPermission(perm: string, pluginId?: string): boolean {
+  if (pluginId && GRANTS[pluginId]?.permissions.includes(perm)) return false;
   return (
     perm === "programs:run" ||
     perm.startsWith("exec:") ||
@@ -111,7 +132,8 @@ const DENIED_MENU_ITEMS: Readonly<Record<string, readonly string[]>> = {
   lastfm: ["play-full-album", "lastfm-radio"],
 };
 
-export function isDeniedPath(path: string): boolean {
+export function isDeniedPath(path: string, pluginId?: string): boolean {
+  if (pluginId && GRANTS[pluginId]?.paths.includes(path)) return false;
   return DENIED_PATHS.some((d) => (d.endsWith(".") ? path.startsWith(d) : path === d));
 }
 
@@ -139,7 +161,9 @@ export interface MobileManifest {
 /** Apply the mobile rules to a manifest. */
 export function forMobile(manifest: PluginManifest): MobileManifest {
   const contributes = { ...(manifest.contributes ?? {}) };
-  const deniedContributes = Object.keys(contributes).filter((k) => DENIED_CONTRIBUTES.includes(k));
+  const deniedContributes = Object.keys(contributes).filter(
+    (k) => DENIED_CONTRIBUTES.includes(k) && !GRANTS[manifest.id]?.contributes.includes(k),
+  );
   for (const k of deniedContributes) delete contributes[k];
   const deniedItems = DENIED_MENU_ITEMS[manifest.id] ?? [];
   if (deniedItems.length > 0 && Array.isArray(contributes.contextMenuItems)) {
@@ -150,7 +174,7 @@ export function forMobile(manifest: PluginManifest): MobileManifest {
       deniedContributes.push("contextMenuItems");
     }
   }
-  const deniedPermissions = (manifest.permissions ?? []).filter(isDeniedPermission);
+  const deniedPermissions = (manifest.permissions ?? []).filter((p) => isDeniedPermission(p, manifest.id));
   return {
     manifest: { ...manifest, contributes },
     deniedPermissions,

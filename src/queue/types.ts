@@ -10,6 +10,10 @@ export interface QueueEntry {
   artist: string | null;
   album: string | null;
   durationSecs: number | null;
+  /** An internet radio station, not a song: `title` is its name and `trackId` 0. */
+  live: boolean;
+  /** A station's logo. */
+  imageUrl: string | null;
 }
 
 /** `queue_get` / the `queue-changed` event (`queue.rs` `QueueView`). */

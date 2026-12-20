@@ -56,6 +56,8 @@ export function pageView(top: Page | undefined): { view: string; entity: UiConte
       return { view: "settings", entity: null };
     case "pluginSettings":
       return { view: "extensions", entity: null };
+    case "pluginView":
+      return { view: `plugin:${top.pluginId}:${top.viewId}`, entity: null };
     case "nowPlaying":
       return { view: "nowplaying", entity: null };
     case "queue":

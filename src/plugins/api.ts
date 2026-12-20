@@ -82,6 +82,8 @@ export interface ApiDeps {
   listPlugins: () => { id: string; name: string; version: string; enabled: boolean }[];
   /** Open an entity's page (`ui.navigateToEntity`); rejects when it isn't in the library. */
   navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
+  /** Play what `playback.playTracks` was given (livePlay.ts); only for a plugin mobile lets play. */
+  playTracks: (tracks: unknown, startIndex: unknown) => Promise<void>;
   /** A plugin's view (its settings panel): `ui.setViewData`. */
   setViewData: (viewId: string, data: unknown) => void;
 }
@@ -171,6 +173,17 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     "playback.getQueue": () => deps.snapshot().queue,
     "plugins.list": () => deps.listPlugins(),
     "playback.onTrackStarted": (handler: unknown) => subscribe(pluginId, "trackStarted", handler),
+    "playback.onStreamTitle": (handler: unknown) => subscribe(pluginId, "streamTitle", handler),
+    // Denied but for Live Radio (mobileRules.ts GRANTS).
+    "playback.playTracks": (tracks: unknown, startIndex?: unknown) => deps.playTracks(tracks, startIndex),
+    "home.onFetchShelf": (shelfId: unknown, handler: unknown) => {
+      if (typeof handler !== "function") throw new TypeError("home.onFetchShelf: the handler must be a function");
+      return events.setShelfFetcher(pluginId, String(shelfId), handler as AnyFn);
+    },
+    "search.onQuery": (providerId: unknown, handler: unknown) => {
+      if (typeof handler !== "function") throw new TypeError("search.onQuery: the handler must be a function");
+      return events.setSearcher(pluginId, String(providerId), handler as AnyFn);
+    },
     "playback.onTrackScrobbled": (handler: unknown) => subscribe(pluginId, "trackScrobbled", handler),
     "playback.reportScrobble": (report: unknown) => {
       events.reportScrobble(pluginId, report);
@@ -420,8 +433,9 @@ export function buildMobileApi(deps: ApiDeps): ApiTree {
   const impl = implemented(deps);
   const tree: ApiTree = {};
   for (const path of Object.keys(PERMISSION_TABLE)) {
-    if (impl[path]) setPath(tree, path, impl[path]);
-    else if (isDeniedPath(path)) setPath(tree, path, failing(path, () => unsupported(path)));
+    // Denied first: some paths are implemented for one plugin only.
+    if (isDeniedPath(path, deps.pluginId)) setPath(tree, path, failing(path, () => unsupported(path)));
+    else if (impl[path]) setPath(tree, path, impl[path]);
     else setPath(tree, path, failing(path, () => notYet(path)));
   }
   return tree;
@@ -436,13 +450,14 @@ export function classifyPaths(): { implemented: string[]; denied: string[]; notY
     notify: () => {},
     listPlugins: () => [],
     navigate: async () => {},
+    playTracks: async () => {},
     setViewData: () => {},
     runAction: () => {},
   });
   const out = { implemented: [] as string[], denied: [] as string[], notYet: [] as string[] };
   for (const path of Object.keys(PERMISSION_TABLE)) {
-    if (impl[path]) out.implemented.push(path);
-    else if (isDeniedPath(path)) out.denied.push(path);
+    if (isDeniedPath(path)) out.denied.push(path);
+    else if (impl[path]) out.implemented.push(path);
     else out.notYet.push(path);
   }
   return out;
