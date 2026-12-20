@@ -3,7 +3,7 @@
 // desktop's own (libmpv, the website, screenshots, the code count, the smoke
 // test reminder).
 //
-// Usage: node scripts/bump.mjs [0.3.0] [--autocommit]
+// Usage: node scripts/bump.mjs [0.3.0] [--autocommit [--watch]]
 //
 // With no version argument: bumps patch (0.3.0 -> 0.3.1), or the prerelease
 // counter when the current version is a beta (0.3.1-beta.1 -> 0.3.1-beta.2).
@@ -15,6 +15,9 @@
 //   3. Warns when a bundled plugin with a release feed (Community) is behind
 //      its latest release
 //   4. Commits, tags, and pushes (with --autocommit); otherwise prints the commands
+//   5. With --watch (needs --autocommit): follows the release run on GitHub
+//      until it ends, then checks the release is published with its APK
+//      (scripts/lib/watchRelease.mjs). Exits non-zero when it didn't.
 //
 // The pushed tag starts .github/workflows/release.yml, which builds the signed
 // APK that the in-app updater (src-tauri/src/app_update.rs) installs.
@@ -34,14 +37,26 @@ import { execSync } from "child_process";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { nextVersion } from "./lib/version.mjs";
+import { watchRelease } from "./lib/watchRelease.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const autocommit = args.includes("--autocommit");
+const watch = args.includes("--watch");
 let version = args.find((a) => !a.startsWith("--"));
 
 function git(cmd) {
   return execSync(`git ${cmd}`, { cwd: root, encoding: "utf-8" }).trim();
+}
+
+if (watch && !autocommit) {
+  console.error("✗ --watch follows the release this script pushes, so it needs --autocommit.");
+  process.exit(1);
+}
+const unknown = args.filter((a) => a.startsWith("--") && a !== "--autocommit" && a !== "--watch");
+if (unknown.length) {
+  console.error(`✗ Unknown option ${unknown.join(", ")}. Usage: node scripts/bump.mjs [x.y.z] [--autocommit [--watch]]`);
+  process.exit(1);
 }
 
 if (version && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) {
@@ -272,6 +287,12 @@ if (autocommit) {
   }
   console.log(`Done! Released v${version}${isBeta ? " (beta prerelease)" : ""}.`);
   console.log("The release workflow now tests, builds the signed APK and publishes it.");
+  if (watch) {
+    const ok = await watchRelease({ tag: `v${version}`, sha: git("rev-parse HEAD"), cwd: root });
+    process.exit(ok ? 0 : 1);
+  } else {
+    console.log("Re-run with --watch next time to follow it here.");
+  }
 } else {
   console.log(`\nFiles updated. To commit, tag and release:\n`);
   console.log(`  git add ${files}`);
