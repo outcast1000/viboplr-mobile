@@ -7,6 +7,7 @@ import { downloadsStatus, useDownloadsOverview } from "../downloads/DownloadsPag
 import { progressPercent, useDownloadProgress } from "../downloads/api";
 import { likedTracks, useLikesChanged } from "../likes/api";
 import { useLoad } from "../library/Lists";
+import { usePageReturns } from "../ui/PageFrame";
 
 type Browse = Extract<Page, { kind: "browse" }>;
 const BROWSE: Browse[] = [
@@ -43,9 +44,10 @@ export function LibraryItems() {
  *  waiting to be sent (only while reporting is on), with a Retry. */
 function HistoryRow() {
   const nav = useNav();
-  const plays = useLoad(historyPlayCount, "history play count", []);
+  const returns = usePageReturns();
+  const plays = useLoad(historyPlayCount, "history play count", [returns], true);
   const [pendingKey, setPendingKey] = useState(0);
-  const pending = useLoad(pendingReports, "waiting play reports", [pendingKey]);
+  const pending = useLoad(pendingReports, "waiting play reports", [pendingKey, returns], true);
   const [retrying, setRetrying] = useState(false);
 
   async function retry() {
@@ -93,7 +95,7 @@ function LikedRow() {
   const nav = useNav();
   const [tick, setTick] = useState(0);
   useLikesChanged(() => setTick((t) => t + 1), []);
-  const liked = useLoad(() => likedTracks(), "liked songs", [tick]);
+  const liked = useLoad(() => likedTracks(), "liked songs", [tick], true);
   const n = liked.data?.length;
   return (
     <li>

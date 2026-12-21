@@ -35,6 +35,15 @@ export const AUTO_DECADE_KIND_PREFIX = "auto:decade:";
 export const RADIO_STATION_COUNT = 10;
 export const FORGOTTEN_MIX_COUNT = 6;
 export const MIX_SIZE = 25;
+
+/** How long Home keeps its picked shelves (Radio, the mixes) before picking anew. */
+export const PICKS_TTL_MS = 30 * 60 * 1000;
+
+/** Whether Home, back on screen, picks those shelves again: the library
+ *  changed since, or they are old. Otherwise back shows the same tiles. */
+export function picksAreStale(last: { at: number; tracks: number }, tracks: number, now: number): boolean {
+  return last.tracks !== tracks || now - last.at >= PICKS_TTL_MS;
+}
 export const YOUR_LISTS_SIZE = 30;
 
 /** Made for you: the auto mixes other than the decades, in the backend's order. */

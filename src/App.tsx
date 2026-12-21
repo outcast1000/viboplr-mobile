@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HistoryPage } from "./history/HistoryPage";
 import { Home } from "./home/Home";
 import { LikedPage } from "./likes/LikedPage";
 import { DownloadsPage } from "./downloads/DownloadsPage";
 import { KindList, AlbumView, ArtistView, TagView } from "./library/Lists";
-import { NavContext, type Nav, type Page } from "./nav";
+import { NavContext, useNav, type Nav, type Page } from "./nav";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { NoticeBar } from "./player/NoticeBar";
 import { NowPlaying } from "./player/NowPlaying";
@@ -18,11 +18,13 @@ import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
 import { PluginViewPage } from "./plugins/PluginViewPage";
 import { BackIcon } from "./ui/icons";
+import { PageFrame } from "./ui/PageFrame";
 import { UpdateProvider } from "./update/UpdateContext";
 import { UpdateBanner } from "./update/UpdateViews";
 
 /** One root screen, Home (search on top, the library and the shelves), with
- *  pages pushed over it. Pages push onto browser history so the system back
+ *  pages pushed over it. A covered page stays mounted, hidden (PageFrame), so
+ *  back shows it as it was left. Pages push onto browser history so the system back
  *  gesture closes the top one (and never touches playback). */
 export default function App() {
   return (
@@ -36,13 +38,18 @@ export default function App() {
 }
 
 function Shell() {
-  const [stack, setStack] = useState<Page[]>([]);
+  const [stack, setStack] = useState<{ id: number; page: Page }[]>([]);
   const depth = useRef(0);
   depth.current = stack.length;
+  const nextId = useRef(1);
+  // Where each page was scrolled when the next one covered it; 0 is Home.
+  const scrolls = useRef<number[]>([]);
 
   useEffect(() => {
     const onPop = () => setStack((s) => s.slice(0, -1));
     window.addEventListener("popstate", onPop);
+    // The shell puts the scroll back itself, once the page is showing again.
+    window.history.scrollRestoration = "manual";
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
@@ -50,8 +57,10 @@ function Shell() {
     () => ({
       push: (p: Page) => {
         window.history.pushState({ depth: depth.current + 1 }, "");
-        setStack((s) => [...s, p]);
-        window.scrollTo(0, 0);
+        scrolls.current[depth.current] = window.scrollY;
+        scrolls.current.length = depth.current + 1;
+        const id = nextId.current++;
+        setStack((s) => [...s, { id, page: p }]);
       },
       back: () => window.history.back(),
     }),
@@ -64,7 +73,11 @@ function Shell() {
     return () => setPluginNavigator(null);
   }, [nav]);
 
-  const top = stack[stack.length - 1];
+  const topEntry = stack[stack.length - 1];
+  const top = topEntry?.page;
+  useLayoutEffect(() => {
+    window.scrollTo(0, scrolls.current[stack.length] ?? 0);
+  }, [topEntry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What's on screen, for plugins (ui.getContext).
   useUiContextFeed(top);
   const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
@@ -84,27 +97,14 @@ function Shell() {
         )}
         {!fullPlayer && <UpdateBanner />}
         <main className="app">
-          {top?.kind === "album" && <AlbumView album={top.album} />}
-          {top?.kind === "artist" && <ArtistView artist={top.artist} />}
-          {top?.kind === "tag" && <TagView tag={top.tag} />}
-          {top?.kind === "browse" && (
-            <section>
-              <div className="page-head">
-                <h1>{top.title}</h1>
-              </div>
-              <KindList entity={top.entity} mediaType={top.mediaType} sort={top.sort} sortDir={top.sortDir} />
-            </section>
-          )}
-          {top?.kind === "search" && <SearchPage initialQuery={top.query} />}
-          {top?.kind === "history" && <HistoryPage />}
-          {top?.kind === "liked" && <LikedPage />}
-          {top?.kind === "downloads" && <DownloadsPage />}
-          {top?.kind === "settings" && <Settings />}
-          {top?.kind === "pluginSettings" && <PluginSettingsPage pluginId={top.pluginId} />}
-          {top?.kind === "pluginView" && <PluginViewPage pluginId={top.pluginId} viewId={top.viewId} title={top.title} />}
-          {top?.kind === "nowPlaying" && <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />}
-          {top?.kind === "queue" && <QueueScreen />}
-          {!top && <Home />}
+          <PageFrame active={!top}>
+            <Home />
+          </PageFrame>
+          {stack.map((e) => (
+            <PageFrame key={e.id} active={e === topEntry}>
+              <PageView page={e.page} />
+            </PageFrame>
+          ))}
         </main>
         <div className="bottom">
           <NoticeBar />
@@ -113,4 +113,43 @@ function Shell() {
       </div>
     </NavContext.Provider>
   );
+}
+
+function PageView({ page }: { page: Page }) {
+  const nav = useNav();
+  switch (page.kind) {
+    case "album":
+      return <AlbumView album={page.album} />;
+    case "artist":
+      return <ArtistView artist={page.artist} />;
+    case "tag":
+      return <TagView tag={page.tag} />;
+    case "browse":
+      return (
+        <section>
+          <div className="page-head">
+            <h1>{page.title}</h1>
+          </div>
+          <KindList entity={page.entity} mediaType={page.mediaType} sort={page.sort} sortDir={page.sortDir} />
+        </section>
+      );
+    case "search":
+      return <SearchPage initialQuery={page.query} />;
+    case "history":
+      return <HistoryPage />;
+    case "liked":
+      return <LikedPage />;
+    case "downloads":
+      return <DownloadsPage />;
+    case "settings":
+      return <Settings />;
+    case "pluginSettings":
+      return <PluginSettingsPage pluginId={page.pluginId} />;
+    case "pluginView":
+      return <PluginViewPage pluginId={page.pluginId} viewId={page.viewId} title={page.title} />;
+    case "nowPlaying":
+      return <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />;
+    case "queue":
+      return <QueueScreen />;
+  }
 }

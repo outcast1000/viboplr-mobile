@@ -11,6 +11,7 @@ import { pluginsStarted } from "../plugins/host";
 import { toStation } from "../plugins/livePlay";
 import type { Station } from "../queue/api";
 import { RadioIcon } from "../ui/icons";
+import { usePageReturns } from "../ui/PageFrame";
 
 const PLUGIN = "live-radio";
 const PAGE: Page = { kind: "pluginView", pluginId: PLUGIN, viewId: "radio", title: "Live radio" };
@@ -58,10 +59,13 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   const play = usePlayStation();
   const [load, setLoad] = useState<Load>(null);
   const [attempt, setAttempt] = useState(0);
+  // Back from the plugin's screen the favorites may have changed.
+  const returns = usePageReturns();
 
   useEffect(() => {
     let live = true;
-    setLoad(null);
+    // Stations already on screen stay until the new answer.
+    setLoad((l) => (l?.error ? null : l));
     (async () => {
       await pluginsStarted();
       const mine = stationRows(await events.fetchShelf(PLUGIN, "favorites", SHELF_SIZE));
@@ -72,11 +76,11 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
         console.error("loading the live radio shelf failed", e);
         return { rows: [], favorites: false, error: e instanceof Error ? e.message : String(e) };
       })
-      .then((r) => live && setLoad(r));
+      .then((r) => live && setLoad((l) => (r.error && l && !l.error ? l : r)));
     return () => {
       live = false;
     };
-  }, [popular, attempt]);
+  }, [popular, attempt, returns]);
 
   if (load && !load.error && load.rows.length === 0) {
     return (

@@ -43,16 +43,23 @@ async function allPages<T>(page: (offset: number, limit: number) => Promise<T[]>
   }
 }
 
-/** Loads once per `deps`; shows loading, failure and empty states (feedback rule). */
-export function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[]): { data: T | null; error: string | null } {
+/** Loads once per `deps`; shows loading, failure and empty states (feedback rule).
+ *  With `keep`, what is shown stays until the new answer replaces it. */
+export function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[], keep = false): { data: T | null; error: string | null } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setData(null);
-    setError(null);
+    if (!keep) {
+      setData(null);
+      setError(null);
+    }
     load()
-      .then((d) => live && setData(d))
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        setError(null);
+      })
       .catch((e) => {
         console.error(`loading ${what} failed`, e);
         if (live) setError(String(e));

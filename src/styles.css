@@ -42,8 +42,8 @@ body {
 .app {
   padding: 0 0 16px;
 }
-.app > p,
-.app > section > p {
+.page > p,
+.page > section > p {
   margin-left: 16px;
   margin-right: 16px;
 }

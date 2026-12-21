@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePlayback } from "../player/PlayerContext";
 import { Art } from "../player/Art";
+import { usePageReturns } from "../ui/PageFrame";
 import { onPluginsChanged } from "../plugins/host";
 import { continueSubtitle, dismiss, loadContinue, type ContinuePlan, type ContinuitySession } from "./continue";
 
 /** "Continue from Vibo on Mac": what another of your devices left playing,
- *  with as much of it as your servers have. Asked when Home opens, when a
+ *  with as much of it as your servers have. Asked when Home opens or is back on screen, when a
  *  plugin starts (the Community plugin may still be loading) and when the
  *  app comes back to the foreground. Nothing shows while it's asked, or when
  *  there is nothing to continue; a failure is logged, since nobody asked for
@@ -29,6 +30,11 @@ export function ContinueCard() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
+
+  const returns = usePageReturns();
+  useEffect(() => {
+    if (returns > 0) refresh();
+  }, [returns, refresh]);
 
   if (!found) return null;
   const { session, plan } = found;

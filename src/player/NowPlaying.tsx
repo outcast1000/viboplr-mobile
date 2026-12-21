@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatDuration } from "../library/api";
 import { EntryArt } from "./StationArt";
 import { InlineVideo } from "./InlineVideo";
+import { usePageActive } from "../ui/PageFrame";
 import { usePlayback } from "./PlayerContext";
 import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
 import { setTrackLikeState, useTrackLikeState } from "../likes/api";
@@ -35,6 +36,8 @@ const MODE_LABEL = { normal: "Repeat off", "repeat-all": "Repeat all", "repeat-o
 /** The full player, opened from the mini player. Back closes it; playback goes on. */
 export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; onClose: () => void }) {
   const p = usePlayback();
+  // False while the queue covers this page: the video and the cue clock stop.
+  const onScreen = usePageActive();
   // While the thumb is held the bar shows where it is, not where playback is.
   const [dragMs, setDragMs] = useState<number | null>(null);
   // A station is never the song: what it says is on the air is, when it says.
@@ -80,7 +83,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const live = !!p.state && !!p.current && p.state.mediaId === p.current.key;
   usePositionFeed(
     live ? { positionMs: p.state!.positionMs, at: p.state!.at, playing: p.state!.playing } : { positionMs: p.positionMs, at: 0, playing: false },
-    showCues,
+    showCues && onScreen,
   );
   // A waveform someone shared (Community), for the seek bar.
   const peaks = useWaveform(
@@ -124,7 +127,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
       </div>
       {isVideo ? (
         <>
-          <InlineVideo />
+          {onScreen && <InlineVideo />}
           <button className="secondary watch" onClick={() => void watch()}>
             Full screen
           </button>
@@ -138,7 +141,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
               cues={cues}
               beats={cueSheet.sheet.beats}
               camera={cueSheet.sheet.camera}
-              playing={p.state?.playing === true && live}
+              playing={p.state?.playing === true && live && onScreen}
               author={cueSheet.author}
               timingNote={cueTimingNote(cueSheet.durationSecs, p.current.durationSecs)}
             />

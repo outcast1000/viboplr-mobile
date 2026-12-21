@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -239,6 +239,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [state, queue, currentIndex, current, air, positionMs, durationMs, playingIntent, loading, notice, run]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Holds playback still for a page another one covers: it doesn't redraw every
+ *  second while hidden, and catches up when it is back on screen. */
+export function PlaybackFreeze({ frozen, children }: { frozen: boolean; children: ReactNode }) {
+  const now = usePlayback();
+  const held = useRef(now);
+  if (!frozen) held.current = now;
+  return <Ctx.Provider value={held.current}>{children}</Ctx.Provider>;
 }
 
 export function usePlayback(): Playback {

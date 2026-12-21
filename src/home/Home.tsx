@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { searchKind, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
 import { ContinueCard } from "./ContinueCard";
 import { LiveRadioShelf } from "../liveRadio/LiveRadio";
 import { LibraryItems } from "./LibraryItems";
 import { useNav } from "../nav";
+import { usePageReturns } from "../ui/PageFrame";
 import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
 import { pickRadioSeeds, useRadio } from "../radio/radio";
@@ -17,6 +18,7 @@ import {
   forgottenMixName,
   homeMixes,
   madeForYou,
+  picksAreStale,
   MIX_SIZE,
   RADIO_STATION_COUNT,
   trackCountLabel,
@@ -36,16 +38,32 @@ const COOLDOWN_KEY = "vibo.home.radioSeedCooldown";
  *  fails says so. */
 export function Home() {
   const nav = useNav();
+  // Home stays mounted under the pages pushed over it. Back on screen it reads
+  // the library's facts again, quietly; what it picked at random stays.
+  const returns = usePageReturns();
+  const [picks, setPicks] = useState(0);
   const totals = useLoad(
     () => Promise.all([searchKind({ entity: "tracks", limit: 1 }), searchKind({ entity: "albums", limit: 1 })]),
     "library totals",
-    [],
+    [returns],
+    true,
   );
-  const newest = useLoad(() => searchKind({ entity: "albums", sort: "added", sortDir: "desc", limit: 14 }), "newest albums", []);
-  const lists = useLoad(() => yourLists(YOUR_LISTS_SIZE), "your lists", []);
-  const mixes = useLoad(homeMixes, "home mixes", []);
-  const forgotten = useLoad(() => forgottenMixes(FORGOTTEN_MIX_COUNT, MIX_SIZE), "forgotten favorites", []);
+  const newest = useLoad(() => searchKind({ entity: "albums", sort: "added", sortDir: "desc", limit: 14 }), "newest albums", [returns], true);
+  const lists = useLoad(() => yourLists(YOUR_LISTS_SIZE), "your lists", [returns], true);
+  const mixes = useLoad(homeMixes, "home mixes", [picks], true);
+  const forgotten = useLoad(() => forgottenMixes(FORGOTTEN_MIX_COUNT, MIX_SIZE), "forgotten favorites", [picks], true);
   const tracks = totals.data?.[0].total ?? null;
+  const picked = useRef<{ at: number; tracks: number } | null>(null);
+  useEffect(() => {
+    if (tracks == null) return;
+    const now = Date.now();
+    if (!picked.current) {
+      picked.current = { at: now, tracks };
+    } else if (picksAreStale(picked.current, tracks, now)) {
+      picked.current = { at: now, tracks };
+      setPicks((n) => n + 1);
+    }
+  }, [returns, tracks]);
   const albums = newest.data?.albums ?? [];
 
   return (
@@ -80,7 +98,7 @@ export function Home() {
         <>
           <ContinueCard />
           <LiveRadioShelf />
-          <RadioShelf />
+          <RadioShelf picks={picks} />
           <LibraryItems />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
           <ListsShelf lists={lists.data} error={lists.error} />
@@ -159,7 +177,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
 
 /** Stations from songs you'll like (`pick_radio_seeds`); a seed shown on the
  *  last refreshes is cooled down so the row changes (desktop rule). */
-function RadioShelf() {
+function RadioShelf({ picks }: { picks: number }) {
   const startRadio = useRadio();
   const [seeds, setSeeds] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +195,7 @@ function RadioShelf() {
       .then((s) => {
         if (!live) return;
         setSeeds(s);
+        setError(null);
         try {
           localStorage.setItem(COOLDOWN_KEY, JSON.stringify(rememberShownSeeds(exclude, s.map((t) => t.id), RADIO_STATION_COUNT)));
         } catch (e) {
@@ -190,7 +209,7 @@ function RadioShelf() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [picks]);
 
   if (!error && (!seeds || seeds.length === 0)) return null;
   return (
