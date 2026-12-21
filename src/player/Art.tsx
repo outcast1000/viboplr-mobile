@@ -13,11 +13,14 @@ export function Art({
   px,
   className,
   subject = "track",
+  previewPx,
 }: {
   trackId: number | null | undefined;
   px: 128 | 512 | 1024;
   className?: string;
   subject?: ArtSubject;
+  /** A size already on screen elsewhere, drawn until `px` has loaded. */
+  previewPx?: 128 | 512;
 }) {
   const key = trackId == null ? null : `${subject}/${trackId}`;
   const [failed, setFailed] = useState<string | null>(null);
@@ -51,5 +54,17 @@ export function Art({
       </div>
     );
   }
-  return <img className={`art ${className ?? ""}`} src={artUrl(trackId, px, subject, reload)} alt="" loading="lazy" onError={onError} />;
+  return (
+    <img
+      // With a preview each subject gets its own element: a reused one would
+      // keep the last picture over the preview while the new one loads.
+      key={previewPx ? key : undefined}
+      className={`art ${className ?? ""}`}
+      style={previewPx ? { background: `center / cover no-repeat url("${artUrl(trackId, previewPx, subject, reload)}") var(--line)` } : undefined}
+      src={artUrl(trackId, px, subject, reload)}
+      alt=""
+      loading={previewPx ? "eager" : "lazy"}
+      onError={onError}
+    />
+  );
 }

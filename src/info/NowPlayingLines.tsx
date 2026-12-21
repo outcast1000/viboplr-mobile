@@ -46,29 +46,25 @@ export function setLineEnabled(key: string, enabled: boolean) {
 
 const choiceListeners = new Set<() => void>();
 
+function registeredLines(): NowPlayingLine[] {
+  return events
+    .nowPlayingLines()
+    .map(({ pluginId, itemId, descriptor }) => ({
+      key: `${pluginId}:${itemId}`,
+      pluginId,
+      itemId,
+      label: typeof descriptor.label === "string" ? descriptor.label : itemId,
+      priority: typeof descriptor.priority === "number" ? descriptor.priority : 500,
+      defaultEnabled: descriptor.defaultEnabled === true,
+    }))
+    .sort((a, b) => a.priority - b.priority);
+}
+
 /** The registered lines, by priority, kept current as plugins start and stop. */
 export function useNowPlayingLines(): { lines: NowPlayingLine[]; choices: Record<string, boolean> } {
-  const [lines, setLines] = useState<NowPlayingLine[]>([]);
+  const [lines, setLines] = useState(registeredLines);
   const [choices, setChoices] = useState(readChoices);
-  useEffect(
-    () =>
-      onPluginsChanged(() =>
-        setLines(
-          events
-            .nowPlayingLines()
-            .map(({ pluginId, itemId, descriptor }) => ({
-              key: `${pluginId}:${itemId}`,
-              pluginId,
-              itemId,
-              label: typeof descriptor.label === "string" ? descriptor.label : itemId,
-              priority: typeof descriptor.priority === "number" ? descriptor.priority : 500,
-              defaultEnabled: descriptor.defaultEnabled === true,
-            }))
-            .sort((a, b) => a.priority - b.priority),
-        ),
-      ),
-    [],
-  );
+  useEffect(() => onPluginsChanged(() => setLines(registeredLines())), []);
   useEffect(() => {
     const fn = () => setChoices(readChoices());
     choiceListeners.add(fn);
@@ -118,9 +114,11 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   }, [songKey, onKey]);
 
   const shown = on.map((l) => states[l.key]).filter((s): s is LineState => s != null);
-  if (shown.length === 0) return null;
+  if (!track || on.length === 0) return null;
+  // Room for every line switched on, answered or not: the answers take a
+  // second or so, and the controls below must not jump when they land.
   return (
-    <div className="np-lines">
+    <div className="np-lines" style={{ minHeight: `calc(${on.length} * (var(--np-line) + 2px))` }}>
       {shown.map((s, i) =>
         s.kind === "ok" ? (
           <p key={i} className="hint">

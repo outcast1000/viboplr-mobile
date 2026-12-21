@@ -18,6 +18,6 @@ export function StationArt({ src, className }: { src: string | null | undefined;
 }
 
 /** A queue entry's picture: a station's logo, or the track's cover. */
-export function EntryArt({ entry, px, className }: { entry: QueueEntry; px: 128 | 512 | 1024; className?: string }) {
-  return entry.live ? <StationArt src={entry.imageUrl} className={className} /> : <Art trackId={entry.trackId} px={px} className={className} />;
+export function EntryArt({ entry, px, className, previewPx }: { entry: QueueEntry; px: 128 | 512 | 1024; className?: string; previewPx?: 128 | 512 }) {
+  return entry.live ? <StationArt src={entry.imageUrl} className={className} /> : <Art trackId={entry.trackId} px={px} className={className} previewPx={previewPx} />;
 }

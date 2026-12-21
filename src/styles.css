@@ -276,6 +276,9 @@ button.icon {
 /* Now Playing */
 .now {
   display: grid;
+  /* Never wider than the screen: a wide row of info tabs would otherwise
+     stretch the column, and Android zooms the whole page out to fit it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding-top: 8px;
 }
@@ -896,8 +899,13 @@ button.small-btn {
 }
 
 /* Now Playing: where the play counts, and whether it has */
+/* As tall as the waveform from the start: one that arrives late must not
+   push the controls down. */
 .seek-wrap {
   position: relative;
+  display: flex;
+  align-items: center;
+  height: 48px;
 }
 .count-mark {
   position: absolute;
@@ -1325,9 +1333,18 @@ button.watch {
   margin-left: 0;
   margin-right: 0;
 }
-.np-lines p {
-  margin: 2px 0 0;
+.now-text {
+  --np-line: 18px;
+}
+.now-title-line {
+  min-height: calc(var(--np-line) + 2px);
+}
+.now-text .now-title-line p,
+.now-text .np-lines p {
+  margin: 0;
+  padding-top: 2px;
   font-size: 13px;
+  line-height: var(--np-line);
 }
 .np-line-setting + .np-line-setting {
   margin-top: 12px;
@@ -1372,9 +1389,6 @@ button.watch {
 
 /* Now Playing: a shared waveform behind the seek slider. The slider stays
    (touch, accessibility) but draws nothing: the waveform shows the position. */
-.seek-wave {
-  height: 48px;
-}
 .seek-wave .seek {
   position: absolute;
   inset: 0;

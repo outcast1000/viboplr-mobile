@@ -131,7 +131,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         </>
       ) : (
         <div className="now-stage">
-          <EntryArt entry={p.current} px={1024} className="now-art" />
+          <EntryArt entry={p.current} px={1024} previewPx={128} className="now-art" />
           {showCues && cueSheet?.sheet.mode === "clip" && (
             <CueClipOverlay
               key={`${p.current.key}:${cueSheet.updatedAt}`}
@@ -157,7 +157,12 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <div className="now-text">
           <h2>{p.onAir.title}</h2>
           <p className="hint">{p.onAir.subtitle}</p>
-          <TitleLine entity={entity} />
+          {/* Holds its line while the plugins answer, so the controls don't jump. */}
+          {song && (
+            <div className="now-title-line">
+              <TitleLine entity={entity} />
+            </div>
+          )}
           <NowPlayingLines track={pluginTrack} />
         </div>
         {song && (
