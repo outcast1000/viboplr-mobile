@@ -46,7 +46,7 @@ function RadioHost() {
         <span className="setting-text">
           <span className="item-title">Radio host</span>
           <span className="hint">
-            A few seconds into each song, a voice says what it is and what Last.fm knows about it, over the music, also with
+            A few seconds into each song, a voice says what it is and what Genius or Last.fm knows about it, over the music, also with
             the screen off. A song you heard about in the last week plays without it.
           </span>
         </span>

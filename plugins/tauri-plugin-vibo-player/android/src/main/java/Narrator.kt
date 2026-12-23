@@ -22,7 +22,7 @@ object StoryCore {
     }
 
     /** "" stands for "not known"; [station] is set for live radio, where
-     *  [title] is what the station says is on the air. Asks Last.fm: never on
+     *  [title] is what the station says is on the air. Asks Genius and Last.fm: never on
      *  the main thread. */
     @JvmStatic external fun story(
         context: Context,
@@ -166,7 +166,7 @@ class Narrator(private val context: Context) {
     }
 
     /** What the radio host says: the story, or just the song's name; that
-     *  Last.fm can't be reached only the first time; nothing for a jingle. */
+     *  the lookup failed only the first time; nothing for a jingle. */
     private fun hostText(told: JSONObject): String? {
         val brief = if (told.isNull("brief")) return null else told.getString("brief")
         if (!told.getBoolean("failed")) toldTrouble = null
@@ -212,7 +212,7 @@ class Narrator(private val context: Context) {
             if (active) fail(NO_ENGINE)
             return
         }
-        // Last.fm's texts are in English: the phone's own English, else US.
+        // The texts are in English (the core drops other languages; Greek has its own voice): the phone's own English, else US.
         val voice = listOfNotNull(Locale.getDefault().takeIf { it.language == "en" }, Locale.US)
             .firstOrNull { engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
         if (voice == null) {

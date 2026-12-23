@@ -199,8 +199,11 @@ jobs:
       # The Last.fm plugin's key and secret, compiled in (plugins.rs
       # plugin_getenv), as on the desktop. Without them every Last.fm lookup,
       # scrobble and sign-in fails with "Last.fm API key not available".
+      # GENIUS_ACCESS_TOKEN (narration.rs) is optional: without it "Tell me about
+      # this song" asks Last.fm only.
       - name: Build the APK
         env:
+          GENIUS_ACCESS_TOKEN: ${{ secrets.GENIUS_ACCESS_TOKEN }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: npx tauri android build --apk --target aarch64 --ci
