@@ -1394,7 +1394,6 @@ button.watch {
   overflow: hidden;
 }
 .now-stage .now-art {
-  display: block;
   width: 100%;
 }
 
@@ -1439,10 +1438,6 @@ button.watch {
   object-fit: contain;
   background: var(--surface-2);
   color: var(--muted);
-}
-/* The stage makes its art a block; the mark needs centring. */
-.now-stage .now-art.station-art.placeholder {
-  display: flex;
 }
 .now-art.station-art svg {
   width: 35%;
