@@ -163,7 +163,28 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         main.post { send(ev) }
     }
 
+    /** "Tell me about this song" started, ended or failed. */
+    private val narrationListener = object : Narration.Listener {
+        override fun onNarration() {
+            main.post { controller?.let { send(stateOf(it)) } }
+        }
+
+        override fun onHostChanged() = onNarration()
+
+        override fun onNarrationFailed(message: String): Boolean {
+            // Behind another app the notice wouldn't be seen: a toast is.
+            if (!resumed || events == null) return false
+            val w = JSObject()
+            w.put("type", "warning")
+            w.put("message", message)
+            main.post { send(w) }
+            return true
+        }
+    }
+
     init {
+        Narration.init(activity)
+        Narration.addListener(narrationListener)
         LiveNow.onFailure(stationListener)
         PlayJournal.init(activity)
         PlayJournal.addListener(journalListener)
@@ -271,6 +292,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         )
         o.put("counted", PlayCountState.isCounted(item?.mediaId))
         o.put("video", VideoActivity.isVideo(item))
+        o.put("narration", Narration.state.id)
+        o.put("radioHost", Narration.hostEnabled)
         if (LiveStations.isLive(item)) {
             o.put("live", true)
             o.put("durationMs", null)
@@ -503,6 +526,21 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
                     c.seekTo(args.positionMs ?: 0)
                 }
                 "stop" -> c.stop()
+                // Answered by the service at once; how it goes is in the state.
+                "tell" -> {
+                    val sent = c.sendCustomCommand(PlaybackService.TELL, android.os.Bundle.EMPTY)
+                    sent.addListener({
+                        try {
+                            val code = sent.get().resultCode
+                            if (code == androidx.media3.session.SessionResult.RESULT_SUCCESS) invoke.resolve()
+                            else invoke.reject("No song is playing to tell you about")
+                        } catch (ex: Exception) {
+                            Log.e(TAG, "asking about the song failed", ex)
+                            invoke.reject("asking about the song failed: ${ex.message}")
+                        }
+                    }, mainExecutor)
+                    return@withController
+                }
                 else -> {
                     invoke.reject("unknown player action: ${args.action}")
                     return@withController
@@ -535,6 +573,16 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(EnabledArgs::class.java)
         PlayReporter.setEnabled(args.enabled)
         invoke.resolve()
+    }
+
+    /** Whether each song is told about by itself ([RadioHost]); the state says which. */
+    @Command
+    fun setRadioHost(invoke: Invoke) {
+        val args = invoke.parseArgs(EnabledArgs::class.java)
+        main.post {
+            Narration.setHostEnabled(activity, args.enabled)
+            invoke.resolve()
+        }
     }
 
     /** Play reports waiting to be sent, and a way to try them again now. */
@@ -672,6 +720,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     override fun onDestroy() {
         PlayJournal.removeListener(journalListener)
         LiveNow.offFailure(stationListener)
+        Narration.removeListener(narrationListener)
         // The service keeps playing; only this activity's connection goes.
         main.post {
             inline.destroy()

@@ -2,6 +2,7 @@ package com.alex.viboplr.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,9 +17,15 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * Owns playback, independent of the webview (Android pauses a backgrounded
@@ -27,13 +34,97 @@ import androidx.media3.session.MediaSessionService
  * foreground service while it plays.
  */
 class PlaybackService : MediaSessionService() {
-    private companion object {
-        const val TAG = "ViboPlayer"
-        const val MAX_SKIPS_IN_A_ROW = 3
+    companion object {
+        private const val TAG = "ViboPlayer"
+        private const val MAX_SKIPS_IN_A_ROW = 3
+
+        /** "Tell me about this song", from the notification or the app; again stops it. */
+        val TELL = SessionCommand("com.alex.viboplr.TELL", Bundle.EMPTY)
     }
 
     private var session: MediaSession? = null
     private val main = Handler(Looper.getMainLooper())
+    private lateinit var narrator: Narrator
+    private lateinit var host: RadioHost
+
+    private val narrationListener = object : Narration.Listener {
+        override fun onNarration() = showTellButton()
+        override fun onHostChanged() = host.check()
+        override fun onNarrationFailed(message: String) = false
+    }
+
+    /** The notification's own button: tell, or stop while it does. A video is no song. */
+    private fun showTellButton() {
+        val s = session ?: return
+        val item = s.player.currentMediaItem
+        if (item == null || VideoActivity.isVideo(item)) {
+            s.setMediaButtonPreferences(emptyList())
+            return
+        }
+        val active = narrator.active
+        s.setMediaButtonPreferences(
+            listOf(
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(if (active) R.drawable.ic_tell_stop else R.drawable.ic_tell)
+                    .setDisplayName(if (active) "Stop talking" else "Tell me about this song")
+                    .setSessionCommand(TELL)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build(),
+            ),
+        )
+    }
+
+    /** Returns false when nothing that could be a song is playing. */
+    private fun toggleTell(): Boolean {
+        if (narrator.active) {
+            narrator.stop()
+            return true
+        }
+        val song = playing() ?: return false
+        host.asked(song)
+        narrator.tell(song, byItself = false) { host.spoken(song) }
+        return true
+    }
+
+    /** What is playing now; null for nothing, or a video. */
+    private fun playing(): Playing? {
+        val player = session?.player ?: return null
+        val item = player.currentMediaItem ?: return null
+        if (VideoActivity.isVideo(item)) return null
+        val meta = item.mediaMetadata
+        if (LiveStations.isLive(item)) {
+            return Playing(LiveNow.title.orEmpty(), "", "", stationName(item).ifEmpty { "Live radio" }, player.isPlaying, null)
+        }
+        return Playing(
+            meta.title?.toString().orEmpty(),
+            meta.artist?.toString().orEmpty(),
+            meta.albumTitle?.toString().orEmpty(),
+            "",
+            player.isPlaying,
+            player.duration.takeIf { it != C.TIME_UNSET },
+        )
+    }
+
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(TELL).build())
+                .build()
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val code = when {
+                customCommand.customAction != TELL.customAction -> SessionError.ERROR_NOT_SUPPORTED
+                toggleTell() -> SessionResult.RESULT_SUCCESS
+                else -> SessionError.ERROR_INVALID_STATE
+            }
+            return Futures.immediateFuture(SessionResult(code))
+        }
+    }
 
     /**
      * Counts plays by real listening time (design doc, Playback > Scrobbling):
@@ -79,6 +170,9 @@ class PlaybackService : MediaSessionService() {
         PlayJournal.init(this)
         PlayReporter.init(this)
         PlayReporter.start()
+        Narration.init(this)
+        narrator = Narrator(this)
+        host = RadioHost(this, narrator, ::playing)
         // Android's own decoders first; FFmpeg's for what they can't play
         // (a film's AC-3 or DTS sound).
         val renderers = DefaultRenderersFactory(this)
@@ -107,6 +201,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) skipsInARow = 0
+                if (isPlaying) host.check()
                 player.currentMediaItem?.let { LiveStations.retriesOf(it.mediaId)?.playing(isPlaying, SystemClock.elapsedRealtime()) }
                 counter.playing(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 checkCount()
@@ -117,6 +212,10 @@ class PlaybackService : MediaSessionService() {
             private var countedId: String? = null
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Skipped to another song: what is being said is about the last
+                // one. A song that ends by itself lets it finish.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && narrator.active) narrator.stop()
+                showTellButton()
                 val station = mediaItem?.takeIf(LiveStations::isLive)
                 val another = LiveNow.begin(station?.mediaId)
                 if (station != null) {
@@ -130,11 +229,14 @@ class PlaybackService : MediaSessionService() {
                     countedId = id
                     beginCount(mediaItem)
                 }
+                host.check()
             }
 
             // Pausing a station disconnects it: what it holds would be old by
             // the time play is pressed. Play then connects again, live.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Pause means quiet, and so do headphones pulled out.
+                if (!playWhenReady && narrator.active) narrator.stop()
                 val item = player.currentMediaItem
                 if (!LiveStations.isLive(item)) return
                 if (playWhenReady) {
@@ -191,7 +293,7 @@ class PlaybackService : MediaSessionService() {
                 player.play()
             }
         })
-        val builder = MediaSession.Builder(this, player).setBitmapLoader(ArtworkLoader(this))
+        val builder = MediaSession.Builder(this, player).setBitmapLoader(ArtworkLoader(this)).setCallback(sessionCallback)
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             launch.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             builder.setSessionActivity(
@@ -199,6 +301,8 @@ class PlaybackService : MediaSessionService() {
             )
         }
         session = builder.build()
+        Narration.addListener(narrationListener)
+        showTellButton()
         // The notification's status-bar icon is Vibo's V, not Media3's note.
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat_vibo) },
@@ -214,6 +318,7 @@ class PlaybackService : MediaSessionService() {
     private fun onStationTitle(player: Player, item: MediaItem, raw: String) {
         if (!LiveNow.setTitle(stationName(item), raw, System.currentTimeMillis())) return
         showStation(player, item, LiveNow.title)
+        host.check()
     }
 
     private fun showStation(player: Player, item: MediaItem, title: String?) {
@@ -240,6 +345,9 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         main.removeCallbacks(countCheck)
         PlayReporter.stop()
+        Narration.removeListener(narrationListener)
+        host.release()
+        narrator.release()
         session?.run {
             player.release()
             release()

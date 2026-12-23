@@ -36,6 +36,10 @@ export interface PlayerState {
   counted?: boolean;
   /** The item playing now is a video (shown full screen by the service). */
   video?: boolean;
+  /** "Tell me about this song": looking it up, speaking over the music, or neither. */
+  narration?: "off" | "looking-up" | "speaking";
+  /** It does so by itself for each song. */
+  radioHost?: boolean;
   /** The item is a live station; `streamTitle` is what it says is on the air. */
   live?: boolean;
   streamTitle?: string | null;
@@ -97,6 +101,8 @@ interface Playback {
   cycleMode: () => Promise<void>;
   shuffle: () => Promise<void>;
   control: (action: string, positionMs?: number) => Promise<void>;
+  /** Tell about each song by itself; `state.radioHost` follows. */
+  setRadioHost: (enabled: boolean) => Promise<void>;
 }
 
 const Ctx = createContext<Playback | null>(null);
@@ -235,6 +241,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           if (order) apply(await queueRandomize(order));
         }),
       control: (action, pos) => run(`player_control ${action}`, () => playerControl(action, pos)),
+      setRadioHost: (enabled) => run("player_set_radio_host", () => invoke("player_set_radio_host", { enabled })),
     };
   }, [state, queue, currentIndex, current, air, positionMs, durationMs, playingIntent, loading, notice, run]);
 

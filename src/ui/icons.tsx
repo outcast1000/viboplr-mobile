@@ -65,6 +65,8 @@ export const RadioIcon = ({ size }: P) =>
       <circle cx="12" cy="12" r="2" />
     </>,
   );
+/** A speech bubble: "Tell me about this song" (ic_tell.xml on the notification). */
+export const TellIcon = ({ size }: P) => svg(size, <path d="M4 5h16v11h-9l-4.5 4v-4H4zM8 9h8M8 12.5h5" />);
 export const DownloadIcon = ({ size }: P) => svg(size, <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />);
 export const CheckIcon = ({ size }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);
 export const MoreIcon = ({ size }: P) =>

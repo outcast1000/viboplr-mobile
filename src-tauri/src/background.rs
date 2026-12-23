@@ -12,7 +12,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::jlong;
@@ -23,10 +23,18 @@ use crate::db::Database;
 /// Set when the app's core starts (lib.rs setup).
 pub static CORE_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// The job's database, opened on first use and kept for the process.
+/// The running core's database (lib.rs setup).
+pub static CORE_DB: OnceLock<Arc<Database>> = OnceLock::new();
+
+/// The database when no core runs, opened on first use and kept for the process.
 static DB: Mutex<Option<Arc<Database>>> = Mutex::new(None);
 
-fn db(data_dir: &str) -> Result<Arc<Database>, String> {
+/// The core's own database while it runs, else one opened here (the sync job,
+/// and `narration.rs` for a service Android started without the app).
+pub fn db(data_dir: &str) -> Result<Arc<Database>, String> {
+    if let Some(db) = CORE_DB.get() {
+        return Ok(db.clone());
+    }
     let mut slot = DB.lock().unwrap();
     if let Some(db) = slot.as_ref() {
         return Ok(db.clone());

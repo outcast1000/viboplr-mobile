@@ -9,6 +9,7 @@ import { playPluginTracks, toStation } from "../plugins/livePlay";
 import { UNSUPPORTED_ON_MOBILE } from "../plugins/mobileRules";
 import { cleanStreamTitle, onAir, parseStreamSong } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
+import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
 
 const fm = { path: "https://fm.example/live", title: "Example FM", image_url: "https://fm.example/a.png", is_live: true };
 const player = () => ({ playStations: vi.fn(async () => {}), play: vi.fn(async () => {}), showNotice: vi.fn() });
@@ -23,6 +24,11 @@ describe("stream titles", () => {
     expect(parseStreamSong("Advert - Something")).toBeNull();
     expect(cleanStreamTitle(" - ", "FM", [])).toBeNull();
     expect(cleanStreamTitle("example fm", "Example FM", [])).toBeNull();
+  });
+
+  // The core reads the same titles (narration.rs), pinned by the same fixture.
+  it.each(streamSongs)("reads $title on $station", ({ title, station, artist, song }) => {
+    expect(parseStreamSong(title, station)).toEqual(song ? { artistName: artist, title: song } : null);
   });
 
   it("a station shows the song on the air, and is never itself the song", () => {

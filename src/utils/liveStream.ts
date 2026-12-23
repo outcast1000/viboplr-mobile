@@ -2,6 +2,9 @@
 // Cut: the reconnect schedule (the playback service reconnects: LiveStation.kt),
 // and the Now Playing display and remembered title (the service keeps the title
 // across reconnects; `onAir` below is mobile's own).
+// Added here: a title signed with the station ("Song by Artist - Station on
+// site.com"); `parseStreamSong` is pinned to `stream_song` (narration.rs) by
+// the stream-songs.json fixture.
 import type { QueueEntry } from "../queue/types";
 
 /** The song a station says it is playing, read out of its stream title. */
@@ -48,6 +51,20 @@ export function cleanStreamTitle(
 /** Words that mark a break, not a song, when they are a whole side of the title. */
 const NOT_A_SONG = /^(advert(isement|s|ising)?|ads?|commercial( break)?|station id|jingle|news|unknown( artist)?|n\/a|on air|live)$/i;
 
+/** A web address: only a station signs its titles with one. */
+const SITE = /\b[a-z0-9-]+\.(com|net|org|fm|radio|eu)\b/i;
+
+/** The title without the station's signature at its end, or null when it has
+ *  none: a web address, or the station's name (with more after it, only for a
+ *  name of several words: "One" also starts "One Vision"). */
+function withoutSignature(title: string, station: string): string | null {
+  const m = /^(.+)\s+[-–—]\s+(.+)$/.exec(title);
+  if (!m) return null;
+  const last = fold(m[2]);
+  const named = station !== "" && (last === station || (/\s/.test(station) && last.startsWith(`${station} `)));
+  return named || SITE.test(last) ? m[1].trim() : null;
+}
+
 /**
  * "Artist - Title" as a song, or null when the title doesn't have that shape.
  * Advisory: stations type these by hand, so treat the answer as a guess — it
@@ -56,19 +73,23 @@ const NOT_A_SONG = /^(advert(isement|s|ising)?|ads?|commercial( break)?|station 
  * The first spaced dash separates ("Artist - Song - Live" keeps its tail in
  * the title). A title that repeats the station's name on one side ("Groove
  * Salad - SomaFM") is the station talking about itself.
+ *
+ * A title signed with the station at its end is read without it, and then
+ * "Title by Artist" counts too. Unsigned it doesn't: "Stand by Me" is a title.
  */
 export function parseStreamSong(title: string | null, stationName?: string | null): StreamSong | null {
   if (!title) return null;
-  const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(title.trim());
-  if (!m) return null;
-  const artistName = m[1].trim();
-  const song = m[2].trim();
+  const station = fold(stationName ?? "");
+  const unsigned = withoutSignature(title.trim(), station);
+  const text = unsigned ?? title.trim();
+  const dash = /^(.+?)\s+[-–—]\s+(.+)$/.exec(text);
+  const by = !dash && unsigned != null ? /^(.+)\s+by\s+(.+)$/i.exec(text) : null;
+  if (!dash && !by) return null;
+  const artistName = (dash ? dash[1] : by![2]).trim();
+  const song = (dash ? dash[2] : by![1]).trim();
   if (!/[\p{L}\p{N}]/u.test(artistName) || !/[\p{L}\p{N}]/u.test(song)) return null;
   if (NOT_A_SONG.test(artistName) || NOT_A_SONG.test(song)) return null;
-  if (stationName) {
-    const station = fold(stationName);
-    if (fold(artistName) === station || fold(song) === station) return null;
-  }
+  if (station && (fold(artistName) === station || fold(song) === station)) return null;
   return { artistName, title: song };
 }
 

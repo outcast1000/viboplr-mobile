@@ -5,7 +5,7 @@ import { EntryArt } from "./StationArt";
 import { InlineVideo } from "./InlineVideo";
 import { usePageActive } from "../ui/PageFrame";
 import { usePlayback } from "./PlayerContext";
-import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from "../ui/icons";
+import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, TellIcon } from "../ui/icons";
 import { setTrackLikeState, useTrackLikeState } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
@@ -105,6 +105,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const counted = p.state?.counted === true && p.state.mediaId === p.current.key;
   const threshold = countThresholdSecs(p.durationMs > 0 ? p.durationMs / 1000 : p.current.durationSecs);
   const markPct = threshold != null && p.durationMs > 0 ? (threshold * 1000 * 100) / p.durationMs : null;
+  const narration = p.state?.narration ?? "off";
   const watch = () =>
     invoke("player_show_video").catch((e) => {
       console.error("player_show_video failed", e);
@@ -242,6 +243,15 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           Counted · in your history
         </span>
       )}
+      {/* The voice is the service's (Narrator.kt): it goes on with the screen off. */}
+      {song && !isVideo && (
+        <button className={narration === "off" ? "secondary now-tell" : "now-tell"} onClick={() => void p.control("tell")}>
+          <TellIcon size={18} />
+          <span role="status">
+            {narration === "looking-up" ? "Looking it up… Tap to stop" : narration === "speaking" ? "Stop talking" : "Tell me about this song"}
+          </span>
+        </button>
+      )}
       <div className="now-actions">
         <button
           className={p.queue.mode === "normal" ? "secondary" : ""}
@@ -257,6 +267,16 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         <button className="secondary" onClick={onOpenQueue}>
           Queue · {p.currentIndex + 1}/{p.queue.entries.length}
         </button>
+        {!isVideo && (
+          <button
+            className={p.state?.radioHost ? "" : "secondary"}
+            aria-pressed={p.state?.radioHost === true}
+            disabled={!p.state}
+            onClick={() => void p.setRadioHost(!p.state?.radioHost)}
+          >
+            Radio host
+          </button>
+        )}
         {cues.length > 0 && !isVideo && (
           <button className={cuesHidden ? "secondary" : ""} aria-pressed={!cuesHidden} onClick={toggleCues}>
             {cueSheet?.sheet.mode === "clip" ? "Clip" : "Cue cards"}

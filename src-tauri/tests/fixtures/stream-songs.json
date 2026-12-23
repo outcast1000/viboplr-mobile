@@ -1,0 +1,18 @@
+[
+  { "title": "Air – La femme d'argent", "station": "Example FM", "artist": "Air", "song": "La femme d'argent" },
+  { "title": "Portishead - Roads - Live", "station": "Groove Salad", "artist": "Portishead", "song": "Roads - Live" },
+  { "title": "For Love of Ivy by Living Voices - Classic Vinyl on walmradio.com", "station": "Classic Vinyl HD", "artist": "Living Voices", "song": "For Love of Ivy" },
+  { "title": "Stand by Me by Ben E. King - walmradio.com", "station": "Classic Vinyl HD", "artist": "Ben E. King", "song": "Stand by Me" },
+  { "title": "Ben E. King - Stand by Me - Oldies Hour on example.fm", "station": "Oldies", "artist": "Ben E. King", "song": "Stand by Me" },
+  { "title": "Air - Run - Groove Salad", "station": "Groove Salad", "artist": "Air", "song": "Run" },
+  { "title": "Air - Run - Groove Salad on SomaFM", "station": "Groove Salad", "artist": "Air", "song": "Run" },
+  { "title": "Queen - One Vision", "station": "One", "artist": "Queen", "song": "One Vision" },
+  { "title": "will.i.am - Yes We Can", "station": "Example FM", "artist": "will.i.am", "song": "Yes We Can" },
+  { "title": "Stand by Me", "station": "Example FM", "artist": null, "song": null },
+  { "title": "Groove Salad - SomaFM", "station": "SomaFM", "artist": null, "song": null },
+  { "title": "Groove Salad - SomaFM", "station": "Groove Salad", "artist": null, "song": null },
+  { "title": "The Morning Show - example.com", "station": "Example FM", "artist": null, "song": null },
+  { "title": "News - Traffic", "station": "Example FM", "artist": null, "song": null },
+  { "title": "Advert - Something", "station": "Example FM", "artist": null, "song": null },
+  { "title": "", "station": "Example FM", "artist": null, "song": null }
+]

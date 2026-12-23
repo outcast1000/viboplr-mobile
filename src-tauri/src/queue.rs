@@ -825,8 +825,8 @@ pub async fn queue_randomize<R: Runtime>(app: AppHandle<R>, order: Vec<usize>) -
     .await
 }
 
-/// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, or `seek` with
-/// `position_ms`. After a restart the saved queue goes to the service first.
+/// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, `tell` ("Tell me
+/// about this song"; again stops it), or `seek` with `position_ms`. After a restart the saved queue goes to the service first.
 #[tauri::command]
 pub async fn player_control<R: Runtime>(app: AppHandle<R>, action: String, position_ms: Option<u64>) -> Result<(), String> {
     crate::commands::run_blocking(move || {
@@ -838,6 +838,12 @@ pub async fn player_control<R: Runtime>(app: AppHandle<R>, action: String, posit
         }))
     })
     .await
+}
+
+/// The radio host: tell about each song by itself, a few seconds in.
+#[tauri::command]
+pub async fn player_set_radio_host<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+    crate::commands::run_blocking(move || logged("player_set_radio_host", app.player().set_radio_host(enabled))).await
 }
 
 /// Open the full-screen picture of the video playing now (Now Playing's

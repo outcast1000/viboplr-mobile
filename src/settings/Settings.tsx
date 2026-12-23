@@ -6,6 +6,7 @@ import { UpdateSection } from "../update/UpdateViews";
 import { NowPlayingLinesSettings } from "../info/NowPlayingLines";
 import { ScrobblingSection } from "../plugins/ScrobblingSection";
 import { DownloadsSettings } from "../downloads/DownloadsSettings";
+import { usePlayback } from "../player/PlayerContext";
 
 /** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
  *  and data use join it later. About holds the version and app updates. */
@@ -21,6 +22,7 @@ export function Settings() {
       </div>
       <h2 className="section-title">Listening</h2>
       <ReportPlays />
+      <RadioHost />
       <h2 className="section-title">Downloads</h2>
       <DownloadsSettings />
       <h2 className="section-title">Send plays to plugins</h2>
@@ -32,6 +34,32 @@ export function Settings() {
       <h2 className="section-title">About</h2>
       <UpdateSection />
     </section>
+  );
+}
+
+/** "Tell me about this song" by itself, for each song (also on Now Playing). */
+function RadioHost() {
+  const p = usePlayback();
+  return (
+    <div className="setting">
+      <label className="setting-row">
+        <span className="setting-text">
+          <span className="item-title">Radio host</span>
+          <span className="hint">
+            A few seconds into each song, a voice says what it is and what Last.fm knows about it, over the music, also with
+            the screen off. A song you heard about in the last week plays without it.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          className="switch"
+          checked={p.state?.radioHost ?? false}
+          disabled={!p.state}
+          onChange={(e) => void p.setRadioHost(e.currentTarget.checked)}
+        />
+      </label>
+    </div>
   );
 }
 

@@ -25,6 +25,9 @@ mod likes;
 mod main_playlist;
 pub mod media_server;
 pub mod models;
+// Called by the playback service only (JNI).
+#[cfg(any(target_os = "android", test))]
+mod narration;
 pub mod placeholder_names;
 mod plays;
 mod plugin_signing;
@@ -131,6 +134,10 @@ pub fn run() {
                 log::error!("switching off the built-in providers mobile can't answer failed: {e}");
             }
             let db = Arc::new(db);
+            #[cfg(target_os = "android")]
+            if background::CORE_DB.set(db.clone()).is_err() {
+                log::error!("the core started twice in one process: background work keeps the first database");
+            }
             // Built here, not by config, for the plugin worker's CSP header
             // (plugin_worker.rs), as on the desktop.
             main_window(app.handle(), None)?;
@@ -210,6 +217,7 @@ pub fn run() {
             queue::queue_randomize,
             queue::player_control,
             queue::player_state,
+            queue::player_set_radio_host,
             queue::player_show_video,
             queue::player_inline_video,
             plays::plays_drain,

@@ -9,6 +9,14 @@
          wait for Wi-Fi), and play reports waiting for a connection. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- "Tell me about this song" speaks through the phone's text-to-speech
+         engine: from Android 11 an app must say it looks for one. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application>
         <!-- Full-screen video, a surface for the service's player. Rotates
              freely; handles its own configuration changes so the picture

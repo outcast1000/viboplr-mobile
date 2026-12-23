@@ -326,6 +326,14 @@ button.icon.big {
   gap: 8px;
 }
 
+.now-tell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  align-self: center;
+}
+
 /* Queue */
 .queue-row {
   display: flex;
@@ -812,6 +820,9 @@ body::before {
 /* Settings */
 .setting {
   padding: 0 16px;
+}
+.setting + .setting {
+  margin-top: 16px;
 }
 .setting-row {
   display: flex;

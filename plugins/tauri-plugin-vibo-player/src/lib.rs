@@ -14,7 +14,9 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 /// `{"type":"state", status, playing, playWhenReady, index, count, mediaId,
 /// title, artist, album, positionMs, durationMs, repeatMode, counted, video, at}`
 /// (`counted`: the item playing now has counted as a play; `video`: it is a
-/// video, shown full screen by the service's `VideoActivity`; a station adds
+/// video, shown full screen by the service's `VideoActivity`; `narration`: "Tell
+/// me about this song" is `off`, `looking-up` or `speaking`; `radioHost`: it
+/// does so by itself for each song; a station adds
 /// `live: true` and `streamTitle`, and [`Player::state`] adds `heard`, the
 /// latest stream titles as `{at, station, title}`),
 /// `{"type":"error", code, message, index, mediaId}`,
@@ -168,7 +170,8 @@ impl<R: Runtime> Player<R> {
         self.call("getQueue", serde_json::json!({}))
     }
 
-    /// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, or `seek` (with `position_ms`).
+    /// `play`, `pause`, `toggle`, `next`, `previous`, `stop`, `seek` (with
+    /// `position_ms`), or `tell` (say something about the song; again stops it).
     pub fn control(&self, action: &str, position_ms: Option<u64>) -> Result<(), String> {
         self.call("control", serde_json::json!({ "action": action, "positionMs": position_ms })).map(|_| ())
     }
@@ -182,6 +185,11 @@ impl<R: Runtime> Player<R> {
     /// Turn reporting on or off; off also drops the reports still waiting.
     pub fn set_report_plays(&self, enabled: bool) -> Result<(), String> {
         self.call("setReportPlays", serde_json::json!({ "enabled": enabled })).map(|_| ())
+    }
+
+    /// Tell about each song by itself, or not (off by default; `radioHost` in the state).
+    pub fn set_radio_host(&self, enabled: bool) -> Result<(), String> {
+        self.call("setRadioHost", serde_json::json!({ "enabled": enabled })).map(|_| ())
     }
 
     /// How many play reports wait to be sent (0 while reporting is off).
