@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 import { PERMISSION_TABLE } from "../pluginWorker/permissions";
 import { buildMobileApi, classifyPaths } from "../plugins/api";
-import { forMobile, isDeniedPermission, NOT_YET_ON_MOBILE, UNSUPPORTED_ON_MOBILE } from "../plugins/mobileRules";
+import { forMobile, isDeniedPath, isDeniedPermission, NOT_YET_ON_MOBILE, UNSUPPORTED_ON_MOBILE } from "../plugins/mobileRules";
 
 type Tree = Record<string, unknown>;
 const at = (tree: Tree, path: string) =>
@@ -55,6 +55,17 @@ describe("mobile plugin rules", () => {
       expect(implemented).toContain(path);
     }
     expect(denied).toContain("waveforms.onShare");
+  });
+
+  it("serves saved items to every plugin, and saved:sync isn't denied", () => {
+    const { implemented } = classifyPaths();
+    for (const path of Object.keys(PERMISSION_TABLE).filter((p) => p.startsWith("saved."))) {
+      expect(implemented).toContain(path);
+      expect(isDeniedPath(path)).toBe(false);
+    }
+    expect(implemented).toEqual(expect.arrayContaining(["saved.list", "saved.put", "saved.remove", "saved.onChanged", "saved.sync.listAll", "saved.sync.apply", "saved.sync.onLocalChange"]));
+    expect(isDeniedPermission("saved:sync")).toBe(false);
+    expect(isDeniedPermission("saved:sync", "community")).toBe(false);
   });
 
   it("drops denied contributions and lists denied permissions", () => {

@@ -12,7 +12,11 @@ export type PluginEventName =
   | "lyricsChanged"
   | "cuesChanged"
   | "waveformLookup"
-  | "streamTitle";
+  | "streamTitle"
+  /** `saved.onChanged`: another device's changes, applied, for the owner only. */
+  | "savedChanged"
+  /** `saved.sync.onLocalChange`: this device's changes, for the sync providers. */
+  | "savedLocalChange";
 
 interface PluginHandlers {
   events: Map<PluginEventName, Set<AnyFn>>;

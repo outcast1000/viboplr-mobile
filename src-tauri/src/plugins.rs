@@ -147,6 +147,66 @@ pub async fn plugin_storage_delete(state: State<'_, AppState>, plugin_id: String
     crate::commands::run_blocking(move || db.plugin_storage_delete(&plugin_id, &key)).await
 }
 
+// --- Copied from ViboPLR src-tauri/src/commands/plugins.rs @ d41fd91f (worktree-1, uncommitted: the
+// plugin_saved_* commands); mobile's `run_blocking` in place of `with_db`, failures logged. ---
+
+fn saved_failed<T>(what: &'static str) -> impl FnOnce(String) -> Result<T, String> {
+    move |e| {
+        log::error!("{what} failed: {e}");
+        Err(e)
+    }
+}
+
+/// One collection of the calling plugin's saved items (`api.saved.list`).
+#[tauri::command]
+pub async fn plugin_saved_list(state: State<'_, AppState>, plugin_id: String, collection: String) -> Result<Vec<crate::db::saved_items::SavedItem>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.saved_list(&plugin_id, &collection)).await.or_else(saved_failed("plugin_saved_list"))
+}
+
+/// Save (`value` = JSON text) or remove (`value` = null) one of the calling
+/// plugin's items (`api.saved.put` / `remove`). Returns the change as a sync
+/// provider sends it, or null when nothing changed; the webview hands it to
+/// the sync providers (`saved.sync.onLocalChange`).
+#[tauri::command]
+pub async fn plugin_saved_write(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    collection: String,
+    key: String,
+    value: Option<String>,
+) -> Result<Option<crate::db::saved_items::SyncedSavedItem>, String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.saved_write(&plugin_id, &collection, &key, value.as_deref(), now_ms))
+        .await
+        .or_else(saved_failed("plugin_saved_write"))
+}
+
+/// Every plugin's saved items, removals included (`api.saved.sync.listAll`,
+/// permission `saved:sync`).
+#[tauri::command]
+pub async fn plugin_saved_list_all(state: State<'_, AppState>) -> Result<Vec<crate::db::saved_items::SyncedSavedItem>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.saved_list_all()).await.or_else(saved_failed("plugin_saved_list_all"))
+}
+
+/// Changes another device made (`api.saved.sync.apply`), each applied only
+/// when newer. Returns those that changed something, which the webview
+/// announces to the owning plugins (`saved.onChanged`) — never to the sync
+/// providers, so nothing echoes back.
+#[tauri::command]
+pub async fn plugin_saved_apply(
+    state: State<'_, AppState>,
+    items: Vec<crate::db::saved_items::SyncedSavedItem>,
+) -> Result<Vec<crate::db::saved_items::SyncedSavedItem>, String> {
+    let db = state.db.clone();
+    crate::commands::run_blocking(move || db.saved_apply(&items)).await.or_else(saved_failed("plugin_saved_apply"))
+}
+
 // --- Copied from ViboPLR src-tauri/src/commands/plugins.rs @ 848276f9 (plugin_getenv); trimmed for mobile. ---
 
 /// The only names `env.get` answers: the Last.fm plugin's key and secret,

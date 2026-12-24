@@ -24,6 +24,7 @@ import { isDeniedPath, notYet, PLUGIN_ENV_NAMES, unsupported } from "./mobileRul
 import { events, type PluginEventName } from "./events";
 import { invokeInfoFetch, pluginNames } from "./information";
 import { getUiContext } from "./uiContextStore";
+import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
 
 /** Longest lyrics a plugin may save (desktop utils/lyricsEditor.ts). */
 const MAX_LYRICS_CHARS = 200_000;
@@ -101,6 +102,29 @@ function subscribe(pluginId: string, name: PluginEventName, handler: unknown): (
   return events.add(pluginId, name, handler as AnyFn);
 }
 
+/** Call one event's handlers of the plugins `accept` lets through, without
+ *  waiting for them; each failure is logged under its plugin. */
+function deliver(name: PluginEventName, accept: (pluginId: string) => boolean, payload: unknown) {
+  void events.callEach(name, accept, payload).then((answers) => {
+    for (const a of answers) if (a.error) console.error(`[plugin:${a.pluginId}] ${name} handler failed`, a.error);
+  });
+}
+
+// api.saved (desktop usePlugins.ts announceLocalSavedChange /
+// announceAppliedSavedChanges): a change made here goes to the sync providers
+// (`saved.sync.onLocalChange`, which the bridge lets only `saved:sync` holders
+// subscribe to), a change applied from another device to the plugin that owns
+// the collection. Neither reaches the other side, so nothing echoes.
+function announceLocalSavedChange(raw: RawSyncedSavedItem) {
+  deliver("savedLocalChange", () => true, fromRawSavedItem(raw));
+}
+
+function announceAppliedSavedChanges(raws: RawSyncedSavedItem[]) {
+  for (const { pluginId, change } of groupSavedChanges(raws.map(fromRawSavedItem))) {
+    deliver("savedChanged", (id) => id === pluginId, change);
+  }
+}
+
 /** The implemented paths. Everything else comes from PERMISSION_TABLE below. */
 function implemented(deps: ApiDeps): Record<string, AnyFn> {
   const { pluginId } = deps;
@@ -118,6 +142,38 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     "storage.delete": async (key: unknown) => {
       await invoke("plugin_storage_delete", { pluginId, key });
     },
+
+    // Desktop usePlugins.ts → saved: items that follow the user to their
+    // other devices (db/saved_items.rs). A plugin reaches only its own
+    // collections; the sync half is for a provider granted `saved:sync` (the
+    // Community plugin).
+    "saved.list": async (collection: unknown) => {
+      const rows = await invoke<{ key: string; value: string; changedAt: number }[]>("plugin_saved_list", { pluginId, collection });
+      return rows.map((r) => ({ key: r.key, value: JSON.parse(r.value), changedAt: r.changedAt }));
+    },
+    "saved.put": async (collection: unknown, key: unknown, value: unknown) => {
+      if (value === undefined) throw new Error("api.saved.put needs a value (use remove to delete an item)");
+      const change = await invoke<RawSyncedSavedItem | null>("plugin_saved_write", { pluginId, collection, key, value: JSON.stringify(value) });
+      if (change) announceLocalSavedChange(change);
+    },
+    "saved.remove": async (collection: unknown, key: unknown) => {
+      const change = await invoke<RawSyncedSavedItem | null>("plugin_saved_write", { pluginId, collection, key, value: null });
+      if (change) announceLocalSavedChange(change);
+    },
+    "saved.onChanged": (collection: unknown, handler: unknown) => {
+      if (typeof handler !== "function") throw new TypeError("saved.onChanged: the handler must be a function");
+      return subscribe(pluginId, "savedChanged", (change: { collection?: unknown } | undefined) =>
+        change?.collection === collection ? (handler as AnyFn)(change) : undefined,
+      );
+    },
+    "saved.sync.listAll": async () => (await invoke<RawSyncedSavedItem[]>("plugin_saved_list_all")).map(fromRawSavedItem),
+    "saved.sync.apply": async (items: unknown) => {
+      if (items != null && !Array.isArray(items)) throw new TypeError("saved.sync.apply needs a list of items");
+      const changed = await invoke<RawSyncedSavedItem[]>("plugin_saved_apply", { items: (items ?? []).map(toRawSavedItem) });
+      announceAppliedSavedChanges(changed);
+      return changed.length;
+    },
+    "saved.sync.onLocalChange": (handler: unknown) => subscribe(pluginId, "savedLocalChange", handler),
 
     // Desktop usePlugins.ts → env.get: two build-time names only (plugins.rs
     // plugin_getenv). The bridge has already checked the plugin's `env:<NAME>`.

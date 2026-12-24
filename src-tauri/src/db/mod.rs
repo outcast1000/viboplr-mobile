@@ -450,6 +450,7 @@ pub mod auto_playlists;
 mod mixes;
 mod tracks;
 mod plugin_storage;
+pub mod saved_items;
 mod providers;
 mod plugin_answers;
 pub use albums::AlbumFilter;
@@ -789,6 +790,17 @@ impl Database {
                 key        TEXT NOT NULL,
                 value      TEXT NOT NULL,
                 PRIMARY KEY (plugin_id, key)
+            );
+
+            -- api.saved: a plugin's items a sync provider carries to the
+            -- user's other devices (db/saved_items.rs). value NULL = removed.
+            CREATE TABLE IF NOT EXISTS plugin_saved_items (
+                plugin_id  TEXT NOT NULL,
+                collection TEXT NOT NULL,
+                key        TEXT NOT NULL,
+                value      TEXT,
+                changed_at INTEGER NOT NULL,
+                PRIMARY KEY (plugin_id, collection, key)
             );
 
             CREATE TABLE IF NOT EXISTS information_types (
