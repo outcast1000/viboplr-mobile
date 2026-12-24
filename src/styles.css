@@ -1523,3 +1523,20 @@ button.library-jump .accent {
 .settings-note {
   margin: 0 16px 8px;
 }
+/* Settings > Plugins: a plugin's recent errors (#12). */
+.plugin-errors > button.link {
+  padding: 0;
+}
+.plugin-error-list {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+.plugin-error-list li {
+  display: grid;
+  gap: 2px;
+}
+.plugin-error-list .error {
+  overflow-wrap: anywhere;
+}

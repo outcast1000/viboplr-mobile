@@ -10,6 +10,7 @@ import { usePlayback } from "../player/PlayerContext";
 import { events } from "../plugins/events";
 import { infoTypesVersion, invokeInfoFetch, onInfoTypesSynced, pluginNames, providerPlugin } from "../plugins/information";
 import { PluginView } from "../plugins/view/PluginView";
+import { recordPluginError } from "../plugins/pluginErrors";
 import type { DisplayKind, InfoEntity, InfoSection, LyricsData, TitleLineData } from "../types/informationTypes";
 import type { PluginViewData } from "../types/plugin";
 import { formatCompactCount } from "../utils/formatCount";
@@ -114,7 +115,7 @@ function SectionBody({ section, entity, livePositionSecs }: { section: InfoSecti
           onAction={(actionId, data) => {
             if (!pluginId) return;
             events.runAction(pluginId, actionId, sectionActionPayload(data, entity)).catch((e) => {
-              console.error(`[plugin:${pluginId}] action "${actionId}" failed`, e);
+              recordPluginError(pluginId, `action "${actionId}"`, e);
               playback.showNotice({ kind: "error", text: `${pluginNames.get(pluginId) ?? pluginId}: ${e instanceof Error ? e.message : String(e)}` });
             });
           }}

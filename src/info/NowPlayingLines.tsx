@@ -4,9 +4,10 @@
 // components/NowPlayingInfoCycler.tsx: a phone has room to show the lines the
 // user chose one under another, so they don't cycle.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { events } from "../plugins/events";
 import { onPluginsChanged } from "../plugins/host";
+import { recordPluginError } from "../plugins/pluginErrors";
 
 const STORE_KEY = "vibo.nowPlayingLines";
 
@@ -75,58 +76,150 @@ export function useNowPlayingLines(): { lines: NowPlayingLine[]; choices: Record
   return { lines, choices };
 }
 
-type LineState = { kind: "ok"; text: string } | { kind: "error"; label: string };
+/** A line's answer for the playing song: its text, or none yet (asking, or
+ *  failed: a failure leaves the line's reserved space blank). */
+type LineState = { text: string } | { failed: true; attempts: number };
 
-/** The lines for the playing song, fetched once per song. */
+/** After a failure, ask again this long after each try; then stop until the
+ *  connection comes back or the song changes. */
+export const RETRY_MS = [5_000, 20_000, 60_000];
+
+/** How long to wait before try number `attempts + 1`, or null to stop. Pure — tested. */
+export function retryDelay(attempts: number): number | null {
+  return RETRY_MS[attempts - 1] ?? null;
+}
+
+/** What the lines area shows: each answered line in order, and, when the
+ *  phone is offline and some line has no answer, one line that says so in
+ *  place of an error per line. A line that failed otherwise shows nothing
+ *  (the plugin's list in Settings has the error). Pure — tested. */
+export function linesToShow(
+  keys: string[],
+  states: Record<string, { text: string } | { failed: true } | undefined>,
+  offline: boolean,
+): ({ kind: "text"; text: string } | { kind: "offline" })[] {
+  const out: ({ kind: "text"; text: string } | { kind: "offline" })[] = [];
+  let missing = false;
+  for (const k of keys) {
+    const st = states[k];
+    if (st && "text" in st) out.push({ kind: "text", text: st.text });
+    else missing = true;
+  }
+  if (offline && missing) out.push({ kind: "offline" });
+  return out;
+}
+
+/** The answers given this run, per line and song: a song played again shows
+ *  its lines at once, and a failed ask falls back to the earlier answer. */
+const REMEMBER = 300;
+const remembered = new Map<string, string>();
+function remember(key: string, text: string) {
+  remembered.delete(key);
+  remembered.set(key, text);
+  if (remembered.size > REMEMBER) remembered.delete(remembered.keys().next().value as string);
+}
+
+function useOnline(): boolean {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+  return online;
+}
+
+/** The lines for the playing song, asked once per song. A failure is the
+ *  plugin's, not the user's: it's logged and listed under Settings >
+ *  Plugins, the line keeps an earlier answer or stays blank, and it's asked
+ *  again a few times, and when the connection comes back (#12). */
 export function NowPlayingLines({ track }: { track: Record<string, unknown> | null }) {
   const { lines, choices } = useNowPlayingLines();
   const on = lines.filter((l) => lineEnabled(l, choices));
   const [states, setStates] = useState<Record<string, LineState>>({});
+  const statesRef = useRef(states);
+  statesRef.current = states;
+  const online = useOnline();
   const songKey = track ? `${String(track.artist_name ?? "")}\u0000${String(track.title ?? "")}` : "";
   const onKey = on.map((l) => l.key).join(",");
 
   useEffect(() => {
-    setStates({});
+    const first: Record<string, LineState> = {};
+    for (const line of on) {
+      const known = remembered.get(`${line.key}\u0000${songKey}`);
+      if (known) first[line.key] = { text: known };
+    }
+    setStates(first);
     if (!track) return;
     let live = true;
-    for (const line of on) {
+    const timers: number[] = [];
+
+    const ask = (line: NowPlayingLine, attempts: number) => {
       const fetch = events.nowPlayingLines().find((l) => l.pluginId === line.pluginId && l.itemId === line.itemId)?.fetch;
-      if (!fetch) continue;
+      if (!fetch) return;
+      const failed = (error: unknown) => {
+        if (!live) return;
+        recordPluginError(line.pluginId, `Now Playing line "${line.label}" for "${String(track.title ?? "")}"`, error);
+        const tries = attempts + 1;
+        // An earlier answer stays on screen; a blank line stays blank.
+        setStates((s) => (s[line.key] && "text" in s[line.key] ? s : { ...s, [line.key]: { failed: true, attempts: tries } }));
+        const wait = retryDelay(tries);
+        if (wait != null) timers.push(window.setTimeout(() => live && ask(line, tries), wait));
+      };
       Promise.resolve(fetch(track))
         .then((r) => {
-          const res = (r ?? {}) as { status?: string; text?: unknown };
+          const res = (r ?? {}) as { status?: string; text?: unknown; message?: unknown };
           if (!live) return;
           if (res.status === "ok" && typeof res.text === "string" && res.text) {
-            setStates((s) => ({ ...s, [line.key]: { kind: "ok", text: res.text as string } }));
+            remember(`${line.key}\u0000${songKey}`, res.text);
+            setStates((s) => ({ ...s, [line.key]: { text: res.text as string } }));
           } else if (res.status === "error") {
-            setStates((s) => ({ ...s, [line.key]: { kind: "error", label: line.label } }));
+            failed(typeof res.message === "string" && res.message ? res.message : "the plugin answered with an error");
           }
         })
-        .catch((e) => {
-          console.error(`[plugin:${line.pluginId}] Now Playing line "${line.itemId}" failed`, e);
-          if (live) setStates((s) => ({ ...s, [line.key]: { kind: "error", label: line.label } }));
-        });
-    }
+        .catch(failed);
+    };
+
+    for (const line of on) ask(line, 0);
+    // Back online: ask again whatever has no answer yet.
+    const again = () => {
+      for (const line of on) {
+        const st = statesRef.current[line.key];
+        if (!st || !("text" in st)) ask(line, 0);
+      }
+    };
+    window.addEventListener("online", again);
     return () => {
       live = false;
+      timers.forEach((t) => window.clearTimeout(t));
+      window.removeEventListener("online", again);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songKey, onKey]);
 
-  const shown = on.map((l) => states[l.key]).filter((s): s is LineState => s != null);
   if (!track || on.length === 0) return null;
+  const shown = linesToShow(
+    on.map((l) => l.key),
+    states,
+    !online,
+  );
   // Room for every line switched on, answered or not: the answers take a
   // second or so, and the controls below must not jump when they land.
   return (
     <div className="np-lines" style={{ minHeight: `calc(${on.length} * (var(--np-line) + 2px))` }}>
       {shown.map((s, i) =>
-        s.kind === "ok" ? (
+        s.kind === "text" ? (
           <p key={i} className="hint">
             {s.text}
           </p>
         ) : (
-          <p key={i} className="hint warn">
-            Couldn't load “{s.label}”
+          <p key={i} className="hint">
+            You're offline. These come back with the connection.
           </p>
         ),
       )}

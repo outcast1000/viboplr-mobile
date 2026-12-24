@@ -5,6 +5,7 @@
 // sync and `invokeInfoFetch`), which is not copied; the defaults below are
 // copied from there.
 
+import { recordPluginError } from "./pluginErrors";
 import { invoke } from "@tauri-apps/api/core";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
 import type { InvokeInfoFetch } from "../utils/infoFetchChain";
@@ -110,5 +111,14 @@ export const invokeInfoFetch: InvokeInfoFetch = async (key: string, typeId: stri
   const { pluginId, provider } = parseProviderKey(key);
   const handler = events.infoFetcher(pluginId, handlerKey(typeId, provider));
   if (!handler) return { status: "error", message: `${pluginNames.get(pluginId) ?? pluginId} isn't running, or didn't register this lookup` };
-  return (await handler(entity)) as InfoFetchResult;
+  // The tabs leave a failed lookup out; Settings > Plugins lists it.
+  const what = `lookup ${typeId}${provider ? ` (${provider})` : ""} for "${entity.name}"`;
+  try {
+    const result = (await handler(entity)) as InfoFetchResult;
+    if (result?.status === "error") recordPluginError(pluginId, what, result.message ?? "no message");
+    return result;
+  } catch (e) {
+    recordPluginError(pluginId, what, e);
+    throw e;
+  }
 };
