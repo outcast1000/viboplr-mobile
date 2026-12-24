@@ -1,0 +1,311 @@
+// Ported from the Live Radio plugin (outcast1000/viboplr-live-radio index.js
+// @ 7b25bc3, v0.5.0) into the core (#11); the desktop keeps the plugin. Cut:
+// the plugin's own view (the app draws native screens: src/liveRadio/), its
+// assistant tools (mobile has no assistant) and its desktop dialog switch.
+//! Live radio: internet stations from the Radio Browser directory
+//! (`directory`), what they play now from the Viboplr Radio service
+//! (`on_air`), suggestions from the library's genres (`suggest`), the user's
+//! favorites, recent stations and songs heard (`store`), the one-time move
+//! from the plugin's storage (`migrate`), and the songs heard recorded from
+//! the player's own events (`heard`), so they are kept with the screen off.
+//!
+//! A station plays as a queue entry with `live` (`queue::queue_play_stations`).
+//! Formatting what a row says (listeners, "Offline since", times) is the
+//! webview's: it knows the phone's clock and language.
+
+pub mod commands;
+pub mod directory;
+pub mod heard;
+pub mod migrate;
+pub mod on_air;
+pub mod playlist;
+pub mod store;
+pub mod suggest;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The owner of the favorites among saved items, and of the old plugin's
+/// storage: the Live Radio plugin's id, kept so favorites still sync with
+/// the desktop's plugin through the Community plugin.
+pub const OWNER: &str = "live-radio";
+/// The saved items collection of favorite stations.
+pub const FAVORITES: &str = "favorites";
+
+/// Radio Browser asks every client for "AppName/version".
+pub fn user_agent() -> String {
+    format!("ViboMobile/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// What a search by song found a station playing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongMatch {
+    pub artist: String,
+    pub title: String,
+    /// When it was checked or started (unix ms).
+    pub at: Option<i64>,
+    /// Playing it now, rather than earlier this week.
+    pub on_air: bool,
+    /// Matching plays this week.
+    pub plays: u32,
+}
+
+/// A station: the plugin's shape, field for field, since favorites are kept
+/// as the plugin kept them (saved items another device's plugin reads).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Station {
+    /// The directory's uuid, or the stream address for a station of the user's own.
+    pub id: String,
+    #[serde(default)]
+    pub uuid: Option<String>,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub codec: Option<String>,
+    #[serde(default)]
+    pub bitrate: Option<i64>,
+    /// The name is the one the user typed: a refresh keeps it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_name: bool,
+    /// When it was starred (unix ms): the favorites' order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<i64>,
+    /// Addresses a directory refresh replaced, which a queue entry may still play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former_urls: Vec<String>,
+    // What changes daily: never saved (`kept`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listeners_today: Option<i64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub offline: bool,
+    /// When its stream last passed the directory's check (unix ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worked_at: Option<i64>,
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub matched: Option<SongMatch>,
+    /// Fields a newer plugin on another device wrote: kept as they are.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Whitespace runs as one space, trimmed (the plugin's `trim`).
+pub fn trim(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The plugin's `isHttp`: an http(s) address with a host.
+pub fn is_http(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|r| r.chars().next().is_some_and(|c| !c.is_whitespace() && c != '/'))
+}
+
+fn text(v: &Value) -> String {
+    match v {
+        Value::String(s) => trim(s),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn filled(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
+/// People who started a station through Radio Browser in the last 24 hours:
+/// `clickcount` covers 48 hours and `clicktrend` is the last 24 minus the 24
+/// before, so the last day is (count + trend) / 2.
+pub fn listeners_today(count: Option<f64>, trend: Option<f64>) -> Option<i64> {
+    let (count, trend) = (count?, trend?);
+    if count <= 0.0 {
+        return None;
+    }
+    let n = ((count + trend) / 2.0).round().clamp(0.0, count) as i64;
+    (n > 0).then_some(n)
+}
+
+/// A Radio Browser row as a station, or None when it can't be played.
+pub fn to_station(row: &Value) -> Option<Station> {
+    let url = filled(text(&row["url_resolved"])).unwrap_or_else(|| text(&row["url"]));
+    let name = text(&row["name"]);
+    if name.is_empty() || !is_http(&url) {
+        return None;
+    }
+    let uuid = filled(text(&row["stationuuid"]));
+    let favicon = text(&row["favicon"]);
+    let codec = text(&row["codec"]);
+    let tags: Vec<String> = text(&row["tags"]).split(',').map(trim).filter(|t| !t.is_empty()).take(3).collect();
+    let worked_at = chrono::DateTime::parse_from_rfc3339(&text(&row["lastcheckoktime_iso8601"]))
+        .ok()
+        .map(|d| d.timestamp_millis());
+    Some(Station {
+        id: uuid.clone().unwrap_or_else(|| url.clone()),
+        uuid,
+        name,
+        url,
+        image: is_http(&favicon).then_some(favicon),
+        country: filled(text(&row["country"])),
+        tags,
+        codec: (!codec.is_empty() && !codec.eq_ignore_ascii_case("unknown")).then_some(codec),
+        bitrate: row["bitrate"].as_i64().filter(|b| *b > 0),
+        listeners_today: listeners_today(row["clickcount"].as_f64(), row["clicktrend"].as_f64()),
+        // Radio Browser tests each stream from several countries; this is
+        // their majority verdict.
+        offline: row["lastcheckok"].as_i64() == Some(0),
+        worked_at,
+        ..Station::default()
+    })
+}
+
+/// The key two rows of one stream share: the directory holds many copies.
+fn url_key(url: &str) -> String {
+    let lower = url.to_lowercase();
+    let bare = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")).unwrap_or(&lower);
+    bare.trim_end_matches('/').to_string()
+}
+
+/// One station per stream address, the first kept.
+pub fn dedupe(stations: Vec<Station>) -> Vec<Station> {
+    let mut seen = std::collections::HashSet::new();
+    stations.into_iter().filter(|s| seen.insert(url_key(&s.url))).collect()
+}
+
+/// A directory answer (a list of rows) as stations, one per address.
+pub fn to_stations(rows: &Value) -> Vec<Station> {
+    dedupe(rows.as_array().map(|a| a.iter().filter_map(to_station).collect()).unwrap_or_default())
+}
+
+impl Station {
+    /// A station known only by its address (the user's own, or one the queue
+    /// plays that is in none of the lists).
+    pub fn at(url: &str, name: Option<&str>, image: Option<&str>) -> Station {
+        let name = name.map(trim).filter(|n| !n.is_empty()).unwrap_or_else(|| url.to_string());
+        Station {
+            id: url.to_string(),
+            name,
+            url: url.to_string(),
+            image: image.map(trim).filter(|i| is_http(i)),
+            ..Station::default()
+        }
+    }
+
+    /// Every address it is known by: its own, then the ones it moved from.
+    pub fn urls(&self) -> Vec<&str> {
+        std::iter::once(self.url.as_str()).chain(self.former_urls.iter().map(String::as_str)).collect()
+    }
+
+    /// One station: the same id, or an address in common.
+    pub fn same(&self, other: &Station) -> bool {
+        self.id == other.id || other.urls().iter().any(|u| self.urls().contains(u))
+    }
+
+    /// Without what changes daily: what favorites and recents keep.
+    pub fn kept(&self) -> Station {
+        Station { listeners_today: None, offline: false, worked_at: None, matched: None, ..self.clone() }
+    }
+
+    /// A favorite as a saved item's value: what `kept` keeps, its keys in one
+    /// order (the plugin's `savedValue`), so an unchanged station is never
+    /// written, and sent to the other devices, again.
+    pub fn saved_value(&self) -> String {
+        let value = serde_json::to_value(self.kept()).unwrap_or(Value::Null);
+        let sorted: std::collections::BTreeMap<String, Value> =
+            value.as_object().map(|m| m.clone().into_iter().collect()).unwrap_or_default();
+        serde_json::to_string(&sorted).unwrap_or_default()
+    }
+
+    /// A playable station read back from JSON, or None.
+    pub fn from_json(value: &str) -> Option<Station> {
+        let s: Station = serde_json::from_str(value).ok()?;
+        (is_http(&s.url) && !s.name.trim().is_empty()).then_some(s)
+    }
+}
+
+/// Unix ms now.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_directory_row_keeps_what_plays_and_drops_what_cant() {
+        let row = json!({
+            "stationuuid": "u1", "name": "  FIP \n Jazz ", "url": "http://a", "url_resolved": "https://icecast.fip/jazz",
+            "favicon": "https://fip/logo.png", "country": "France", "tags": "jazz, smooth jazz,,bebop,swing",
+            "codec": "AAC", "bitrate": 128, "clickcount": 100, "clicktrend": -20, "lastcheckok": 1,
+            "lastcheckoktime_iso8601": "2026-12-01T10:00:00Z"
+        });
+        let s = to_station(&row).unwrap();
+        assert_eq!((s.id.as_str(), s.name.as_str(), s.url.as_str()), ("u1", "FIP Jazz", "https://icecast.fip/jazz"));
+        assert_eq!(s.tags, ["jazz", "smooth jazz", "bebop"]);
+        assert_eq!((s.codec.as_deref(), s.bitrate, s.listeners_today, s.offline), (Some("AAC"), Some(128), Some(40), false));
+        assert_eq!(s.worked_at, Some(1_796_119_200_000));
+        assert!(to_station(&json!({ "name": "x", "url": "ftp://x" })).is_none());
+        assert!(to_station(&json!({ "name": "", "url": "http://x" })).is_none());
+        let bare = to_station(&json!({ "name": "x", "url": "http://x", "codec": "UNKNOWN", "favicon": "nope", "bitrate": 0 })).unwrap();
+        assert_eq!((bare.id.as_str(), bare.codec, bare.image, bare.bitrate), ("http://x", None, None, None));
+    }
+
+    #[test]
+    fn listeners_today_is_the_last_day_of_two() {
+        assert_eq!(listeners_today(Some(100.0), Some(20.0)), Some(60));
+        assert_eq!(listeners_today(Some(10.0), Some(-30.0)), None);
+        assert_eq!(listeners_today(Some(10.0), Some(50.0)), Some(10));
+        assert_eq!(listeners_today(Some(0.0), Some(5.0)), None);
+        assert_eq!(listeners_today(Some(5.0), None), None);
+    }
+
+    #[test]
+    fn copies_of_one_stream_are_one_station() {
+        let a = Station::at("https://Radio.example/live/", Some("A"), None);
+        let b = Station::at("http://radio.example/live", Some("B"), None);
+        let c = Station::at("https://other", Some("C"), None);
+        let names: Vec<_> = dedupe(vec![a, b, c]).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["A", "C"]);
+    }
+
+    #[test]
+    fn a_station_that_moved_is_still_known_at_its_old_address() {
+        let moved = Station { id: "u".into(), url: "https://new".into(), former_urls: vec!["https://old".into()], ..Station::default() };
+        assert!(moved.same(&Station::at("https://old", None, None)));
+        assert!(!moved.same(&Station::at("https://else", None, None)));
+    }
+
+    #[test]
+    fn the_saved_value_is_the_plugins_sorted_and_without_todays_fields() {
+        let s = Station {
+            listeners_today: Some(4),
+            offline: true,
+            added_at: Some(5),
+            own_name: true,
+            ..Station::at("https://x", Some("X"), None)
+        };
+        assert_eq!(
+            s.saved_value(),
+            r#"{"addedAt":5,"bitrate":null,"codec":null,"country":null,"id":"https://x","image":null,"name":"X","ownName":true,"tags":[],"url":"https://x","uuid":null}"#
+        );
+        // What another device's newer plugin added rides along.
+        let read = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","votes":3}"#).unwrap();
+        assert!(read.saved_value().contains(r#""votes":3"#));
+        assert!(Station::from_json(r#"{"id":"a","name":"A","url":"nope"}"#).is_none());
+    }
+}

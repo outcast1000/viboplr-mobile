@@ -1,121 +1,86 @@
-// Live radio on Home and in Search: the app's side of the bundled Live Radio
-// plugin, which has the stations (its Home shelf and its search) and its own
-// screen. It needs no server, so it is what a new user can play at once.
+// Live radio on Home and in Search. It needs no server, so it is what a new
+// user can play at once. The stations come from the core (live_radio/), which
+// keeps the shelf's last answer, so Home draws it on its first frame (#9).
 
-import { useEffect, useState } from "react";
-import { getAnswers, putAnswer } from "../plugins/answers";
+import { useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useNav, type Page } from "../nav";
-import { usePlayback } from "../player/PlayerContext";
 import { StationArt } from "../player/StationArt";
-import { events } from "../plugins/events";
-import { pluginsStarted } from "../plugins/host";
-import { toStation } from "../plugins/livePlay";
-import type { Station } from "../queue/api";
+import { announceCoreSavedChanges } from "../plugins/api";
+import type { RawSyncedSavedItem } from "../utils/savedItems";
 import { RadioIcon } from "../ui/icons";
+import { longPress } from "../ui/menu";
+import { usePageReturns } from "../ui/PageFrame";
 import { ShelfHead } from "../ui/ShelfHead";
 import { SkeletonShelf } from "../ui/Skeleton";
-import { usePageReturns } from "../ui/PageFrame";
+import { radio, subtitle, type Shelf, type Station } from "./api";
+import { onRadioChanges, useMine, useOnAir, usePlayStation, useStationMenu } from "./hooks";
+import { StationRows } from "./StationRows";
 
-const PLUGIN = "live-radio";
-const PAGE: Page = { kind: "pluginView", pluginId: PLUGIN, viewId: "radio", title: "Live radio" };
+const PAGE: Page = { kind: "radio" };
 const SHELF_SIZE = 12;
 const SEARCH_RESULTS = 5;
 /** Longer than the library's: each query goes to the station directory. */
 const SEARCH_DEBOUNCE_MS = 500;
 
-interface StationRow extends Station {
-  detail: string;
-}
-
-/** A plugin's answer (`HomeShelfResult`, `PluginSearchResult`) as stations. Pure — tested. */
-export function stationRows(answer: unknown): StationRow[] {
-  const a = (answer ?? {}) as { status?: string; message?: string; items?: unknown[]; tracks?: unknown[] };
-  if (a.status === "error") throw new Error(a.message || "the station list failed");
-  if (a.status !== "ok") return [];
-  const rows = a.items
-    ? (a.items as { subtitle?: string; tracks?: unknown[] }[]).map((i) => ({ track: i.tracks?.[0], detail: i.subtitle }))
-    : (a.tracks ?? []).map((t) => ({ track: t, detail: (t as { snippet?: string }).snippet }));
-  return rows.flatMap(({ track, detail }) => {
-    const s = toStation(track);
-    return s ? [{ ...s, detail: detail ?? "" }] : [];
-  });
-}
-
-/** Plays a station through the plugin, which keeps it in "Recently played" and
- *  reports the play to the station directory. */
-function usePlayStation() {
-  const { showNotice } = usePlayback();
-  return (s: StationRow) => {
-    events.runAction(PLUGIN, "play-station", { url: s.url, name: s.title, image: s.imageUrl }).catch((e) => {
-      console.error(`playing the station "${s.title}" failed`, e);
-      showNotice({ kind: "error", text: `Couldn't play ${s.title}: ${e instanceof Error ? e.message : String(e)}` });
-    });
-  };
-}
-
-type Load = { rows: StationRow[]; favorites: boolean; error: string | null } | null;
-
-/** Where the shelf's last answer is kept (`home_shelf` answers). */
-const keptKey = (popular: boolean) => (popular ? `${PLUGIN}:popular` : PLUGIN);
-
-/** The shelf as last drawn, per `popular`, read back from the core at app
- *  start: Home draws it on its first frame, before the plugin has started,
- *  and the plugin's answer replaces it in place (#9). */
-const keptShelves = new Map<string, Load>();
+/** The shelf as kept by the core, read once at app start: Home waits for
+ *  this local read and draws it on its first frame. */
+let kept: Shelf | null = null;
 let keptRead: Promise<void> | null = null;
-
-/** Read the kept shelves; Home waits for this before drawing (a local read). */
 export function preloadLiveRadioShelf(): Promise<void> {
-  keptRead ??= getAnswers<{ rows: StationRow[]; favorites: boolean }>("home_shelf", [keptKey(false), keptKey(true)])
-    .then((answers) => {
-      for (const a of answers) {
-        if (a.value && Array.isArray(a.value.rows)) keptShelves.set(a.key, { rows: a.value.rows, favorites: a.value.favorites === true, error: null });
-      }
+  keptRead ??= radio
+    .shelfKept()
+    .then((s) => {
+      kept = s;
     })
     .catch((e) => console.error("reading the kept live radio shelf failed", e));
   return keptRead;
 }
 
-/** The user's stations; with `popular` (no server yet) and none of their own,
- *  the directory's most played, so there is something to play right away. */
-export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
+type Load = { shelf: Shelf; error: string | null } | null;
+
+/** The user's favorite stations; with none, stations suggested for them
+ *  (their library's genres, then the most played today). */
+export function LiveRadioShelf() {
   const nav = useNav();
   const play = usePlayStation();
-  const [load, setLoad] = useState<Load>(() => keptShelves.get(keptKey(popular)) ?? null);
+  const menu = useStationMenu();
+  const [load, setLoad] = useState<Load>(() => (kept ? { shelf: kept, error: null } : null));
   const [attempt, setAttempt] = useState(0);
-  // Back from the plugin's screen the favorites may have changed.
+  const [changes, setChanges] = useState(0);
+  // Back from the radio's pages the favorites may have changed.
   const returns = usePageReturns();
+  useEffect(() => onRadioChanges(() => setChanges((n) => n + 1)), []);
 
   useEffect(() => {
     let live = true;
-    // Stations already on screen stay until the new answer.
     // A retry takes the error away; stations already on screen stay.
-    setLoad((l) => (l?.error ? (l.rows.length > 0 ? { ...l, error: null } : null) : l));
-    (async () => {
-      await pluginsStarted();
-      const mine = stationRows(await events.fetchShelf(PLUGIN, "favorites", SHELF_SIZE));
-      if (mine.length > 0 || !popular) return { rows: mine, favorites: true, error: null };
-      return { rows: stationRows(await events.search(PLUGIN, "stations", "", SHELF_SIZE)), favorites: false, error: null };
-    })()
+    setLoad((l) => (l?.error ? (l.shelf.stations.length > 0 ? { ...l, error: null } : null) : l));
+    // What is kept first (a star changed it), then fresh from the directory.
+    radio
+      .shelfKept()
+      .then((s) => live && (s.stations.length > 0 || s.favorites) && setLoad((l) => (l?.error ? l : { shelf: s, error: null })))
+      .catch((e) => console.error("reading the kept live radio shelf failed", e))
+      .then(() => radio.shelf())
+      .then((s) => {
+        kept = s;
+        if (live) setLoad({ shelf: s, error: null });
+      })
       .catch((e) => {
         console.error("loading the live radio shelf failed", e);
-        return { rows: [], favorites: false, error: e instanceof Error ? e.message : String(e) };
-      })
-      .then((r) => {
-        if (!r.error) {
-          keptShelves.set(keptKey(popular), r);
-          putAnswer("home_shelf", keptKey(popular), { rows: r.rows, favorites: r.favorites });
-        }
-        // A failure keeps the stations on screen (kept or fresh) and says so
-        // under the heading, with Try again: they may not play now.
-        if (live) setLoad((l) => (r.error && l && l.rows.length > 0 ? { ...l, error: r.error } : r));
+        // A failure keeps the stations on screen and says so under the
+        // heading, with Try again: they may not play now.
+        if (live) setLoad((l) => ({ shelf: l?.shelf ?? { stations: [], favorites: false }, error: e instanceof Error ? e.message : String(e) }));
       });
     return () => {
       live = false;
     };
-  }, [popular, attempt, returns]);
+  }, [attempt, returns, changes]);
 
-  if (load && !load.error && load.rows.length === 0) {
+  const stations = useMemo(() => (load?.shelf.stations ?? []).slice(0, SHELF_SIZE), [load]);
+  const onAir = useOnAir(stations);
+
+  if (load && !load.error && stations.length === 0) {
     return (
       <ul className="list">
         <li>
@@ -132,11 +97,12 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
       </ul>
     );
   }
+  const now = Date.now();
   return (
     <>
       <ShelfHead
         title="Live radio"
-        subtitle={load?.favorites ? "Your favorite internet stations" : "Popular internet stations from around the world. No account or server needed"}
+        subtitle={load?.shelf.favorites ? "Your favorite internet stations" : "Internet stations picked for you. No account or server needed"}
         action={
           <button className="link" onClick={() => nav.push(PAGE)}>
             All stations
@@ -153,11 +119,11 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
         </p>
       )}
       <div className="shelf">
-        {load?.rows.map((s) => (
-          <button key={s.url} className="tile" onClick={() => play(s)}>
-            <StationArt src={s.imageUrl} className="tile-art" />
-            <span className="tile-title">{s.title}</span>
-            <span className="hint tile-sub">{s.detail}</span>
+        {stations.map((s) => (
+          <button key={s.id} className="tile" onClick={() => void play(s)} {...longPress(() => void menu(s))}>
+            <StationArt src={s.image} className="tile-art" />
+            <span className="tile-title">{s.name}</span>
+            <span className="hint tile-sub">{subtitle(s, onAir(s), now)}</span>
           </button>
         ))}
       </div>
@@ -165,31 +131,27 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   );
 }
 
-/** Search: stations by name, under what the library has. */
-export function StationResults({ query }: { query: string }) {
-  const nav = useNav();
-  const play = usePlayStation();
-  const [rows, setRows] = useState<StationRow[]>([]);
+/** Wait, then ask; the rows on screen stay until the new answer replaces
+ *  them, so the block doesn't blink out and back on each keystroke (#9). */
+function useDebounced<T>(query: string, ask: (q: string) => Promise<T[]>, minLength: number): { rows: T[]; error: string | null } {
+  const [rows, setRows] = useState<T[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    // The stations shown stay until the new answer replaces them, so the
-    // block doesn't blink out and back on each keystroke (#9).
-    if (query.length < 2) {
+    if (query.trim().length < minLength) {
       setRows([]);
       setError(null);
       return;
     }
     const t = setTimeout(() => {
-      pluginsStarted()
-        .then(() => events.search(PLUGIN, "stations", query, SEARCH_RESULTS))
-        .then((a) => {
+      ask(query)
+        .then((r) => {
           if (!live) return;
-          setRows(stationRows(a).slice(0, SEARCH_RESULTS));
+          setRows(r);
           setError(null);
         })
         .catch((e) => {
-          console.error(`searching stations for "${query}" failed`, e);
+          console.error(`searching live radio for "${query}" failed`, e);
           if (!live) return;
           setRows([]);
           setError(e instanceof Error ? e.message : String(e));
@@ -199,31 +161,67 @@ export function StationResults({ query }: { query: string }) {
       live = false;
       clearTimeout(t);
     };
-  }, [query]);
+    // `ask` is a module function.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, minLength]);
+  return { rows, error };
+}
 
-  if (!error && rows.length === 0) return null;
+const findStations = (q: string) => radio.find(q, SEARCH_RESULTS);
+const findAirplay = (q: string) => radio.searchSongs("both", q, SEARCH_RESULTS);
+
+/** Search: stations by name (the user's own first), under what the library
+ *  has; then stations playing the song or artist typed, now or this week. */
+export function StationResults({ query }: { query: string }) {
+  const nav = useNav();
+  const { mine } = useMine();
+  const stations = useDebounced(query, findStations, 2);
+  const airplay = useDebounced(query, findAirplay, 2);
+  const onAir = useOnAir(stations.rows);
+  const allStations = (
+    <button className="link" onClick={() => nav.push(PAGE)}>
+      All stations
+    </button>
+  );
   return (
     <>
-      <div className="section-head">
-        <h2 className="section-title">Live radio</h2>
-        <button className="link" onClick={() => nav.push(PAGE)}>
-          All stations
-        </button>
-      </div>
-      {error && <p className="hint pad">{error}</p>}
-      <ul className="list">
-        {rows.map((s) => (
-          <li key={s.url}>
-            <button className="item" onClick={() => play(s)}>
-              <StationArt src={s.imageUrl} className="item-art" />
-              <span className="item-text">
-                <span className="item-title">{s.title}</span>
-                <span className="hint">{s.detail}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {(stations.error || stations.rows.length > 0) && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">Live radio</h2>
+            {allStations}
+          </div>
+          {stations.error && <p className="hint pad">{stations.error}</p>}
+          <StationRows stations={stations.rows} favorites={mine?.favorites ?? null} onAir={onAir} />
+        </>
+      )}
+      {(airplay.error || airplay.rows.length > 0) && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">Radio airplay</h2>
+          </div>
+          {airplay.error && <p className="hint pad">{airplay.error}</p>}
+          <StationRows stations={airplay.rows} favorites={mine?.favorites ?? null} onAir={(s: Station) => (s.match ? null : onAir(s))} />
+        </>
+      )}
     </>
   );
+}
+
+/** At app start, once the plugins run: say if moving the stations over from
+ *  the Live Radio plugin failed, and hand the sync providers the favorites
+ *  the core writes (moved over, starred, refreshed), as the plugin's own
+ *  `saved.put` did. */
+export function startLiveRadio(notify: (n: { kind: "error" | "info"; text: string }) => void): () => void {
+  radio
+    .status()
+    .then((s) => {
+      if (s.error) notify({ kind: "error", text: s.error });
+      if (s.changes.length > 0) announceCoreSavedChanges(s.changes);
+    })
+    .catch((e) => console.error("reading live radio's move from the plugin failed", e));
+  const off = listen<RawSyncedSavedItem[]>("saved-local-change", (e) => announceCoreSavedChanges(e.payload));
+  return () => {
+    off.then((f) => f()).catch((e) => console.error("unlisten saved-local-change failed", e));
+  };
 }

@@ -56,8 +56,11 @@ export function pageView(top: Page | undefined): { view: string; entity: UiConte
       return { view: "settings", entity: null };
     case "pluginSettings":
       return { view: "extensions", entity: null };
-    case "pluginView":
-      return { view: `plugin:${top.pluginId}:${top.viewId}`, entity: null };
+    // The desktop's name for the Live Radio plugin's screen, which the radio
+    // pages are on mobile since it moved into the app (#11).
+    case "radio":
+    case "station":
+      return { view: "plugin:live-radio:radio", entity: null };
     case "nowPlaying":
       return { view: "nowplaying", entity: null };
     case "queue":

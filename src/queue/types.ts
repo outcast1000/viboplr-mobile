@@ -14,6 +14,8 @@ export interface QueueEntry {
   live: boolean;
   /** A station's logo. */
   imageUrl: string | null;
+  /** A station's stream address; absent for a song. */
+  stationUrl?: string;
 }
 
 /** `queue_get` / the `queue-changed` event (`queue.rs` `QueueView`). */

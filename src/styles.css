@@ -66,6 +66,7 @@ textarea,
 .pv-text,
 .update-notes,
 .update-detail,
+.station-url,
 .plugin-error-list .error {
   -webkit-user-select: text;
   user-select: text;
@@ -1469,6 +1470,58 @@ button.watch {
 }
 
 /* Live radio */
+.star {
+  color: var(--muted);
+}
+.star.on {
+  color: var(--accent);
+}
+.section-head.sub {
+  align-items: center;
+  padding: 8px 8px 4px 16px;
+}
+.actions.start {
+  justify-content: flex-start;
+}
+.actions button svg,
+.now-actions button svg {
+  vertical-align: -3px;
+}
+.station-hero {
+  text-align: center;
+}
+.station-hero h1 {
+  margin: 12px 0 4px;
+  font-size: 22px;
+}
+.station-hero p {
+  margin: 2px 0;
+}
+.station-hero .actions {
+  justify-content: center;
+  margin-top: 12px;
+}
+.station-hero-art {
+  width: 128px;
+  height: 128px;
+  border-radius: 16px;
+  margin: 8px auto 0;
+  display: block;
+}
+.station-hero-art.placeholder {
+  display: grid;
+  place-items: center;
+}
+.station-hero-art svg {
+  width: 48px;
+  height: 48px;
+}
+.on-air-line {
+  min-height: 1.4em;
+}
+.station-url {
+  overflow-wrap: anywhere;
+}
 .station-art {
   object-fit: contain;
   background: var(--surface-2);

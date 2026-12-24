@@ -1,0 +1,259 @@
+// Mobile's own (not copied from the desktop): live radio's tables (#11). The
+// favorite stations are not here: they are saved items (`saved_items.rs`,
+// plugin id "live-radio", collection "favorites"), as the Live Radio plugin
+// kept them, so they still follow the user to their other devices.
+//
+// - `live_radio_recents`: the stations played lately, newest first, each the
+//   station as JSON (`live_radio::Station`), keyed by its id and its address.
+// - `live_radio_heard`: the songs the stations said they played. `at` is when
+//   (unix ms) and also the row's id: two songs never share one.
+// - `live_radio_settings`: small values (the country picked in Discover, the
+//   Home shelf's last suggestions).
+use super::*;
+
+/// Most recent stations kept.
+pub const LIVE_RADIO_MAX_RECENT: i64 = 12;
+/// Most songs heard kept.
+pub const LIVE_RADIO_MAX_HEARD: i64 = 500;
+
+/// A song a station played.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeardSong {
+    pub at: i64,
+    pub title: String,
+    pub artist: String,
+    /// The station's name.
+    pub station: String,
+    /// The station's address, when known (not for songs the plugin kept).
+    pub station_url: Option<String>,
+}
+
+impl Database {
+    /// The tables, created when missing. Runs at every open.
+    pub(super) fn ensure_live_radio(&self) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS live_radio_recents (
+                id        TEXT PRIMARY KEY,
+                url       TEXT NOT NULL,
+                station   TEXT NOT NULL,
+                played_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS live_radio_heard (
+                at          INTEGER PRIMARY KEY,
+                title       TEXT NOT NULL,
+                artist      TEXT NOT NULL,
+                station     TEXT NOT NULL,
+                station_url TEXT
+            );
+            CREATE TABLE IF NOT EXISTS live_radio_settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );",
+        )
+    }
+
+    /// The recent stations' JSON, newest first.
+    pub fn live_radio_recents(&self) -> SqlResult<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached("SELECT station FROM live_radio_recents ORDER BY played_at DESC, id")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    /// Put a station first among the recent ones. `same` are the ids and
+    /// addresses it is known by: rows matching any are the same station and
+    /// go. The oldest past `LIVE_RADIO_MAX_RECENT` go too.
+    pub fn live_radio_recent_put(&self, id: &str, url: &str, station_json: &str, same: &[String], played_at: i64) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for s in same {
+            tx.execute("DELETE FROM live_radio_recents WHERE id = ?1 OR url = ?1", [s])?;
+        }
+        // Two plays in one millisecond still have an order.
+        let newest: Option<i64> = tx.query_row("SELECT MAX(played_at) FROM live_radio_recents", [], |r| r.get(0))?;
+        let played_at = newest.map_or(played_at, |n| played_at.max(n + 1));
+        tx.execute(
+            "INSERT INTO live_radio_recents (id, url, station, played_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET url = excluded.url, station = excluded.station, played_at = excluded.played_at",
+            params![id, url, station_json, played_at],
+        )?;
+        tx.execute(
+            "DELETE FROM live_radio_recents WHERE id NOT IN (
+                SELECT id FROM live_radio_recents ORDER BY played_at DESC, id LIMIT ?1
+             )",
+            [LIVE_RADIO_MAX_RECENT],
+        )?;
+        tx.commit()
+    }
+
+    /// Replace a recent station's JSON (fresh from the directory), keeping
+    /// its place. Nothing happens when it isn't there any more.
+    pub fn live_radio_recent_update(&self, id: &str, url: &str, station_json: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE live_radio_recents SET url = ?2, station = ?3 WHERE id = ?1", params![id, url, station_json])?;
+        Ok(())
+    }
+
+    /// Keep a song a station played, unless it is the one the list starts
+    /// with (a reconnect, a restart). Returns it as kept (its `at` moved past
+    /// the newest one's when not newer), or None when it was a repeat.
+    pub fn live_radio_heard_add(&self, song: &HeardSong) -> SqlResult<Option<HeardSong>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let last: Option<(i64, String, String, String)> = tx
+            .query_row(
+                "SELECT at, title, artist, station FROM live_radio_heard ORDER BY at DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let mut kept = song.clone();
+        if let Some((at, title, artist, station)) = last {
+            if title == song.title && artist == song.artist && station == song.station {
+                return Ok(None);
+            }
+            if at >= kept.at {
+                kept.at = at + 1;
+            }
+        }
+        tx.execute(
+            "INSERT INTO live_radio_heard (at, title, artist, station, station_url) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![kept.at, kept.title, kept.artist, kept.station, kept.station_url],
+        )?;
+        tx.execute(
+            "DELETE FROM live_radio_heard WHERE at NOT IN (SELECT at FROM live_radio_heard ORDER BY at DESC LIMIT ?1)",
+            [LIVE_RADIO_MAX_HEARD],
+        )?;
+        tx.commit()?;
+        Ok(Some(kept))
+    }
+
+    /// Songs the plugin kept, as they were (its own `at`s): rows already
+    /// there stay. For the one-time move from the plugin's storage.
+    pub fn live_radio_heard_import(&self, songs: &[HeardSong]) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for s in songs {
+            tx.execute(
+                "INSERT OR IGNORE INTO live_radio_heard (at, title, artist, station, station_url) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![s.at, s.title, s.artist, s.station, s.station_url],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM live_radio_heard WHERE at NOT IN (SELECT at FROM live_radio_heard ORDER BY at DESC LIMIT ?1)",
+            [LIVE_RADIO_MAX_HEARD],
+        )?;
+        tx.commit()
+    }
+
+    /// The songs heard, newest first; with `station_url`, that station's only
+    /// (by address, or by `station_name` for rows without one).
+    pub fn live_radio_heard(&self, limit: i64, station_url: Option<&str>, station_name: Option<&str>) -> SqlResult<Vec<HeardSong>> {
+        let conn = self.conn.lock().unwrap();
+        let map = |r: &rusqlite::Row| {
+            Ok(HeardSong { at: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, station: r.get(3)?, station_url: r.get(4)? })
+        };
+        let cols = "SELECT at, title, artist, station, station_url FROM live_radio_heard";
+        if let Some(url) = station_url {
+            let mut stmt = conn.prepare_cached(&format!(
+                "{cols} WHERE station_url = ?1 OR (station_url IS NULL AND station = ?2) ORDER BY at DESC LIMIT ?3"
+            ))?;
+            let rows = stmt.query_map(params![url, station_name.unwrap_or(""), limit], map)?;
+            return rows.collect();
+        }
+        let mut stmt = conn.prepare_cached(&format!("{cols} ORDER BY at DESC LIMIT ?1"))?;
+        let rows = stmt.query_map([limit], map)?;
+        rows.collect()
+    }
+
+    pub fn live_radio_heard_count(&self) -> SqlResult<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM live_radio_heard", [], |r| r.get(0))
+    }
+
+    pub fn live_radio_heard_clear(&self) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM live_radio_heard", [])?;
+        Ok(())
+    }
+
+    pub fn live_radio_setting(&self, key: &str) -> SqlResult<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT value FROM live_radio_settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+    }
+
+    pub fn live_radio_set_setting(&self, key: &str, value: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO live_radio_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a one-time pass has run (the `__core__` markers `run_once` keeps).
+    pub fn core_marker_set(&self, marker: &str) -> SqlResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM plugin_storage WHERE plugin_id = '__core__' AND key = ?1",
+            [marker],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+    }
+
+    pub fn core_marker_put(&self, marker: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT OR REPLACE INTO plugin_storage (plugin_id, key, value) VALUES ('__core__', ?1, '1')", [marker])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(at: i64, title: &str) -> HeardSong {
+        HeardSong { at, title: title.into(), artist: "A".into(), station: "FIP".into(), station_url: Some("https://fip".into()) }
+    }
+
+    #[test]
+    fn a_song_the_list_starts_with_is_not_kept_twice() {
+        let db = Database::new_in_memory().unwrap();
+        assert!(db.live_radio_heard_add(&song(1000, "One")).unwrap().is_some());
+        assert!(db.live_radio_heard_add(&song(2000, "One")).unwrap().is_none());
+        // Not newer than the newest: moved just past it, so ids stay unique.
+        let kept = db.live_radio_heard_add(&song(900, "Two")).unwrap().unwrap();
+        assert_eq!(kept.at, 1001);
+        let titles: Vec<_> = db.live_radio_heard(10, None, None).unwrap().into_iter().map(|s| s.title).collect();
+        assert_eq!(titles, ["Two", "One"]);
+    }
+
+    #[test]
+    fn a_station_played_again_moves_first_and_old_ones_go() {
+        let db = Database::new_in_memory().unwrap();
+        for i in 0..14 {
+            let id = format!("s{i}");
+            db.live_radio_recent_put(&id, &format!("https://{id}"), "{}", &[id.clone()], i).unwrap();
+        }
+        assert_eq!(db.live_radio_recents().unwrap().len(), LIVE_RADIO_MAX_RECENT as usize);
+        // Same address under another id: the old row goes.
+        db.live_radio_recent_put("new", "https://s5", r#"{"n":1}"#, &["new".into(), "https://s5".into()], 100).unwrap();
+        let rows = db.live_radio_recents().unwrap();
+        assert_eq!(rows[0], r#"{"n":1}"#);
+        assert_eq!(rows.len(), LIVE_RADIO_MAX_RECENT as usize);
+    }
+
+    #[test]
+    fn a_stations_songs_are_found_by_address_or_by_name() {
+        let db = Database::new_in_memory().unwrap();
+        db.live_radio_heard_add(&song(1, "One")).unwrap();
+        db.live_radio_heard_import(&[HeardSong { station_url: None, ..song(0, "Old") }]).unwrap();
+        db.live_radio_heard_add(&HeardSong { station: "Other".into(), station_url: Some("https://other".into()), ..song(2, "Three") })
+            .unwrap();
+        let fip: Vec<_> = db.live_radio_heard(10, Some("https://fip"), Some("FIP")).unwrap().into_iter().map(|s| s.title).collect();
+        assert_eq!(fip, ["One", "Old"]);
+    }
+}

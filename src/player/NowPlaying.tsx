@@ -5,7 +5,9 @@ import { EntryArt } from "./StationArt";
 import { InlineVideo } from "./InlineVideo";
 import { usePageActive } from "../ui/PageFrame";
 import { usePlayback } from "./PlayerContext";
-import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, TellIcon } from "../ui/icons";
+import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, StarIcon, TellIcon } from "../ui/icons";
+import { useNav } from "../nav";
+import { usePlayingStation, useStationFavorite } from "../liveRadio/hooks";
 import { setTrackLikeState, useTrackLikeState } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
@@ -42,6 +44,10 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const [dragMs, setDragMs] = useState<number | null>(null);
   // A station is never the song: what it says is on the air is, when it says.
   const station = p.current?.live === true;
+  // A station's own controls: its star, and its page.
+  const nav = useNav();
+  const playingStation = usePlayingStation();
+  const stationFav = useStationFavorite(playingStation);
   const song = p.onAir?.song ?? null;
   const liked = useTrackLikeState(song);
   // The song's information (lyrics, the plugins' tabs). The length is what
@@ -261,9 +267,25 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
         >
           {MODE_LABEL[p.queue.mode]}
         </button>
-        <button className="secondary" disabled={p.queue.entries.length < 2} onClick={() => void p.shuffle()}>
-          Shuffle
-        </button>
+        {playingStation ? (
+          <>
+            <button
+              className={stationFav.favorite ? "" : "secondary"}
+              aria-pressed={stationFav.favorite === true}
+              disabled={stationFav.favorite == null}
+              onClick={stationFav.toggle}
+            >
+              <StarIcon size={18} filled={stationFav.favorite === true} /> Favorite
+            </button>
+            <button className="secondary" onClick={() => stationFav.known && nav.push({ kind: "station", station: stationFav.known })}>
+              Station info
+            </button>
+          </>
+        ) : (
+          <button className="secondary" disabled={p.queue.entries.length < 2} onClick={() => void p.shuffle()}>
+            Shuffle
+          </button>
+        )}
         <button className="secondary" onClick={onOpenQueue}>
           Queue · {p.currentIndex + 1}/{p.queue.entries.length}
         </button>

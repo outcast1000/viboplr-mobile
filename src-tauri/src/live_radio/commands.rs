@@ -1,0 +1,423 @@
+//! Live radio's commands for the webview (`src/liveRadio/api.ts`). Each
+//! failure is logged here and handed back as a sentence the user can read.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use crate::db::live_radio::HeardSong;
+use crate::db::saved_items::SyncedSavedItem;
+use crate::db::Database;
+use crate::AppState;
+
+use super::directory::{self, Country, Filters, SearchPage};
+use super::on_air::{self, OnAirSong};
+use super::suggest::{self, Suggestions};
+use super::{migrate, playlist, store, trim, Station};
+
+/// The webview hands these to the sync providers (`saved.sync.onLocalChange`),
+/// as it does a plugin's own `saved.put`.
+pub const SAVED_CHANGE_EVENT: &str = "saved-local-change";
+
+fn run<T>(what: &str, r: Result<T, String>) -> Result<T, String> {
+    r.map_err(|e| {
+        log::error!("{what} failed: {e}");
+        e
+    })
+}
+
+async fn blocking<T: Send + 'static>(what: &'static str, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    run(what, crate::commands::run_blocking(f).await)
+}
+
+fn announce<R: Runtime>(app: &AppHandle<R>, changes: Vec<SyncedSavedItem>) {
+    if changes.is_empty() {
+        return;
+    }
+    if let Err(e) = app.emit(SAVED_CHANGE_EVENT, changes) {
+        log::error!("live radio: handing favorites to the sync providers failed: {e}");
+    }
+}
+
+/// Today's numbers for stations the directory listed lately (listeners,
+/// offline), by uuid: favorites and recents are kept without them.
+static TODAY: LazyLock<Mutex<HashMap<String, Station>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn with_today(list: Vec<Station>) -> Vec<Station> {
+    let today = TODAY.lock().unwrap();
+    list.into_iter()
+        .map(|s| match s.uuid.as_ref().and_then(|u| today.get(u)) {
+            Some(t) => Station { listeners_today: t.listeners_today, offline: t.offline, worked_at: t.worked_at, ..s },
+            None => s,
+        })
+        .collect()
+}
+
+fn remember_today(stations: &[Station]) {
+    let mut today = TODAY.lock().unwrap();
+    for s in stations {
+        if let Some(u) = &s.uuid {
+            today.insert(u.clone(), s.clone());
+        }
+    }
+}
+
+// ---- The one-time move from the plugin ------------------------------------
+
+/// What the move from the plugin left for the webview: a failure to say, and
+/// favorites to hand to the sync providers (it ran before they were up).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub error: Option<String>,
+    pub changes: Vec<SyncedSavedItem>,
+}
+
+pub struct MoveStatus(pub Mutex<Status>);
+
+/// At startup: move what the plugin kept (once), and remove its last
+/// installed update, which nothing loads any more.
+pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Database) {
+    let status = match migrate::run(db) {
+        Ok(Some(m)) => {
+            log::info!("live radio: moved from the plugin: {} favorites, {} recent stations, {} songs heard", m.favorites, m.recents, m.heard);
+            Status { error: None, changes: m.changes }
+        }
+        Ok(None) => Status::default(),
+        Err(e) => {
+            log::error!("live radio: moving your stations from the Live Radio plugin failed: {e}");
+            Status { error: Some(format!("Moving your radio stations over failed: {e}. It is tried again at the next start.")), changes: Vec::new() }
+        }
+    };
+    app.manage(MoveStatus(Mutex::new(status)));
+    match crate::plugins::user_plugins_dir(app).map(|d| d.join(super::OWNER)) {
+        Ok(dir) if dir.exists() => {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                log::error!("live radio: removing the old plugin's update in {} failed: {e}", dir.display());
+            }
+        }
+        Ok(_) => {}
+        Err(e) => log::error!("live radio: finding the old plugin's folder failed: {e}"),
+    }
+}
+
+/// The move's outcome, once: what it says is handed over and forgotten.
+#[tauri::command]
+pub fn live_radio_status(status: State<'_, MoveStatus>) -> Status {
+    std::mem::take(&mut *status.0.lock().unwrap())
+}
+
+// ---- The user's stations --------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mine {
+    pub favorites: Vec<Station>,
+    /// Recently played, favorites left out.
+    pub recents: Vec<Station>,
+}
+
+fn mine(db: &Database) -> Result<Mine, String> {
+    let favorites = store::favorites(db)?;
+    let recents = store::recents(db)?.into_iter().filter(|r| !store::is_favorite(&favorites, r)).collect();
+    Ok(Mine { favorites: with_today(favorites), recents: with_today(recents) })
+}
+
+/// Favorites and recent stations, as kept (no network).
+#[tauri::command]
+pub async fn live_radio_mine(state: State<'_, AppState>) -> Result<Mine, String> {
+    let db = state.db.clone();
+    blocking("live_radio_mine", move || mine(&db)).await
+}
+
+/// Favorites and recent stations fresh from the directory (at most every 10
+/// minutes unless `force`).
+#[tauri::command]
+pub async fn live_radio_refresh<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, force: bool) -> Result<Mine, String> {
+    let db = state.db.clone();
+    blocking("live_radio_refresh", move || {
+        if let Some(r) = store::refresh(&db, force).map_err(|e| format!("Couldn't refresh your stations: {e}"))? {
+            remember_today(&r.fresh.into_values().collect::<Vec<_>>());
+            announce(&app, r.changes);
+        }
+        mine(&db)
+    })
+    .await
+}
+
+/// Star or unstar a station; the favorites after.
+#[tauri::command]
+pub async fn live_radio_set_favorite<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, station: Station, on: bool) -> Result<Mine, String> {
+    let db = state.db.clone();
+    blocking("live_radio_set_favorite", move || {
+        announce(&app, store::set_favorite(&db, &station, on)?);
+        mine(&db)
+    })
+    .await
+}
+
+/// A station the app plays (a queue entry, Now Playing) as live radio knows
+/// it: a favorite or recent one at that address, else one made from it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Known {
+    pub station: Station,
+    pub favorite: bool,
+}
+
+#[tauri::command]
+pub async fn live_radio_station_at(state: State<'_, AppState>, url: String, name: Option<String>, image: Option<String>) -> Result<Known, String> {
+    let db = state.db.clone();
+    blocking("live_radio_station_at", move || {
+        let m = mine(&db)?;
+        let at = Station::at(&url, name.as_deref(), image.as_deref());
+        let known = m.favorites.iter().chain(m.recents.iter()).find(|s| s.same(&at)).cloned();
+        let favorite = store::is_favorite(&m.favorites, &at);
+        Ok(Known { station: known.unwrap_or(at), favorite })
+    })
+    .await
+}
+
+/// A station started playing (the webview plays it through the queue): it
+/// goes first among the recent ones, and the play is counted at the
+/// directory, which ranks stations by it.
+#[tauri::command]
+pub async fn live_radio_played(state: State<'_, AppState>, station: Station) -> Result<(), String> {
+    let db = state.db.clone();
+    if let Some(uuid) = station.uuid.clone() {
+        std::thread::spawn(move || {
+            if let Err(e) = directory::count_play(&uuid) {
+                log::error!("live radio: couldn't count the play of {uuid}: {e}");
+            }
+        });
+    }
+    blocking("live_radio_played", move || store::played(&db, &station)).await
+}
+
+/// A station of the user's own, by its stream address or a .pls / .m3u
+/// file, added to the favorites. Returns it.
+#[tauri::command]
+pub async fn live_radio_add<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, url: String, name: Option<String>) -> Result<Station, String> {
+    let db = state.db.clone();
+    blocking("live_radio_add", move || {
+        let url = trim(&url);
+        if !super::is_http(&url) {
+            return Err("Enter the station's stream address, starting with http:// or https://".into());
+        }
+        let station = playlist::station_at(&url, name.as_deref()).map_err(|e| {
+            log::error!("live radio: reading {url} failed: {e}");
+            "Couldn't read a stream address from that playlist file. Try the station's direct stream address.".to_string()
+        })?;
+        announce(&app, store::set_favorite(&db, &station, true)?);
+        Ok(station)
+    })
+    .await
+}
+
+// ---- Discover -------------------------------------------------------------
+
+/// One page of Discover's search by name, genre, country, or like a station.
+#[tauri::command]
+pub async fn live_radio_search(filters: Filters, offset: u32, similar_id: Option<String>) -> Result<SearchPage, String> {
+    blocking("live_radio_search", move || {
+        directory::search(&filters, offset, directory::PAGE, similar_id.as_deref())
+            .map_err(|e| {
+                log::error!("live radio: station search failed: {e}");
+                "Couldn't reach the station directory. Check your connection and try again.".to_string()
+            })
+            .inspect(|p| remember_today(&p.stations))
+    })
+    .await
+}
+
+/// Stations by a song or an artist they play: "now", "plays" (this week) or
+/// "both". Empty when the query is too short to search by.
+#[tauri::command]
+pub async fn live_radio_search_songs(kind: String, query: String, limit: Option<usize>) -> Result<Vec<Station>, String> {
+    blocking("live_radio_search_songs", move || {
+        if !on_air::song_query_ok(&query) {
+            return Ok(Vec::new());
+        }
+        let mut found = on_air::stations_playing(&kind, &query).map_err(|e| {
+            log::error!("live radio: song search failed: {}", e.message);
+            e.said()
+        })?;
+        found.truncate(limit.unwrap_or(on_air::SONG_SEARCH_SHOWN));
+        remember_today(&found);
+        Ok(found)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn live_radio_countries() -> Result<Vec<Country>, String> {
+    blocking("live_radio_countries", || {
+        directory::countries().map_err(|e| {
+            log::error!("live radio: couldn't load the country list: {e}");
+            "Couldn't load the country list".to_string()
+        })
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub country: String,
+}
+
+#[tauri::command]
+pub async fn live_radio_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    let db = state.db.clone();
+    blocking("live_radio_settings", move || Ok(Settings { country: store::setting(&db, store::COUNTRY)?.unwrap_or_default() })).await
+}
+
+/// Discover's country, which "Popular in …" follows too.
+#[tauri::command]
+pub async fn live_radio_set_country(state: State<'_, AppState>, country: String) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_set_country", move || {
+        store::set_setting(&db, store::COUNTRY, country.trim())?;
+        suggest::forget();
+        Ok(())
+    })
+    .await
+}
+
+/// Home's suggestions (at most every 10 minutes unless `force`).
+#[tauri::command]
+pub async fn live_radio_suggestions(state: State<'_, AppState>, force: bool) -> Result<Suggestions, String> {
+    let db = state.db.clone();
+    blocking("live_radio_suggestions", move || {
+        suggest::suggestions(&db, force)
+            .map_err(|e| {
+                log::error!("live radio: couldn't load suggested stations: {e}");
+                "Couldn't reach the station directory for suggestions.".to_string()
+            })
+            .inspect(|s| {
+                remember_today(&s.popular);
+                for g in &s.groups {
+                    remember_today(&g.stations);
+                }
+            })
+    })
+    .await
+}
+
+// ---- The app's Home shelf and Search -------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shelf {
+    pub stations: Vec<Station>,
+    /// The user's favorites, rather than suggestions.
+    pub favorites: bool,
+}
+
+fn kept_shelf(db: &Database) -> Result<Shelf, String> {
+    let favorites = store::favorites(db)?;
+    if !favorites.is_empty() {
+        return Ok(Shelf { stations: with_today(favorites), favorites: true });
+    }
+    Ok(Shelf { stations: with_today(store::stations_setting(db, store::SHELF_PICKS)), favorites: false })
+}
+
+/// The Home shelf as kept: the favorites, or with none the last suggestions.
+/// A local read, for Home's first frame.
+#[tauri::command]
+pub async fn live_radio_shelf_kept(state: State<'_, AppState>) -> Result<Shelf, String> {
+    let db = state.db.clone();
+    blocking("live_radio_shelf_kept", move || kept_shelf(&db)).await
+}
+
+/// The Home shelf, fresh: favorites refreshed from the directory, or with
+/// none, suggestions (fetched when none are kept yet).
+#[tauri::command]
+pub async fn live_radio_shelf<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<Shelf, String> {
+    let db = state.db.clone();
+    blocking("live_radio_shelf", move || {
+        if store::favorites(&db)?.is_empty() {
+            suggest::suggestions(&db, false).map_err(|e| format!("Couldn't reach the station directory: {e}"))?;
+        } else {
+            match store::refresh(&db, false) {
+                Ok(Some(r)) => {
+                    remember_today(&r.fresh.into_values().collect::<Vec<_>>());
+                    announce(&app, r.changes);
+                }
+                Ok(None) => {}
+                // The favorites are there all the same.
+                Err(e) => log::error!("live radio: refreshing the shelf's favorites failed: {e}"),
+            }
+        }
+        kept_shelf(&db)
+    })
+    .await
+}
+
+/// Search's stations: the user's own matching ones first (a station added by
+/// its address is in no directory), then the directory's by name.
+#[tauri::command]
+pub async fn live_radio_find(state: State<'_, AppState>, query: String, limit: usize) -> Result<Vec<Station>, String> {
+    let db = state.db.clone();
+    blocking("live_radio_find", move || {
+        let needle = trim(&query).to_lowercase();
+        let m = mine(&db)?;
+        let own: Vec<Station> = if needle.is_empty() {
+            Vec::new()
+        } else {
+            m.favorites.into_iter().chain(m.recents).filter(|s| s.name.to_lowercase().contains(&needle)).collect()
+        };
+        let f = Filters { query: trim(&query), order: "clickcount".into(), ..Filters::default() };
+        let listed = match directory::get(&directory::search_path(&f, 0, limit.max(10) as u32)) {
+            Ok(rows) => super::to_stations(&rows),
+            Err(e) if own.is_empty() => {
+                log::error!("live radio: station search failed: {e}");
+                return Err("Couldn't reach the station directory".into());
+            }
+            Err(e) => {
+                log::error!("live radio: station search failed; answering with your own stations: {e}");
+                Vec::new()
+            }
+        };
+        remember_today(&listed);
+        let mut found = super::dedupe(own.into_iter().chain(listed).collect());
+        found.truncate(limit);
+        Ok(found)
+    })
+    .await
+}
+
+/// What these stations (by uuid) play now. Never fails.
+#[tauri::command]
+pub async fn live_radio_on_air(uuids: Vec<String>) -> Result<HashMap<String, OnAirSong>, String> {
+    blocking("live_radio_on_air", move || Ok(on_air::now_playing(&uuids))).await
+}
+
+// ---- Songs heard ----------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Heard {
+    pub songs: Vec<HeardSong>,
+    pub total: i64,
+}
+
+/// Songs heard, newest first; with `station_url`, that station's.
+#[tauri::command]
+pub async fn live_radio_heard(state: State<'_, AppState>, limit: i64, station_url: Option<String>, station_name: Option<String>) -> Result<Heard, String> {
+    let db = state.db.clone();
+    blocking("live_radio_heard", move || {
+        let songs = db.live_radio_heard(limit, station_url.as_deref(), station_name.as_deref()).map_err(|e| e.to_string())?;
+        let total = db.live_radio_heard_count().map_err(|e| e.to_string())?;
+        Ok(Heard { songs, total })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn live_radio_heard_clear(state: State<'_, AppState>) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_heard_clear", move || db.live_radio_heard_clear().map_err(|e| e.to_string())).await
+}
