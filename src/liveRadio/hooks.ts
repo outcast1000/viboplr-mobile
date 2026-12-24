@@ -1,7 +1,7 @@
 // Live radio's shared state in the webview: the user's stations (kept by the
 // core), playing one, what stations play now, and a station's long-press sheet.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
@@ -114,12 +114,18 @@ export function useSetFavorite() {
 
 const EVERY_MS = 2 * 60 * 1000;
 
+/** Whether the tab around a list is the one shown: the Radio page keeps the
+ *  tabs it opened mounted, hidden, and those don't ask the service. */
+export const TabVisible = createContext(true);
+
 /** What these stations play now, by uuid, kept current every 2 minutes
  *  while the page is on screen; the playing station says it itself (its
  *  stream titles are newer than anything the service knows). */
 export function useOnAir(stations: (Station | null | undefined)[]): (s: Station) => OnAirSong | null {
   const p = usePlayback();
-  const active = usePageActive();
+  const pageActive = usePageActive();
+  const tabVisible = useContext(TabVisible);
+  const active = pageActive && tabVisible;
   const playing = usePlayingStation();
   const [songs, setSongs] = useState<Record<string, OnAirSong>>({});
   const uuids = useMemo(

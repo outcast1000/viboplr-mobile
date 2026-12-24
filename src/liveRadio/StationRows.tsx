@@ -1,3 +1,4 @@
+import { usePlayback } from "../player/PlayerContext";
 import { StationArt } from "../player/StationArt";
 import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
@@ -20,6 +21,7 @@ export function StationRows({
   playing?: Station | null;
 }) {
   const play = usePlayStation();
+  const { playingIntent } = usePlayback();
   const setFavorite = useSetFavorite();
   const menu = useStationMenu();
   const now = Date.now();
@@ -33,7 +35,7 @@ export function StationRows({
             <button
               className={isPlaying ? "item current" : "item"}
               onClick={() => void play(s)}
-              {...longPress(() => void menu(s, { playing: isPlaying }))}
+              {...longPress(() => void menu(s, { playing: isPlaying && playingIntent }))}
             >
               <StationArt src={s.image} className="item-art" />
               <span className="item-text">

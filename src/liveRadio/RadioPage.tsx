@@ -34,7 +34,7 @@ import {
   type Station,
   type Suggestions,
 } from "./api";
-import { onHeard, radioChanged, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
+import { onHeard, radioChanged, TabVisible, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
 import { StationRows } from "./StationRows";
 
 const TABS: { id: RadioTab; label: string }[] = [
@@ -69,31 +69,41 @@ export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTa
       </div>
       {/* Each tab keeps its place once opened. */}
       <div hidden={tab !== "home"}>
-        {shown.has("home") && (
-          <HomeTab
-            onGenre={(g) => {
-              setDiscoverFrom((d) => ({ genre: g, n: d.n + 1 }));
-              open("discover");
-            }}
-            onDiscover={() => open("discover")}
-          />
-        )}
+        <TabVisible.Provider value={tab === "home"}>
+          {shown.has("home") && (
+            <HomeTab
+              onGenre={(g) => {
+                setDiscoverFrom((d) => ({ genre: g, n: d.n + 1 }));
+                open("discover");
+              }}
+              onDiscover={() => open("discover")}
+            />
+          )}
+        </TabVisible.Provider>
       </div>
-      <div hidden={tab !== "onair"}>{shown.has("onair") && <OnAirTab key={airFrom.n} query={airFrom.query} visible={tab === "onair"} />}</div>
+      <div hidden={tab !== "onair"}>
+        <TabVisible.Provider value={tab === "onair"}>
+          {shown.has("onair") && <OnAirTab key={airFrom.n} query={airFrom.query} visible={tab === "onair"} />}
+        </TabVisible.Provider>
+      </div>
       <div hidden={tab !== "discover"}>
-        {shown.has("discover") && (
-          <DiscoverTab
-            key={discoverFrom.n}
-            genre={discoverFrom.genre}
-            similarTo={discoverFrom.similarTo}
-            onSongs={(q) => {
-              setAirFrom((a) => ({ query: q, n: a.n + 1 }));
-              open("onair");
-            }}
-          />
-        )}
+        <TabVisible.Provider value={tab === "discover"}>
+          {shown.has("discover") && (
+            <DiscoverTab
+              key={discoverFrom.n}
+              genre={discoverFrom.genre}
+              similarTo={discoverFrom.similarTo}
+              onSongs={(q) => {
+                setAirFrom((a) => ({ query: q, n: a.n + 1 }));
+                open("onair");
+              }}
+            />
+          )}
+        </TabVisible.Provider>
       </div>
-      <div hidden={tab !== "heard"}>{shown.has("heard") && <HeardTab />}</div>
+      <div hidden={tab !== "heard"}>
+        <TabVisible.Provider value={tab === "heard"}>{shown.has("heard") && <HeardTab />}</TabVisible.Provider>
+      </div>
     </section>
   );
 }

@@ -1516,8 +1516,12 @@ button.watch {
   width: 48px;
   height: 48px;
 }
+/* One line, whatever the song: the buttons below never move. */
 .on-air-line {
   min-height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .station-url {
   overflow-wrap: anywhere;

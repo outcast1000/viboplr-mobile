@@ -146,11 +146,16 @@ impl Database {
     }
 
     /// Replace a recent station's JSON (fresh from the directory), keeping
-    /// its place. Nothing happens when it isn't there any more.
-    pub fn live_radio_recent_update(&self, id: &str, url: &str, station_json: &str) -> SqlResult<()> {
+    /// its place, if it still holds `expected` (what a refresh read before
+    /// asking the directory: the station may have been played again since).
+    /// Returns whether it was replaced.
+    pub fn live_radio_recent_update(&self, id: &str, expected: &str, url: &str, station_json: &str) -> SqlResult<bool> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("UPDATE live_radio_recents SET url = ?2, station = ?3 WHERE id = ?1", params![id, url, station_json])?;
-        Ok(())
+        let n = conn.execute(
+            "UPDATE live_radio_recents SET url = ?2, station = ?3 WHERE id = ?1 AND station = ?4",
+            params![id, url, station_json, expected],
+        )?;
+        Ok(n > 0)
     }
 
     /// Keep a song a station played, unless it is the one the list starts
@@ -320,6 +325,16 @@ mod tests {
         let urls = ["https://fip".to_string(), "https://fip-old".to_string()];
         let fip: Vec<_> = db.live_radio_heard(10, Some(&urls), Some("FIP")).unwrap().into_iter().map(|s| s.title).collect();
         assert_eq!(fip, ["Moved", "One", "Old"]);
+    }
+
+    #[test]
+    fn a_refreshed_recent_is_written_only_if_unchanged_meanwhile() {
+        let db = Database::new_in_memory().unwrap();
+        db.live_radio_recent_put("a", "https://a", r#"{"n":1}"#, &["a".into()], 1).unwrap();
+        db.live_radio_recent_put("a", "https://a", r#"{"n":2}"#, &["a".into()], 2).unwrap();
+        assert!(!db.live_radio_recent_update("a", r#"{"n":1}"#, "https://a", r#"{"n":3}"#).unwrap());
+        assert!(db.live_radio_recent_update("a", r#"{"n":2}"#, "https://a2", r#"{"n":3}"#).unwrap());
+        assert_eq!(db.live_radio_recents().unwrap(), [r#"{"n":3}"#]);
     }
 
     #[test]

@@ -59,7 +59,8 @@ pub fn station_at(url: &str, typed_name: Option<&str>) -> Result<Station, String
         stream = first_stream_url(&text).ok_or("no stream address in the playlist file")?;
     }
     let name = typed_name.map(super::trim).filter(|n| !n.is_empty());
-    let mut station = Station { name: name.clone().unwrap_or_else(|| host_name(&stream)), ..Station::at(&stream, None, None) };
+    // A typed name is the user's own, whether or not the directory lists it.
+    let mut station = Station { name: name.clone().unwrap_or_else(|| host_name(&stream)), own_name: name.is_some(), ..Station::at(&stream, None, None) };
     let mut urls = vec![stream.clone()];
     if url != stream {
         urls.push(url.to_string());

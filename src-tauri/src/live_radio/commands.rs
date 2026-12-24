@@ -466,7 +466,12 @@ pub async fn live_radio_heard(state: State<'_, AppState>, limit: i64, station_ur
 }
 
 #[tauri::command]
-pub async fn live_radio_heard_clear(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn live_radio_heard_clear<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<(), String> {
     let db = state.db.clone();
-    blocking("live_radio_heard_clear", move || db.live_radio_heard_clear().map_err(|e| e.to_string())).await
+    blocking("live_radio_heard_clear", move || db.live_radio_heard_clear().map_err(|e| e.to_string())).await?;
+    // Every list of songs heard on screen reads them again.
+    if let Err(e) = app.emit(super::heard::HEARD_EVENT, ()) {
+        log::error!("live radio: telling the screens the songs heard were cleared failed: {e}");
+    }
+    Ok(())
 }

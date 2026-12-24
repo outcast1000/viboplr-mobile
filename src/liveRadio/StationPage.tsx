@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNav } from "../nav";
+import { usePlayback } from "../player/PlayerContext";
 import { StationArt } from "../player/StationArt";
 import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
@@ -16,6 +17,7 @@ export function StationPage({ station: given, played }: { station: Station; play
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
   const playing = usePlayingStation();
+  const playback = usePlayback();
   const [station, setStation] = useState(given);
   const [favorite, setFav] = useState<boolean | null>(null);
   const playedRef = useRef<HTMLDivElement>(null);
@@ -45,7 +47,8 @@ export function StationPage({ station: given, played }: { station: Station; play
   }, [given]);
 
   const onAir = useOnAir([station])(station);
-  const isPlaying = !!playing && sameStation(playing, station);
+  // Paused, or not started yet: Play is there to start it.
+  const isPlaying = !!playing && sameStation(playing, station) && playback.playingIntent;
   const now = Date.now();
 
   return (
