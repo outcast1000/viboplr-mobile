@@ -18,11 +18,11 @@ export type Page =
   /** Settings: its index, or one area's sub-page. */
   | { kind: "settings"; section?: SettingsSection }
   | { kind: "pluginSettings"; pluginId: string }
-  /** Live radio (src/liveRadio/): its Home, Discover (a genre, or stations
-   *  like one, when given) and Songs heard. */
+  /** Live radio (src/liveRadio/): its Home, On air, Discover (a genre, or
+   *  stations like one, when given) and the songs heard. */
   | { kind: "radio"; tab?: RadioTab; genre?: string; similarTo?: Station }
-  /** One station's details and the songs it played. */
-  | { kind: "station"; station: Station }
+  /** One station's details and the songs it played (`played`: scrolled to them). */
+  | { kind: "station"; station: Station; played?: boolean }
   | { kind: "nowPlaying" }
   | { kind: "queue" };
 

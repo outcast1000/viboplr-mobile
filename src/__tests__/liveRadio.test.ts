@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { describe as describeStation, describeMatch, formatAgo, formatListeners, formatOffline, formatWhen, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
+import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -104,5 +104,44 @@ describe("Live radio shelf kept for Home's first frame (#9)", () => {
     await preloadLiveRadioShelf();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("live_radio_shelf_kept");
+  });
+});
+
+describe("on air", () => {
+  const now = new Date(2026, 11, 24, 18, 0).getTime();
+  const row = (n: number, artist: string, title: string, keys: string[]): AirEntry => ({
+    station: { id: `uuid-${n}`, uuid: `uuid-${n}`, name: `Station ${n}`, url: `https://s.example/${n}`, image: null, country: "Greece", tags: keys.slice(0, 3), codec: null, bitrate: null },
+    song: { artist, title, at: now - 60000 },
+    since: now - n * 60000,
+    rank: n,
+    keys,
+    countryCode: "GR",
+  });
+  // The plugin's fixture (test/plugin.test.js, AIR), in the core's answer order.
+  const rows = [row(3, "Daft Punk", "One More Time", ["electronic", "house"]), row(1, "Beyoncé", "Halo", ["pop", "classic rock"]), row(2, "Miles Davis", "So What", ["jazz", "funk"])];
+  const ids = (list: AirEntry[]) => list.map((e) => e.station.id);
+
+  it("filters by every word, in the artist, the title or the station, accents ignored", () => {
+    expect(ids(filterAir(rows, "beyonce", "", "recent"))).toEqual(["uuid-1"]);
+    expect(ids(filterAir(rows, "so what", "", "recent"))).toEqual(["uuid-2"]);
+    expect(ids(filterAir(rows, "station 2", "", "recent"))).toEqual(["uuid-2"]);
+    expect(ids(filterAir(rows, "daft halo", "", "recent"))).toEqual([]);
+    expect(filterWords(" Daft-Punk! ")).toEqual(["daft", "punk"]);
+  });
+
+  it("takes a kind of a genre, and sorts by rank or name", () => {
+    expect(ids(filterAir(rows, "", "rock", "recent"))).toEqual(["uuid-1"]);
+    expect(ids(filterAir(rows, "", "", "recent"))).toEqual(["uuid-3", "uuid-1", "uuid-2"]);
+    expect(ids(filterAir(rows, "", "", "popular"))).toEqual(["uuid-1", "uuid-2", "uuid-3"]);
+    expect(ids(filterAir(rows, "", "", "name"))).toEqual(["uuid-1", "uuid-2", "uuid-3"]);
+    expect(airGenres(rows).map((g) => g.label).slice(0, 3)).toEqual(["Classic rock (1)", "Electronic (1)", "Funk (1)"]);
+    expect(tagKey(" Hip-Hop ")).toBe("hip hop");
+  });
+
+  it("a row says what it is on and when that started", () => {
+    const s = airStation(rows[0]);
+    expect(describeMatch(s.match!, now)).toBe("On air now: Daft Punk \u2013 One More Time, started 3 min ago");
+    // A song search's "on air" has no start time to say.
+    expect(describeMatch({ ...s.match!, started: undefined }, now)).toBe("On air now: Daft Punk \u2013 One More Time");
   });
 });

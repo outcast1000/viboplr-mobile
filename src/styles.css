@@ -1760,3 +1760,16 @@ button.secondary:active:not(:disabled),
     animation: none;
   }
 }
+
+/* Discover's offer to look for a song on air instead. */
+.hand-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+/* Scrolled to: clear of the sticky top bar. */
+.scroll-target {
+  scroll-margin-top: calc(env(safe-area-inset-top) + 52px);
+}

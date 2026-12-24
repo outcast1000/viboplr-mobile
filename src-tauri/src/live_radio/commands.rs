@@ -13,7 +13,7 @@ use crate::db::Database;
 use crate::AppState;
 
 use super::directory::{self, Country, Filters, SearchPage};
-use super::on_air::{self, OnAirSong};
+use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
 use super::{migrate, playlist, store, trim, Station};
 
@@ -393,6 +393,54 @@ pub async fn live_radio_find(state: State<'_, AppState>, query: String, limit: u
 #[tauri::command]
 pub async fn live_radio_on_air(uuids: Vec<String>) -> Result<HashMap<String, OnAirSong>, String> {
     blocking("live_radio_on_air", move || Ok(on_air::now_playing(&uuids))).await
+}
+
+/// The On air tab: what the stations the radio service watches play now (at
+/// most every minute unless `force`).
+#[tauri::command]
+pub async fn live_radio_on_air_list(force: bool) -> Result<AirList, String> {
+    blocking("live_radio_on_air_list", move || {
+        on_air::air(force).map_err(|e| {
+            log::error!("live radio: couldn't load what stations are playing: {}", e.message);
+            e.said()
+        })
+    })
+    .await
+}
+
+/// A page of what a station played, newest first; `before` is the last
+/// page's `before`. A station known by its address only is looked up in the
+/// directory first; one that isn't listed there has no history (`uuid` null).
+#[tauri::command]
+pub async fn live_radio_history(station: Station, before: Option<String>) -> Result<History, String> {
+    blocking("live_radio_history", move || {
+        let uuid = match station.uuid.clone() {
+            Some(u) => Some(u),
+            None => {
+                let mut found = None;
+                for url in station.urls() {
+                    match directory::by_url(&url) {
+                        Ok(Some(s)) => {
+                            found = s.uuid;
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            log::error!("live radio: looking up {url} in the directory failed: {e}");
+                            return Err("Couldn't reach the station directory. Check your connection and try again.".to_string());
+                        }
+                    }
+                }
+                found
+            }
+        };
+        let Some(uuid) = uuid else { return Ok(History::default()) };
+        on_air::history(&uuid, before.as_deref()).map_err(|e| {
+            log::error!("live radio: couldn't load what {uuid} played: {}", e.message);
+            e.said()
+        })
+    })
+    .await
 }
 
 // ---- Songs heard ----------------------------------------------------------

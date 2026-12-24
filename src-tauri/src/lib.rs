@@ -235,6 +235,8 @@ pub fn run() {
             live_radio::commands::live_radio_shelf,
             live_radio::commands::live_radio_find,
             live_radio::commands::live_radio_on_air,
+            live_radio::commands::live_radio_on_air_list,
+            live_radio::commands::live_radio_history,
             live_radio::commands::live_radio_heard,
             live_radio::commands::live_radio_heard_clear,
             queue::queue_insert,

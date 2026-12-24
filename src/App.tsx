@@ -149,7 +149,7 @@ function PageView({ page }: { page: Page }) {
     case "radio":
       return <RadioPage tab={page.tab} genre={page.genre} similarTo={page.similarTo} />;
     case "station":
-      return <StationPage station={page.station} />;
+      return <StationPage station={page.station} played={page.played} />;
     case "nowPlaying":
       return <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />;
     case "queue":

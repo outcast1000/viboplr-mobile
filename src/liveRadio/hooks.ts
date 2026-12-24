@@ -164,8 +164,8 @@ export function onHeard(fn: () => void): () => void {
   };
 }
 
-/** A station's long-press sheet: play, star or unstar, more like this, and
- *  its details. `isFavorite` is read from the core when not given. */
+/** A station's long-press sheet: play, star or unstar, what it played, more
+ *  like this, and its details. `isFavorite` is read from the core when not given. */
 export function useStationMenu() {
   const nav = useNav();
   const play = usePlayStation();
@@ -186,6 +186,7 @@ export function useStationMenu() {
       const items = [
         ...(opts.playing ? [] : [{ id: "play", label: "Play" }]),
         { id: "favorite", label: favorite ? "Remove from favorites" : "Add to favorites" },
+        { id: "played", label: "What it played" },
         ...(station.tags?.length ? [{ id: "similar", label: "More like this" }] : []),
         { id: "info", label: "Station info" },
       ];
@@ -199,6 +200,7 @@ export function useStationMenu() {
       if (choice === "play") await play(station);
       else if (choice === "favorite") await setFavorite(station, !favorite);
       else if (choice === "similar") nav.push({ kind: "radio", tab: "discover", similarTo: station });
+      else if (choice === "played") nav.push({ kind: "station", station, played: true });
       else if (choice === "info") nav.push({ kind: "station", station });
     },
     [nav, play, setFavorite, fail],

@@ -1,20 +1,27 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNav } from "../nav";
 import { StationArt } from "../player/StationArt";
 import { StarIcon } from "../ui/icons";
-import { capitalized, describe, formatSong, radio, sameStation, type Station } from "./api";
+import { longPress } from "../ui/menu";
+import { SkeletonRows } from "../ui/Skeleton";
+import { capitalized, describe, formatSong, formatWhen, radio, sameStation, type History, type OnAirSong, type Station } from "./api";
 import { useOnAir, usePlayingStation, usePlayStation, useSetFavorite } from "./hooks";
-import { HeardTab } from "./RadioPage";
+import { HeardTab, usePlaySong, useSongMenu } from "./RadioPage";
 
-/** One station: what it is, what it plays now, its address, and the songs
- *  heard on it. Its tags open Discover on that genre. */
-export function StationPage({ station: given }: { station: Station }) {
+/** One station: what it is, what it plays now, what it played this week,
+ *  the songs heard on it and its address. Its tags open Discover on that
+ *  genre. `played`: opened from "What it played", scrolled to that list. */
+export function StationPage({ station: given, played }: { station: Station; played?: boolean }) {
   const nav = useNav();
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
   const playing = usePlayingStation();
   const [station, setStation] = useState(given);
   const [favorite, setFav] = useState<boolean | null>(null);
+  const playedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (played) playedRef.current?.scrollIntoView({ block: "start" });
+  }, [played]);
 
   useEffect(() => {
     let live = true;
@@ -73,15 +80,111 @@ export function StationPage({ station: given }: { station: Station }) {
           ))}
         </div>
       )}
+      <div ref={playedRef} className="scroll-target">
+        <WhatItPlayed station={station} onAir={onAir} />
+      </div>
+      <div className="section-head">
+        <h2 className="section-title">Songs you heard on it</h2>
+      </div>
+      <HeardTab station={station} />
       <div className="section-head">
         <h2 className="section-title">Stream address</h2>
       </div>
       <p className="hint pad station-url">{station.url}</p>
       {(station.formerUrls?.length ?? 0) > 0 && <p className="hint pad">It moved here from {station.formerUrls!.join(", ")}.</p>}
-      <div className="section-head">
-        <h2 className="section-title">Songs heard on it</h2>
-      </div>
-      <HeardTab station={station} />
     </section>
+  );
+}
+
+interface Played extends History {
+  loading: boolean;
+  error: string | null;
+}
+
+/** What the station played in the last 7 days, newest first, a page at a
+ *  time, from the radio service (which follows about 500 stations). A song
+ *  plays from the library, like a song heard. */
+function WhatItPlayed({ station, onAir }: { station: Station; onAir: OnAirSong | null }) {
+  const playSong = usePlaySong();
+  const songMenu = useSongMenu();
+  const [p, setP] = useState<Played>({ uuid: null, followed: true, plays: [], more: false, before: null, now: null, loading: true, error: null });
+  const seq = useRef(0);
+
+  const load = useCallback(
+    (before: string | null) => {
+      const mine = ++seq.current;
+      setP((x) => ({ ...x, loading: true, error: null, ...(before ? {} : { plays: [], more: false, before: null, now: null }) }));
+      radio
+        .history(station, before)
+        .then((h) => {
+          if (mine !== seq.current) return;
+          setP((x) => ({ ...h, plays: before ? [...x.plays, ...h.plays] : h.plays, loading: false, error: null }));
+        })
+        .catch((e) => {
+          console.error(`loading what "${station.name}" played failed`, e);
+          if (mine === seq.current) setP((x) => ({ ...x, loading: false, error: String(e) }));
+        });
+    },
+    // The station is the one at its address; a refreshed copy is the same one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [station.url, station.uuid],
+  );
+  useEffect(() => load(null), [load]);
+
+  const now = Date.now();
+  const first = p.loading && p.plays.length === 0;
+  const song = onAir ?? p.now;
+  return (
+    <>
+      <div className="section-head">
+        <h2 className="section-title">What it played</h2>
+        <button className="link" disabled={p.loading} onClick={() => load(null)}>
+          Refresh
+        </button>
+      </div>
+      {p.plays.length > 0 && (
+        <ul className="list">
+          {p.plays.map((s, i) => (
+            <li key={`${s.at}:${i}`}>
+              <button className="item" onClick={() => void playSong(s)} {...longPress(() => void songMenu(s))}>
+                <span className="item-text">
+                  <span className="item-title">{s.title}</span>
+                  <span className="hint">{[s.artist, s.at ? formatWhen(s.at, now) : null].filter(Boolean).join(" · ")}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {p.error ? (
+        <p className="error pad">
+          {p.error}{" "}
+          <button className="link" onClick={() => load(p.plays.length ? p.before : null)}>
+            Try again
+          </button>
+        </p>
+      ) : first ? (
+        <SkeletonRows count={6} art="none" />
+      ) : p.uuid == null ? (
+        <p className="hint pad">This station isn't in the Radio Browser directory, so the radio service doesn't know what it plays.</p>
+      ) : !p.followed ? (
+        <p className="hint pad">
+          The radio service doesn't follow this station all the time, so it keeps no list of what it played
+          {song ? `; on air now: ${formatSong(song)}.` : ", and the station isn't saying what it is playing."}
+        </p>
+      ) : p.plays.length === 0 ? (
+        <p className="hint pad">The station didn't name any song in the last 7 days.</p>
+      ) : p.more ? (
+        <div className="more">
+          <button className="secondary" disabled={p.loading} onClick={() => load(p.before)}>
+            {p.loading ? "Loading…" : "Show more"}
+          </button>
+        </div>
+      ) : (
+        <p className="hint pad">
+          <i>That's everything from the last 7 days.</i>
+        </p>
+      )}
+    </>
   );
 }

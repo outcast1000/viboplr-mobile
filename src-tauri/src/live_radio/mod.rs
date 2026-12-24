@@ -1,5 +1,5 @@
 // Ported from the Live Radio plugin (outcast1000/viboplr-live-radio index.js
-// @ 7b25bc3, v0.5.0) into the core (#11); the desktop keeps the plugin. Cut:
+// @ da8b84c, v0.7.0) into the core (#11); the desktop keeps the plugin. Cut:
 // the plugin's own view (the app draws native screens: src/liveRadio/), its
 // assistant tools (mobile has no assistant) and its desktop dialog switch.
 //! Live radio: internet stations from the Radio Browser directory
