@@ -11,6 +11,7 @@ import { pluginsStarted } from "../plugins/host";
 import { toStation } from "../plugins/livePlay";
 import type { Station } from "../queue/api";
 import { RadioIcon } from "../ui/icons";
+import { ShelfHead } from "../ui/ShelfHead";
 import { usePageReturns } from "../ui/PageFrame";
 
 const PLUGIN = "live-radio";
@@ -101,13 +102,15 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   }
   return (
     <>
-      <div className="section-head">
-        <h2 className="section-title">Live radio</h2>
-        <button className="link" onClick={() => nav.push(PAGE)}>
-          All stations
-        </button>
-      </div>
-      {load && !load.favorites && !load.error && <p className="hint shelf-sub">Popular stations around the world. No account or server needed</p>}
+      <ShelfHead
+        title="Live radio"
+        subtitle={load?.favorites ? "Your favorite internet stations" : "Popular internet stations from around the world. No account or server needed"}
+        action={
+          <button className="link" onClick={() => nav.push(PAGE)}>
+            All stations
+          </button>
+        }
+      />
       {!load && <p className="hint pad">Loading stations…</p>}
       {load?.error && (
         <p className="error pad">

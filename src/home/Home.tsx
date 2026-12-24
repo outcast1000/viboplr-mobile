@@ -11,6 +11,7 @@ import { usePlayback } from "../player/PlayerContext";
 import { pickRadioSeeds, useRadio } from "../radio/radio";
 import { coerceSeedCooldown, rememberShownSeeds } from "../radio/radioSeedCooldown";
 import { HeartIcon, HistoryIcon, PersonIcon, SearchIcon } from "../ui/icons";
+import { ShelfHead } from "../ui/ShelfHead";
 import {
   decades,
   FORGOTTEN_MIX_COUNT,
@@ -29,13 +30,18 @@ import {
 } from "./api";
 
 const COOLDOWN_KEY = "vibo.home.radioSeedCooldown";
+/** Your library's heading, which the totals under search scroll to. */
+const LIBRARY_ID = "home-library";
 
-/** Home, the app's one root screen: search on top (with the library's
- *  totals), what another device left to continue, Live radio, Radio, the library itself
- *  (browse, Liked songs, History), then the desktop's shelves in the desktop's
- *  order (Made for you, Your lists, Discover by decade, Forgotten favorites)
- *  and Recently added. A shelf with nothing to show is left out; one that
- *  fails says so. */
+/** Home, the app's one root screen, ordered from "play something now" to
+ *  "find something yourself": search on top (with the library's totals, a
+ *  way down to the library), what another device left to continue, Live
+ *  radio, then the stations, mixes and lists made from the library (Stations
+ *  from your library, then the desktop's shelves in the desktop's order: Made
+ *  for you, Your lists, Discover by decade, Forgotten favorites; then
+ *  Recently added), and last Your library (browse, Liked songs, History,
+ *  Downloads). With no server: Live radio, then the offer to add one. A shelf
+ *  with nothing to show is left out; one that fails says so on its own shelf. */
 export function Home() {
   const nav = useNav();
   // Home stays mounted under the pages pushed over it. Back on screen it reads
@@ -78,9 +84,13 @@ export function Home() {
         </button>
       </div>
       {tracks != null && tracks > 0 && (
-        <p className="hint field-note pad-x">
-          {tracks.toLocaleString()} tracks · {totals.data![1].total.toLocaleString()} albums · works offline
-        </p>
+        <button
+          className="hint field-note pad-x library-jump"
+          onClick={() => document.getElementById(LIBRARY_ID)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        >
+          {tracks.toLocaleString()} tracks · {totals.data![1].total.toLocaleString()} albums · works offline ·{" "}
+          <span className="accent">Your library</span>
+        </button>
       )}
       {totals.error && <p className="error pad">{totals.error}</p>}
       {!totals.data && !totals.error && <p className="hint pad">Loading…</p>}
@@ -99,28 +109,32 @@ export function Home() {
           <ContinueCard />
           <LiveRadioShelf />
           <RadioShelf picks={picks} />
-          <LibraryItems />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
           <ListsShelf lists={lists.data} error={lists.error} />
-          <MixShelf title="Discover by decade" mixes={mixes.data ? decades(mixes.data) : null} error={mixes.error} />
+          <MixShelf
+            title="Discover by decade"
+            subtitle="A mix for each decade in your library"
+            mixes={mixes.data ? decades(mixes.data) : null}
+            error={mixes.error}
+          />
           <MixShelf
             title="Forgotten favorites"
             subtitle="Old favorites you haven’t played in a while"
             mixes={forgotten.data?.map((m, i) => ({ id: i, name: forgottenMixName(m.tag), kind: "forgotten", tracks: m.tracks })) ?? null}
             error={forgotten.error}
           />
+          {(newest.error || albums.length > 0) && <ShelfHead title="Recently added" subtitle="Albums new to your library" />}
           {newest.error && <p className="error pad">Couldn't load recently added albums: {newest.error}</p>}
-          {albums.length > 0 && (
-            <>
-              <h2 className="section-title">Recently added</h2>
-              <AlbumShelf albums={albums} />
-            </>
-          )}
+          {albums.length > 0 && <AlbumShelf albums={albums} />}
+          <ShelfHead id={LIBRARY_ID} title="Your library" subtitle="Browse everything, and what you liked, played and downloaded" />
+          <LibraryItems />
         </>
       )}
     </section>
   );
 }
+
+const LISTS_SUB = "Lists from your plays and likes";
 
 /** The desktop's "Your lists" as a shelf: each tile plays its list. */
 function ListsShelf({ lists, error }: { lists: YourLists | null; error: string | null }) {
@@ -128,7 +142,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
   if (error) {
     return (
       <>
-        <h2 className="section-title">Your lists</h2>
+        <ShelfHead title="Your lists" subtitle={LISTS_SUB} />
         <p className="error pad">Couldn't load your lists: {error}</p>
       </>
     );
@@ -149,14 +163,14 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
   if (shown.length === 0) {
     return failed ? (
       <>
-        <h2 className="section-title">Your lists</h2>
+        <ShelfHead title="Your lists" subtitle={LISTS_SUB} />
         {failed}
       </>
     ) : null;
   }
   return (
     <>
-      <h2 className="section-title">Your lists</h2>
+      <ShelfHead title="Your lists" subtitle={LISTS_SUB} />
       {failed}
       <div className="shelf">
         {shown.map((t) => (
@@ -214,10 +228,7 @@ function RadioShelf({ picks }: { picks: number }) {
   if (!error && (!seeds || seeds.length === 0)) return null;
   return (
     <>
-      <div className="section-head">
-        <h2 className="section-title">Radio</h2>
-      </div>
-      <p className="hint shelf-sub">Stations spun from songs you’ll like</p>
+      <ShelfHead title="Stations from your library" subtitle="Endless radio spun from songs you’ll like" />
       {error && <p className="error pad">Couldn't pick radio stations: {error}</p>}
       <div className="shelf">
         {(seeds ?? []).map((t) => (
@@ -246,7 +257,7 @@ function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?:
   if (error) {
     return (
       <>
-        <h2 className="section-title">{title}</h2>
+        <ShelfHead title={title} subtitle={subtitle} />
         <p className="error pad">Couldn't load {title}: {error}</p>
       </>
     );
@@ -255,8 +266,7 @@ function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?:
   if (shown.length === 0) return null;
   return (
     <>
-      <h2 className="section-title">{title}</h2>
-      {subtitle && <p className="hint shelf-sub">{subtitle}</p>}
+      <ShelfHead title={title} subtitle={subtitle} />
       <div className="shelf">
         {shown.map((m) => {
           const artists = [...new Set(m.tracks.map((t) => t.artist_name).filter(Boolean))].slice(0, 3).join(", ");

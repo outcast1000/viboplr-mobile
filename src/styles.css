@@ -1490,3 +1490,24 @@ button.watch {
   flex: 1;
   min-width: 0;
 }
+/* Home: the library's totals under search, a way down to Your library. */
+button.library-jump {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 16px;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+}
+button.library-jump .accent {
+  color: var(--accent);
+  font-weight: 600;
+}
+/* A heading's link keeps its 44 px tap area without making the heading
+ *  taller than one with none (ShelfHead). */
+.section-head > button.link {
+  margin: -12px 0;
+}
