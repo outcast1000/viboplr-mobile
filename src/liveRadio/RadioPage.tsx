@@ -34,7 +34,7 @@ import {
   type Station,
   type Suggestions,
 } from "./api";
-import { onHeard, radioChanged, TabVisible, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
+import { countryChanged, onCountryChange, onHeard, radioChanged, TabVisible, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
 import { StationRows } from "./StationRows";
 
 const TABS: { id: RadioTab; label: string }[] = [
@@ -132,7 +132,11 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
         setSuggest((x) => ({ ...x, error: String(e), loading: false }));
       });
   }, []);
-  useEffect(() => loadSuggestions(false), [loadSuggestions]);
+  useEffect(() => {
+    loadSuggestions(false);
+    // The core forgot its suggestions for the old country.
+    return onCountryChange(() => loadSuggestions(false));
+  }, [loadSuggestions]);
 
   // Suggestions leave out the user's own stations, and a station only once.
   const { forYou, popular } = useMemo(() => {
@@ -631,7 +635,10 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
           onClick={() =>
             void pick("Country", countryOptions, country ?? "", (v) => {
               setCountry(v);
-              radio.setCountry(v).catch((e) => fail("Keeping the country", e));
+              radio
+                .setCountry(v)
+                .then(countryChanged)
+                .catch((e) => fail("Keeping the country", e));
             })
           }
         >

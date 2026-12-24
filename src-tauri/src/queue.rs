@@ -919,7 +919,13 @@ pub async fn player_inline_video<R: Runtime>(app: AppHandle<R>, rect: Option<Vid
 /// starts or comes back to the foreground.
 #[tauri::command]
 pub async fn player_state<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
-    crate::commands::run_blocking(move || logged("player_state", app.player().state())).await
+    crate::commands::run_blocking(move || {
+        let state = logged("player_state", app.player().state())?;
+        // The songs the player heard while nothing passed its events on.
+        crate::live_radio::heard::catch_up(&app, &state);
+        Ok(state)
+    })
+    .await
 }
 
 /// Settings > Listening: the streaming quality on mobile data, kbps (0: the

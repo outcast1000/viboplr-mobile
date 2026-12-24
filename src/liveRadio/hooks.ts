@@ -25,6 +25,16 @@ export function onRadioChanges(fn: () => void): () => void {
 }
 onSavedApplied((owner) => owner === OWNER && radioChanged());
 
+// Discover's country changed: "Popular in …" follows it.
+const countryListeners = new Set<() => void>();
+export function countryChanged() {
+  for (const fn of countryListeners) fn();
+}
+export function onCountryChange(fn: () => void): () => void {
+  countryListeners.add(fn);
+  return () => countryListeners.delete(fn);
+}
+
 /** A failure, said (feedback rule): logged with context, shown in a notice. */
 export function useFail() {
   const { showNotice } = usePlayback();
@@ -160,11 +170,13 @@ export function useOnAir(stations: (Station | null | undefined)[]): (s: Station)
       clearInterval(t);
     };
   }, [key, active]);
-  const streamSong = p.onAir?.song;
+  // Paused, the stream is closed: its last title is old news, and the
+  // service's word is the one to go by.
+  const streamSong = p.playingIntent ? p.onAir?.song : undefined;
   return useCallback(
     (s: Station) => {
-      if (playing && sameStation(playing, s)) {
-        return streamSong?.artist ? { artist: streamSong.artist, title: streamSong.title, at: Date.now() } : null;
+      if (streamSong && playing && sameStation(playing, s)) {
+        return streamSong.artist ? { artist: streamSong.artist, title: streamSong.title, at: Date.now() } : null;
       }
       return s.uuid ? (songs[s.uuid] ?? null) : null;
     },

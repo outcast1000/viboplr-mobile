@@ -235,6 +235,12 @@ impl Database {
         rows.collect()
     }
 
+    /// When the newest song heard was kept (unix ms), or 0 when none is.
+    pub fn live_radio_heard_newest(&self) -> SqlResult<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COALESCE(MAX(at), 0) FROM live_radio_heard", [], |r| r.get(0))
+    }
+
     pub fn live_radio_heard_count(&self) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM live_radio_heard", [], |r| r.get(0))

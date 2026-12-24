@@ -5,7 +5,7 @@
 use std::sync::mpsc;
 
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime};
-use tauri_plugin_vibo_player::PLAYER_EVENT;
+use tauri_plugin_vibo_player::{PlayerExt, PLAYER_EVENT};
 
 use crate::db::live_radio::HeardSong;
 use crate::AppState;
@@ -35,6 +35,12 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>) {
             Ok(_) => {}
             Err(e) => log::error!("live radio: unreadable player event: {e}"),
         }
+    });
+    // What the player heard before this start.
+    let at_start = app.clone();
+    std::thread::spawn(move || match at_start.player().state() {
+        Ok(state) => catch_up(&at_start, &state),
+        Err(e) => log::error!("live radio: reading the songs the player heard failed: {e}"),
     });
     let app = app.clone();
     std::thread::spawn(move || {
@@ -69,6 +75,58 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// The titles the player kept (`player_state`'s `heard`: `{ at, station,
+/// title }`, oldest first) that are newer than the newest song kept here, as
+/// songs. The player keeps them while the station plays, whether or not an
+/// activity is there to pass its events on.
+pub fn backlog(state: &serde_json::Value, newest: i64, url_of: impl Fn(&str) -> Option<String>) -> Vec<HeardSong> {
+    state["heard"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| {
+            let at = h["at"].as_i64().filter(|at| *at > newest)?;
+            let station = h["station"].as_str()?;
+            song_of(h["title"].as_str()?, station, url_of(station).as_deref(), at)
+        })
+        .collect()
+}
+
+/// Keep the songs the player heard that no event brought here (Android
+/// recreated the activity, or there was none while the service played on).
+/// Called with each `player_state` read: at the start, and whenever the
+/// webview catches up.
+pub fn catch_up<R: Runtime>(app: &AppHandle<R>, state: &serde_json::Value) {
+    let db = app.state::<AppState>().db.clone();
+    let newest = match db.live_radio_heard_newest() {
+        Ok(n) => n,
+        Err(e) => {
+            log::error!("live radio: reading the newest song heard failed: {e}");
+            return;
+        }
+    };
+    let songs = backlog(state, newest, |name| station_named(app, name));
+    let mut kept = false;
+    for song in &songs {
+        match db.live_radio_heard_add(song) {
+            Ok(added) => kept |= added.is_some(),
+            Err(e) => log::error!("live radio: keeping the song heard \"{}\" failed: {e}", song.title),
+        }
+    }
+    if kept {
+        if let Err(e) = app.emit(HEARD_EVENT, ()) {
+            log::error!("live radio: telling the webview of the songs heard failed: {e}");
+        }
+    }
+}
+
+/// The address of a station in the queue by its name.
+fn station_named<R: Runtime>(app: &AppHandle<R>, name: &str) -> Option<String> {
+    let state = app.try_state::<crate::queue::QueueState>()?;
+    let q = state.0.lock().ok()?;
+    q.entries.iter().find(|e| e.live && e.title == name).map(|e| e.path.clone())
+}
+
 /// The name and address of the station the queue plays as `media_id`.
 fn station_of<R: Runtime>(app: &AppHandle<R>, media_id: &str) -> Option<(String, String)> {
     let state = app.try_state::<crate::queue::QueueState>()?;
@@ -79,6 +137,19 @@ fn station_of<R: Runtime>(app: &AppHandle<R>, media_id: &str) -> Option<(String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_players_backlog_gives_the_newer_songs() {
+        let state = serde_json::json!({ "heard": [
+            { "at": 10, "station": "FIP", "title": "Air - Run" },
+            { "at": 20, "station": "FIP", "title": "FIP" },
+            { "at": 30, "station": "FIP", "title": "Daft Punk - One More Time" }
+        ]});
+        let songs = backlog(&state, 10, |s| (s == "FIP").then(|| "https://fip".to_string()));
+        assert_eq!(songs.len(), 1);
+        assert_eq!((songs[0].title.as_str(), songs[0].at, songs[0].station_url.as_deref()), ("One More Time", 30, Some("https://fip")));
+        assert!(backlog(&serde_json::json!({}), 0, |_| None).is_empty());
+    }
 
     #[test]
     fn a_title_naming_a_song_is_kept_and_others_are_not() {
