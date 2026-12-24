@@ -159,6 +159,21 @@ class PlaybackService : MediaSessionService() {
         main.postDelayed(countCheck, wait + 250)
     }
 
+    /** The item playing and the next two the player will play, in its own
+     *  order: repeat-all wraps to the start, shuffle follows its order. */
+    private fun upcoming(player: Player): List<Int> {
+        val timeline = player.currentTimeline
+        var at = player.currentMediaItemIndex
+        if (timeline.isEmpty || at == C.INDEX_UNSET) return emptyList()
+        val out = mutableListOf(at)
+        repeat(2) {
+            at = timeline.getNextWindowIndex(at, player.repeatMode, player.shuffleModeEnabled)
+            if (at == C.INDEX_UNSET) return out
+            out.add(at)
+        }
+        return out
+    }
+
     private fun beginCount(item: MediaItem?) {
         PlayCountState.begin(item?.mediaId)
         counter.begin(item?.mediaId, item?.mediaMetadata?.durationMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())
@@ -218,12 +233,7 @@ class PlaybackService : MediaSessionService() {
                 showTellButton()
                 // A new play: each song chooses its stream again, but the ones
                 // that just buffered ahead keep what they opened.
-                val at = player.currentMediaItemIndex
-                MobileStreams.transition(
-                    (at until minOf(at + 3, player.mediaItemCount))
-                        .mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }
-                        .toSet(),
-                )
+                MobileStreams.transition(upcoming(player).mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }.toSet())
                 val station = mediaItem?.takeIf(LiveStations::isLive)
                 val another = LiveNow.begin(station?.mediaId)
                 if (station != null) {

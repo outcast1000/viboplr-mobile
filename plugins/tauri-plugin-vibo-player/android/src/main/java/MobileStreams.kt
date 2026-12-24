@@ -44,15 +44,18 @@ object MobileStreams {
     private val urls = ConcurrentHashMap<String, String>()
     /** Original URL → the address this play opens it at. */
     private val pins = ConcurrentHashMap<String, Pin>()
+    /** Original URL → its bitrate, kbps, when known. */
+    private val sources = ConcurrentHashMap<String, Int>()
     /** Servers (scheme://host:port) whose transcode failed this run. */
     private val noTranscode = ConcurrentHashMap.newKeySet<String>()
     /** Counts item transitions: each play of an item has its own number. */
     @Volatile private var play = 0L
 
-    fun register(mediaId: String, url: String, mobileTemplate: String?) {
+    fun register(mediaId: String, url: String, mobileTemplate: String?, sourceKbps: Int? = null) {
         if (mobileTemplate == null) return
         urls[mediaId] = url
         templates[url] = mobileTemplate
+        if (sourceKbps != null) sources[url] = sourceKbps else sources.remove(url)
     }
 
     /** Forget every item not in [keep] (called when the queue is replaced). */
@@ -60,6 +63,7 @@ object MobileStreams {
         urls.keys.retainAll(keep)
         val live = urls.values.toSet()
         templates.keys.retainAll(live)
+        sources.keys.retainAll(live)
         pins.keys.retainAll(live)
     }
 
@@ -86,8 +90,10 @@ object MobileStreams {
         return pins.getOrPut(url) { Pin(choose(url, template, kbps, metered), play) }.address
     }
 
+    /** The original when it's chosen, when the server can't transcode, when
+     *  the original is no bigger than the MP3 would be, or on Wi-Fi. */
     fun choose(url: String, template: String, kbps: Int, metered: () -> Boolean): String =
-        if (kbps <= 0 || serverOf(url) in noTranscode || !metered()) url
+        if (kbps <= 0 || serverOf(url) in noTranscode || (sources[url] ?: Int.MAX_VALUE) <= kbps || !metered()) url
         else template.replace("{kbps}", kbps.toString()).replace("{bps}", (kbps * 1000).toString())
 
     /** The transcode of [url] failed on its first open: play the original,

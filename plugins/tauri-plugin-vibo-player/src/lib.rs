@@ -94,6 +94,10 @@ pub struct QueueItem {
     /// with [`Player::set_mobile_kbps`], chosen as the song opens. `None`
     /// (downloads, videos, stations) always plays `url`. **Carries the credential.**
     pub mobile_url: Option<String>,
+    /// The original's bitrate, kbps, when the library knows it: the service
+    /// plays the original when that's no more than the chosen quality, since
+    /// the MP3 would not save data.
+    pub source_kbps: Option<u32>,
 }
 
 /// The phone's network, as downloads need it (`Player::network`).

@@ -50,6 +50,8 @@ class QueueItem {
     /** The server's MP3 transcode, with `{kbps}` / `{bps}`, played instead
      *  on mobile data ([MobileStreams]). **Carries the credential.** */
     var mobileUrl: String? = null
+    /** The original's bitrate, kbps, when known. */
+    var sourceKbps: Int? = null
 }
 
 @InvokeArg
@@ -381,7 +383,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             meta.setStation(q.title)
             LiveStations.register(q.id, q.url)
         }
-        if (!q.live && !q.video) MobileStreams.register(q.id, q.url, q.mobileUrl)
+        if (!q.live && !q.video) MobileStreams.register(q.id, q.url, q.mobileUrl, q.sourceKbps)
         PlayInfos.register(
             q.id,
             PlayInfo(q.trackId, q.report?.let { ReportSpec(it.method, it.url, it.headers, it.fallbackUrl, it.failIfBodyContains) }),

@@ -341,7 +341,16 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<S
         video: track.media_type == "video",
         live: false,
         mobile_url,
+        source_kbps: source_kbps(track),
     })
+}
+
+/// The original's average bitrate, kbps, from its size and length, when the
+/// library has both.
+pub fn source_kbps(track: &Track) -> Option<u32> {
+    let bytes = track.file_size.filter(|b| *b > 0)? as f64;
+    let secs = track.duration_secs.filter(|d| *d > 0.0)?;
+    Some((bytes * 8.0 / secs / 1000.0).round() as u32)
 }
 
 /// The song as an MP3 transcoded by the server, which the playback service
@@ -375,6 +384,7 @@ fn station_item(e: &Entry) -> QueueItem {
         video: false,
         live: true,
         mobile_url: None,
+        source_kbps: None,
     }
 }
 
@@ -1121,6 +1131,20 @@ mod tests {
         let mobile = item.mobile_url.expect("a song from the server has a mobile stream");
         assert!(mobile.starts_with("https://jf.example/Audio/so1/stream.mp3?audioCodec=mp3&audioBitRate={bps}&"), "{mobile}");
         assert!(mobile.ends_with("&estimateContentLength=true"), "{mobile}");
+    }
+
+    #[test]
+    fn the_originals_bitrate_comes_from_its_size_and_length() {
+        let mut t = song("audio");
+        t.file_size = Some(3_200_000);
+        t.duration_secs = Some(200.0);
+        assert_eq!(source_kbps(&t), Some(128));
+        assert_eq!(queue_item("k", &t, &subsonic(), None, None).unwrap().source_kbps, Some(128));
+        t.file_size = None;
+        assert_eq!(source_kbps(&t), None);
+        t.file_size = Some(3_200_000);
+        t.duration_secs = Some(0.0);
+        assert_eq!(source_kbps(&t), None);
     }
 
     #[test]

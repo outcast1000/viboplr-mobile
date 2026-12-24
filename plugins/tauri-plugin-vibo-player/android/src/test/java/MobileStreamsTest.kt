@@ -128,4 +128,15 @@ class MobileStreamsTest {
         assertEquals(other, MobileStreams.resolve(other, 192, network))
         MobileStreams.forgetFailures()
     }
+
+    @Test
+    fun anOriginalNoBiggerThanTheMp3PlaysAsItIs() {
+        MobileStreams.register("a", url, template, sourceKbps = 128)
+        assertEquals(url, MobileStreams.resolve(url, 320, network))
+        MobileStreams.transition(emptySet())
+        assertEquals(url, MobileStreams.resolve(url, 128, network))
+        MobileStreams.transition(emptySet())
+        MobileStreams.register("a", url, template, sourceKbps = 900)
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+    }
 }
