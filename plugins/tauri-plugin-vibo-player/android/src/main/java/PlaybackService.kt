@@ -216,10 +216,10 @@ class PlaybackService : MediaSessionService() {
                 // one. A song that ends by itself lets it finish.
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && narrator.active) narrator.stop()
                 showTellButton()
-                // A song chooses its stream again the next time it plays; the
-                // ones that may be playing or buffering keep theirs.
+                // A new play: each song chooses its stream again, but the ones
+                // that just buffered ahead keep what they opened.
                 val at = player.currentMediaItemIndex
-                MobileStreams.keepPins(
+                MobileStreams.transition(
                     (at until minOf(at + 3, player.mediaItemCount))
                         .mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }
                         .toSet(),

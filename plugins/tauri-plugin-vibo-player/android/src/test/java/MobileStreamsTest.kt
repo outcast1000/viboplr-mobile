@@ -26,7 +26,7 @@ class MobileStreamsTest {
         MobileStreams.register("a", url, template)
         metered = false
         assertEquals(url, MobileStreams.resolve(url, 192, network))
-        MobileStreams.keepPins(emptySet())
+        MobileStreams.transition(emptySet())
         metered = true
         assertEquals(url, MobileStreams.resolve(url, 0, network))
     }
@@ -56,7 +56,7 @@ class MobileStreamsTest {
         metered = true
         // A seek reopens it: still the stream its bytes came from.
         assertEquals(url, MobileStreams.resolve(url, 192, network))
-        MobileStreams.keepPins(setOf(url))
+        // The same play goes on: no transition.
         assertEquals(url, MobileStreams.resolve(url, 192, network))
     }
 
@@ -65,7 +65,7 @@ class MobileStreamsTest {
         MobileStreams.register("a", url, template)
         metered = false
         MobileStreams.resolve(url, 192, network)
-        MobileStreams.keepPins(emptySet())
+        MobileStreams.transition(emptySet())
         metered = true
         assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
     }
@@ -90,5 +90,42 @@ class MobileStreamsTest {
     fun theChoicesAreOriginalAnd320And192And128WithA192Default() {
         assertEquals(listOf(0, 320, 192, 128), MobileStreams.CHOICES.toList())
         assertEquals(192, MobileStreams.DEFAULT_KBPS)
+    }
+
+    @Test
+    fun aSongBufferedAheadKeepsItsStreamWhenItStarts() {
+        MobileStreams.register("b", url, template)
+        metered = false
+        MobileStreams.resolve(url, 192, network) // buffered while the song before plays
+        metered = true
+        MobileStreams.transition(setOf(url)) // it starts
+        assertEquals(url, MobileStreams.resolve(url, 192, network))
+    }
+
+    @Test
+    fun aSongPlayedAgainLaterChoosesAgain() {
+        // On Wi-Fi: A, then B. Previous goes back to A; off Wi-Fi, B plays again.
+        MobileStreams.register("b", url, template)
+        metered = false
+        MobileStreams.transition(setOf("a", url)) // A plays
+        MobileStreams.resolve(url, 192, network) // B buffers ahead
+        MobileStreams.transition(setOf(url)) // B plays, keeping its stream
+        assertEquals(url, MobileStreams.resolve(url, 192, network))
+        MobileStreams.transition(setOf("a", url)) // Previous: A again; B's pin is from an older play
+        metered = true
+        MobileStreams.transition(setOf(url)) // B plays again
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+    }
+
+    @Test
+    fun aServerThatCantTranscodePlaysTheOriginalFromThenOn() {
+        val other = "https://music.example/rest/stream.view?id=2&t=tok"
+        MobileStreams.register("a", url, template)
+        MobileStreams.register("b", other, other + "&format=mp3&maxBitRate={kbps}")
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+        MobileStreams.fallBack(url)
+        assertEquals(url, MobileStreams.resolve(url, 192, network))
+        assertEquals(other, MobileStreams.resolve(other, 192, network))
+        MobileStreams.forgetFailures()
     }
 }

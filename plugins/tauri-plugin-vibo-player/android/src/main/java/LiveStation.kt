@@ -3,6 +3,7 @@ package com.alex.viboplr.player
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -10,6 +11,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -176,10 +178,40 @@ class StationDataSource(
         val source = if (live) station else normal
         open = source
         val url = dataSpec.uri.toString()
+        val first = !live && MobileStreams.isFirstOpen(url)
         val chosen = if (live) url else MobileStreams.resolve(context, url)
-        val length = source.open(if (chosen == url) dataSpec else dataSpec.withUri(Uri.parse(chosen)))
+        val length = if (chosen == url) {
+            source.open(dataSpec)
+        } else {
+            try {
+                openTranscode(source, dataSpec.withUri(Uri.parse(chosen)))
+            } catch (e: IOException) {
+                // Only a refusal falls back: a dropped connection is the
+                // network's fault, not the server's. A later open of this
+                // play must stay in the transcode: its byte offsets mean
+                // nothing in the original.
+                val refused = e is HttpDataSource.InvalidResponseCodeException || e is TranscodeRefusedException
+                if (!first || !refused) throw e
+                Log.w("ViboPlayer", "the server couldn't make the MP3, playing the original: ${e.javaClass.simpleName}")
+                MobileStreams.fallBack(url)
+                source.open(dataSpec)
+            }
+        }
         // An HLS playlist is a small file that does end; so does one with a length.
         endless = live && length == C.LENGTH_UNSET.toLong() && !isPlaylist(source)
+        return length
+    }
+
+    /** Opens a server's MP3 transcode. A Subsonic server answers a failure
+     *  with 200 and an error document, which is no audio: that fails too. */
+    private fun openTranscode(source: DataSource, spec: DataSpec): Long {
+        val length = source.open(spec)
+        val type = source.responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull().orEmpty()
+        if (type.contains("json", ignoreCase = true) || type.contains("xml", ignoreCase = true) || type.startsWith("text/", ignoreCase = true)) {
+            source.close()
+            throw TranscodeRefusedException(type)
+        }
         return length
     }
 
@@ -205,6 +237,9 @@ class StationDataSource(
         source.close()
     }
 }
+
+/** A server answered a transcode with no audio (Subsonic's error document). */
+class TranscodeRefusedException(type: String) : IOException("the transcode answered $type, not audio")
 
 /** A title a station sent. */
 data class HeardTitle(val at: Long, val station: String, val title: String)

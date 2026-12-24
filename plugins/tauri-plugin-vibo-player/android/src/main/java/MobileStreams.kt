@@ -14,10 +14,16 @@ import java.util.concurrent.ConcurrentHashMap
  * is first opened, from the network at that moment, so a queue built on Wi-Fi
  * still saves data once the phone leaves it.
  *
- * The choice is pinned to the song while it may be playing: a seek reopens the
- * stream at a byte offset, which only means something in the stream the
- * player started with. Pins are dropped as playback moves past them
- * ([keepPins]), so the song chooses again the next time it plays.
+ * The choice is pinned to one play of the song: a seek reopens the stream at
+ * a byte offset, which only means something in the stream that play started
+ * with. Each pin is stamped with the play (the item transition) it was made
+ * in, and at the next transition only the pins made during the play that just
+ * ended (the next song buffering ahead) carry over ([transition]). So a song
+ * chooses again every time it plays, also after Previous or a jump.
+ *
+ * A server that can't make the MP3 (no transcoder, or no permission) gets the
+ * original instead: the first open of a play falls back ([fallBack]), and the
+ * server's other songs go straight to the original until the app restarts.
  *
  * Downloads, videos and stations never carry the second address. No Android
  * dependency in the choice itself, so tests can drive it.
@@ -30,12 +36,18 @@ object MobileStreams {
     private const val PREFS = "vibo-player"
     private const val PREF_KBPS = "mobile-kbps"
 
+    private data class Pin(val address: String, val play: Long)
+
     /** Original URL → the transcode's template. */
     private val templates = ConcurrentHashMap<String, String>()
     /** Media id → original URL, to forget items no longer queued. */
     private val urls = ConcurrentHashMap<String, String>()
-    /** Original URL → the address it was opened at. */
-    private val pins = ConcurrentHashMap<String, String>()
+    /** Original URL → the address this play opens it at. */
+    private val pins = ConcurrentHashMap<String, Pin>()
+    /** Servers (scheme://host:port) whose transcode failed this run. */
+    private val noTranscode = ConcurrentHashMap.newKeySet<String>()
+    /** Counts item transitions: each play of an item has its own number. */
+    @Volatile private var play = 0L
 
     fun register(mediaId: String, url: String, mobileTemplate: String?) {
         if (mobileTemplate == null) return
@@ -51,23 +63,44 @@ object MobileStreams {
         pins.keys.retainAll(live)
     }
 
-    /** Drop every pin but those of [urls]: the items that may be playing or
-     *  buffered now. */
-    fun keepPins(urls: Set<String>) {
-        pins.keys.retainAll(urls)
+    /** The player moved to another item (or repeats one): a new play begins.
+     *  [window] holds the addresses of the item now playing and the next
+     *  ones. Their pins made during the play that just ended (buffering
+     *  ahead) carry over; every other pin goes, so an item played again
+     *  chooses again. */
+    @Synchronized
+    fun transition(window: Set<String>) {
+        val ended = play
+        play = ended + 1
+        pins.entries.removeIf { (url, pin) -> url !in window || pin.play != ended }
     }
 
-    /** The address to open for [url]: pinned if it was opened already,
+    /** Whether [url] is yet to be opened in this play. */
+    fun isFirstOpen(url: String): Boolean = templates.containsKey(url) && !pins.containsKey(url)
+
+    /** The address to open for [url]: pinned if this play opened it already,
      *  otherwise chosen now (and pinned). [metered] is asked only when the
      *  choice depends on it. */
     fun resolve(url: String, kbps: Int, metered: () -> Boolean): String {
         val template = templates[url] ?: return url
-        return pins.getOrPut(url) { choose(url, template, kbps, metered) }
+        return pins.getOrPut(url) { Pin(choose(url, template, kbps, metered), play) }.address
     }
 
     fun choose(url: String, template: String, kbps: Int, metered: () -> Boolean): String =
-        if (kbps <= 0 || !metered()) url
+        if (kbps <= 0 || serverOf(url) in noTranscode || !metered()) url
         else template.replace("{kbps}", kbps.toString()).replace("{bps}", (kbps * 1000).toString())
+
+    /** The transcode of [url] failed on its first open: play the original,
+     *  and send the server's other songs straight to it from now on. */
+    fun fallBack(url: String) {
+        noTranscode.add(serverOf(url))
+        pins[url] = Pin(url, play)
+    }
+
+    /** For tests: servers get another chance. */
+    fun forgetFailures() = noTranscode.clear()
+
+    private fun serverOf(url: String): String = url.substringBefore("://") + "://" + url.substringAfter("://").substringBefore('/')
 
     fun kbps(context: Context): Int =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(PREF_KBPS, DEFAULT_KBPS)
@@ -80,7 +113,7 @@ object MobileStreams {
     /** Resolve for the data source: the network is read only if it matters.
      *  Each choice is logged, never the address (it carries the credential). */
     fun resolve(context: Context, url: String): String {
-        val first = templates.containsKey(url) && !pins.containsKey(url)
+        val first = isFirstOpen(url)
         val kbps = kbps(context)
         val chosen = resolve(url, kbps) { Networks.state(context).metered }
         if (first) {
