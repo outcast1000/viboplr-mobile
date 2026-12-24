@@ -84,10 +84,17 @@ object MobileStreams {
 
     /** The address to open for [url]: pinned if this play opened it already,
      *  otherwise chosen now (and pinned). [metered] is asked only when the
-     *  choice depends on it. */
-    fun resolve(url: String, kbps: Int, metered: () -> Boolean): String {
+     *  choice depends on it; it answers null with no connection. A choice
+     *  made then is the MP3 (it may be mobile data that comes back) and isn't
+     *  pinned: the open fails, and the retry chooses again on the network
+     *  that's there by then. */
+    fun resolve(url: String, kbps: Int, metered: () -> Boolean?): String {
         val template = templates[url] ?: return url
-        return pins.getOrPut(url) { Pin(choose(url, template, kbps, metered), play) }.address
+        pins[url]?.let { return it.address }
+        var offline = false
+        val address = choose(url, template, kbps) { metered() ?: true.also { offline = true } }
+        if (!offline) pins[url] = Pin(address, play)
+        return address
     }
 
     /** The original when it's chosen, when the server can't transcode, when
@@ -121,7 +128,7 @@ object MobileStreams {
     fun resolve(context: Context, url: String): String {
         val first = isFirstOpen(url)
         val kbps = kbps(context)
-        val chosen = resolve(url, kbps) { Networks.state(context).metered }
+        val chosen = resolve(url, kbps) { Networks.state(context).let { if (it.connected) it.metered else null } }
         if (first) {
             if (chosen == url) Log.i(TAG, "a song opens as the original")
             else Log.i(TAG, "a song opens as MP3 at $kbps kbps (mobile data)")

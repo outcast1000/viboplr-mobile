@@ -194,6 +194,13 @@ class StationDataSource(
                 if (!first || !refused) throw e
                 Log.w("ViboPlayer", "the server couldn't make the MP3, playing the original: ${e.javaClass.simpleName}")
                 MobileStreams.fallBack(url)
+                // The failed open left the source holding its stream: it
+                // must be closed before it can open another.
+                try {
+                    source.close()
+                } catch (c: IOException) {
+                    Log.e("ViboPlayer", "closing the refused MP3 before the original failed", c)
+                }
                 source.open(dataSpec)
             }
         }

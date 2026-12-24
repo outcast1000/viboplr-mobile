@@ -8,7 +8,7 @@ import org.junit.Test
 class MobileStreamsTest {
     private val url = "https://music.example/rest/stream.view?id=1&t=tok"
     private val template = "https://music.example/rest/stream.view?id=1&t=tok&format=mp3&maxBitRate={kbps}"
-    private var metered = true
+    private var metered: Boolean? = true
     private var asked = 0
     private val network = { asked++; metered }
 
@@ -138,5 +138,27 @@ class MobileStreamsTest {
         MobileStreams.transition(emptySet())
         MobileStreams.register("a", url, template, sourceKbps = 900)
         assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+    }
+
+    @Test
+    fun aSongOpenedWithNoConnectionIsNotPinnedToTheOriginal() {
+        MobileStreams.register("a", url, template)
+        metered = null // in a tunnel
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+        // The retry, back on mobile data, chooses again: still the MP3.
+        metered = true
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+        // Pinned now: Wi-Fi coming back mid-song doesn't switch streams.
+        metered = false
+        assertEquals("$url&format=mp3&maxBitRate=192", MobileStreams.resolve(url, 192, network))
+    }
+
+    @Test
+    fun aSongOpenedWithNoConnectionChoosesTheOriginalOnWifiLater() {
+        MobileStreams.register("a", url, template)
+        metered = null
+        MobileStreams.resolve(url, 192, network)
+        metered = false
+        assertEquals(url, MobileStreams.resolve(url, 192, network))
     }
 }
