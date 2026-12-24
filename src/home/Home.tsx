@@ -100,7 +100,7 @@ export function Home() {
           <h2 className="section-title">Your own music</h2>
           <div className="empty-card">
             <p>Have a music server? Add a Subsonic or Jellyfin server to play it here. Your library syncs to this phone, so it opens fast and works offline.</p>
-            <button onClick={() => nav.push({ kind: "settings" })}>Add a server</button>
+            <button onClick={() => nav.push({ kind: "settings", section: "servers" })}>Add a server</button>
           </div>
         </>
       )}

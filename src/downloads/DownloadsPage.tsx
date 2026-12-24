@@ -173,7 +173,7 @@ export function DownloadsPage() {
               </button>
             )}
             {data.waiting === "wifi" && (
-              <button className="secondary small-btn" onClick={() => nav.push({ kind: "settings" })}>
+              <button className="secondary small-btn" onClick={() => nav.push({ kind: "settings", section: "downloads" })}>
                 Settings
               </button>
             )}

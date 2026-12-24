@@ -93,3 +93,35 @@ export const HeartIcon = ({ size, filled }: P & { filled?: boolean }) =>
     <path d="M12 20.5s-7.5-4.6-9.6-9.3C.9 7.7 3.2 4 6.8 4c2.1 0 3.6 1.1 5.2 3 1.6-1.9 3.1-3 5.2-3 3.6 0 5.9 3.7 4.4 7.2C19.5 15.9 12 20.5 12 20.5z" />,
     filled,
   );
+/** Settings index rows. */
+export const ServerIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <rect x="4" y="4" width="16" height="7" rx="2" />
+      <rect x="4" y="13" width="16" height="7" rx="2" />
+      <path d="M8 7.5h.01M8 16.5h.01" />
+    </>,
+  );
+export const PlaybackIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M10 8.5v7l6-3.5z" />
+    </>,
+  );
+export const PluginIcon = ({ size }: P) =>
+  svg(
+    size,
+    <path d="M9 4h6v3a2 2 0 1 0 4 0h1v5h-3a2 2 0 1 0 0 4h3v4H4v-5h3a2 2 0 1 0 0-4H4V7h5z" />,
+  );
+export const InfoIcon = ({ size }: P) =>
+  svg(
+    size,
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6M12 7.5h.01" />
+    </>,
+  );
+export const ChevronIcon = ({ size }: P) => svg(size, <path d="M9 5l7 7-7 7" />);

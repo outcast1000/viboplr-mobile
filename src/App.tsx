@@ -142,7 +142,7 @@ function PageView({ page }: { page: Page }) {
     case "downloads":
       return <DownloadsPage />;
     case "settings":
-      return <Settings />;
+      return <Settings section={page.section} />;
     case "pluginSettings":
       return <PluginSettingsPage pluginId={page.pluginId} />;
     case "pluginView":

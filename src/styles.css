@@ -1511,3 +1511,15 @@ button.library-jump .accent {
 .section-head > button.link {
   margin: -12px 0;
 }
+/* Settings index: a row's chevron says it opens a page. */
+.settings-row .item-text {
+  flex: 1;
+}
+.settings-chevron {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.settings-note {
+  margin: 0 16px 8px;
+}
