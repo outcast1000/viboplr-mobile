@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { searchKind, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
 import { ContinueCard } from "./ContinueCard";
+import { keptContinue, preloadContinue } from "./continue";
 import { LiveRadioShelf } from "../liveRadio/LiveRadio";
 import { LibraryItems } from "./LibraryItems";
 import { useNav } from "../nav";
@@ -59,6 +60,12 @@ export function Home() {
   const mixes = useLoad(homeMixes, "home mixes", [picks], true);
   const forgotten = useLoad(() => forgottenMixes(FORGOTTEN_MIX_COUNT, MIX_SIZE), "forgotten favorites", [picks], true);
   const tracks = totals.data?.[0].total ?? null;
+  // The Continue card sits at the top: Home draws the shelves once it knows
+  // whether there is a kept session, so the card never pushes them down.
+  const [continueRead, setContinueRead] = useState(() => keptContinue() !== undefined);
+  useEffect(() => {
+    if (!continueRead) void preloadContinue().then(() => setContinueRead(true));
+  }, [continueRead]);
   const picked = useRef<{ at: number; tracks: number } | null>(null);
   useEffect(() => {
     if (tracks == null) return;
@@ -104,9 +111,9 @@ export function Home() {
           </div>
         </>
       )}
-      {tracks != null && tracks > 0 && (
+      {tracks != null && tracks > 0 && continueRead && (
         <>
-          <ContinueCard />
+          <ContinueCard initial={keptContinue() ?? null} />
           <LiveRadioShelf />
           <RadioShelf picks={picks} />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />

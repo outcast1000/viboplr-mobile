@@ -5,8 +5,9 @@
 // user chose one under another, so they don't cycle.
 
 import { useEffect, useRef, useState } from "react";
+import { getAnswers, isFresh, putAnswer } from "../plugins/answers";
 import { events } from "../plugins/events";
-import { onPluginsChanged } from "../plugins/host";
+import { onPluginsChanged, pluginsHaveStarted, pluginsStarted } from "../plugins/host";
 import { recordPluginError } from "../plugins/pluginErrors";
 
 const STORE_KEY = "vibo.nowPlayingLines";
@@ -61,11 +62,66 @@ function registeredLines(): NowPlayingLine[] {
     .sort((a, b) => a.priority - b.priority);
 }
 
-/** The registered lines, by priority, kept current as plugins start and stop. */
-export function useNowPlayingLines(): { lines: NowPlayingLine[]; choices: Record<string, boolean> } {
-  const [lines, setLines] = useState(registeredLines);
+/** The lines registered last run (kept by the core), so Now Playing reserves
+ *  their space, and shows their kept answers, before the plugins have
+ *  started. Read once, at app start (`preloadNowPlayingLines`). */
+let keptLines: NowPlayingLine[] = [];
+let keptLinesRead: Promise<void> | null = null;
+const keptLinesListeners = new Set<() => void>();
+
+/** Start reading the lines registered last run. PluginHost calls it as the app
+ *  starts, so the list is there before anyone opens Now Playing. */
+export function preloadNowPlayingLines(): Promise<void> {
+  keptLinesRead ??= getAnswers<NowPlayingLine[]>("np_lines", ["registered"])
+    .then((rows) => {
+      const list = rows[0]?.value;
+      keptLines = Array.isArray(list) ? list.filter((l) => l && typeof l.key === "string" && typeof l.label === "string") : [];
+      for (const fn of keptLinesListeners) fn();
+    })
+    .catch((e) => console.error("reading the Now Playing lines kept from last run failed", e));
+  // Once every plugin has started, what they registered is the list to keep.
+  void pluginsStarted().then(() => {
+    const lines = registeredLines();
+    keptLines = lines;
+    putAnswer("np_lines", "registered", lines);
+  });
+  return keptLinesRead;
+}
+
+/** The lines to draw: those registered, and, while the plugins are still
+ *  starting, last run's lines that haven't registered yet. By priority.
+ *  Pure — tested. */
+export function mergeLines(live: NowPlayingLine[], kept: NowPlayingLine[], started: boolean): NowPlayingLine[] {
+  if (started) return live;
+  const have = new Set(live.map((l) => l.key));
+  return [...live, ...kept.filter((l) => !have.has(l.key))].sort((a, b) => a.priority - b.priority);
+}
+
+function currentLines(): NowPlayingLine[] {
+  return mergeLines(registeredLines(), keptLines, pluginsHaveStarted());
+}
+
+/** The lines, by priority, kept current as plugins start and stop; `live` is
+ *  the keys of those registered now (they can be asked). */
+export function useNowPlayingLines(): { lines: NowPlayingLine[]; live: string; choices: Record<string, boolean> } {
+  const [lines, setLines] = useState(currentLines);
+  const [live, setLive] = useState(() => registeredLines().map((l) => l.key).join(","));
   const [choices, setChoices] = useState(readChoices);
-  useEffect(() => onPluginsChanged(() => setLines(registeredLines())), []);
+  useEffect(() => {
+    const update = () => {
+      setLines(currentLines());
+      setLive(registeredLines().map((l) => l.key).join(","));
+    };
+    keptLinesListeners.add(update);
+    const off = onPluginsChanged(update);
+    // The last plugin's start doesn't change the list, but ends the wait for
+    // last run's lines.
+    void pluginsStarted().then(update);
+    return () => {
+      keptLinesListeners.delete(update);
+      off();
+    };
+  }, []);
   useEffect(() => {
     const fn = () => setChoices(readChoices());
     choiceListeners.add(fn);
@@ -73,7 +129,7 @@ export function useNowPlayingLines(): { lines: NowPlayingLine[]; choices: Record
       choiceListeners.delete(fn);
     };
   }, []);
-  return { lines, choices };
+  return { lines, live, choices };
 }
 
 /** A line's answer for the playing song: its text, or none yet (asking, or
@@ -109,14 +165,24 @@ export function linesToShow(
   return out;
 }
 
-/** The answers given this run, per line and song: a song played again shows
- *  its lines at once, and a failed ask falls back to the earlier answer. */
+/** A kept answer younger than this is drawn and not asked again. */
+export const LINE_FRESH_MS = 10 * 60_000;
+
+/** The answers in hand, per line and song (`answerKey`), with when they were
+ *  fetched: given this run, or read back from the core's store, where every
+ *  answer is kept. A song played again shows its lines at once, and a failed
+ *  ask falls back to the earlier answer. */
 const REMEMBER = 300;
-const remembered = new Map<string, string>();
-function remember(key: string, text: string) {
+const remembered = new Map<string, { text: string; at: number }>();
+function remember(key: string, text: string, at: number) {
   remembered.delete(key);
-  remembered.set(key, text);
+  remembered.set(key, { text, at });
   if (remembered.size > REMEMBER) remembered.delete(remembered.keys().next().value as string);
+}
+
+/** Where a line's answer for a song is kept. Pure — tested. */
+export function answerKey(lineKey: string, songKey: string): string {
+  return `${lineKey}\u0000${songKey}`;
 }
 
 function useOnline(): boolean {
@@ -139,7 +205,7 @@ function useOnline(): boolean {
  *  Plugins, the line keeps an earlier answer or stays blank, and it's asked
  *  again a few times, and when the connection comes back (#12). */
 export function NowPlayingLines({ track }: { track: Record<string, unknown> | null }) {
-  const { lines, choices } = useNowPlayingLines();
+  const { lines, live: liveKey, choices } = useNowPlayingLines();
   const on = lines.filter((l) => lineEnabled(l, choices));
   const [states, setStates] = useState<Record<string, LineState>>({});
   const statesRef = useRef(states);
@@ -147,21 +213,29 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   const online = useOnline();
   const songKey = track ? `${String(track.artist_name ?? "")}\u0000${String(track.title ?? "")}` : "";
   const onKey = on.map((l) => l.key).join(",");
+  /** Asks the lines whose plugin has registered since this song's asks went
+   *  out (set by the song's effect). */
+  const askNewRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const first: Record<string, LineState> = {};
     for (const line of on) {
-      const known = remembered.get(`${line.key}\u0000${songKey}`);
-      if (known) first[line.key] = { text: known };
+      const known = remembered.get(answerKey(line.key, songKey));
+      if (known) first[line.key] = { text: known.text };
     }
     setStates(first);
     if (!track) return;
     let live = true;
     const timers: number[] = [];
+    // The lines asked for this song: a plugin registering later is asked
+    // then, without asking again the ones already on their way.
+    const asked = new Set<string>();
+    let read = false;
 
     const ask = (line: NowPlayingLine, attempts: number) => {
       const fetch = events.nowPlayingLines().find((l) => l.pluginId === line.pluginId && l.itemId === line.itemId)?.fetch;
       if (!fetch) return;
+      asked.add(line.key);
       const failed = (error: unknown) => {
         if (!live) return;
         recordPluginError(line.pluginId, `Now Playing line "${line.label}" for "${String(track.title ?? "")}"`, error);
@@ -176,7 +250,9 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
           const res = (r ?? {}) as { status?: string; text?: unknown; message?: unknown };
           if (!live) return;
           if (res.status === "ok" && typeof res.text === "string" && res.text) {
-            remember(`${line.key}\u0000${songKey}`, res.text);
+            const key = answerKey(line.key, songKey);
+            remember(key, res.text, Date.now());
+            putAnswer("np_line", key, res.text);
             setStates((s) => ({ ...s, [line.key]: { text: res.text as string } }));
           } else if (res.status === "error") {
             failed(typeof res.message === "string" && res.message ? res.message : "the plugin answered with an error");
@@ -185,7 +261,38 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
         .catch(failed);
     };
 
-    for (const line of on) ask(line, 0);
+    // What memory doesn't have comes from the store first; then each line
+    // without a fresh answer is asked.
+    const askStale = () => {
+      const now = Date.now();
+      for (const line of on) {
+        if (asked.has(line.key)) continue;
+        const known = remembered.get(answerKey(line.key, songKey));
+        if (!known || !isFresh(known.at / 1000, LINE_FRESH_MS, now)) ask(line, 0);
+      }
+    };
+    const unread = on.map((l) => answerKey(l.key, songKey)).filter((k) => !remembered.has(k));
+    getAnswers<string>("np_line", unread)
+      .then((rows) => {
+        if (!live) return;
+        const found: Record<string, LineState> = {};
+        for (const row of rows) {
+          const line = on.find((l) => answerKey(l.key, songKey) === row.key);
+          if (!line || typeof row.value !== "string" || !row.value) continue;
+          remember(row.key, row.value, row.fetchedAt * 1000);
+          found[line.key] = { text: row.value };
+        }
+        // An answer that came in meanwhile is newer than the kept one.
+        setStates((s) => ({ ...found, ...Object.fromEntries(Object.entries(s).filter(([, v]) => "text" in v)) }));
+      })
+      .catch((e) => console.error("reading the kept Now Playing lines failed", e))
+      .finally(() => {
+        read = true;
+        if (live) askStale();
+      });
+    askNewRef.current = () => {
+      if (live && read) askStale();
+    };
     // Back online: ask again whatever has no answer yet.
     const again = () => {
       for (const line of on) {
@@ -201,6 +308,9 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songKey, onKey]);
+
+  // A plugin registered its lines: ask those, and only those.
+  useEffect(() => askNewRef.current(), [liveKey]);
 
   if (!track || on.length === 0) return null;
   const shown = linesToShow(

@@ -451,6 +451,7 @@ mod mixes;
 mod tracks;
 mod plugin_storage;
 mod providers;
+mod plugin_answers;
 pub use albums::AlbumFilter;
 pub use tracks::ScannedFileMeta;
 
@@ -565,6 +566,8 @@ impl Database {
         *db.reader.lock().unwrap() = reader;
         *db.query_reader.lock().unwrap() = query_reader;
         timer.time("db: ensure_builtin_rows", || db.ensure_builtin_rows())?;
+        // Mobile's own tables (not in the desktop schema).
+        timer.time("db: ensure_plugin_answers", || db.ensure_plugin_answers())?;
         // Before the counts: a migration that merges rows changes them.
         timer.time("db: run_migrations", || db.run_migrations())?;
         // Crash safety: keep denormalized counts consistent on every startup.
@@ -640,6 +643,7 @@ impl Database {
         };
         db.init_tables()?;
         db.ensure_builtin_rows()?;
+        db.ensure_plugin_answers()?;
         db.run_migrations()?;
         Ok(db)
     }

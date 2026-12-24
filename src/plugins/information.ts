@@ -12,6 +12,7 @@ import type { InvokeInfoFetch } from "../utils/infoFetchChain";
 import { handlerKey, parseProviderKey, providerKey } from "../utils/providerKey";
 import { CORE_SERVER_LYRICS_PROVIDER, fetchServerLyrics } from "../utils/serverLyrics";
 import { events } from "./events";
+import { pluginsHaveStarted, pluginsStarted } from "./host";
 
 /** Where a type sits among its entity's tabs (desktop `DEFAULT_INFO_TYPE_ORDER`). */
 const DEFAULT_INFO_TYPE_ORDER: Record<string, number> = {
@@ -109,7 +110,13 @@ export const invokeInfoFetch: InvokeInfoFetch = async (key: string, typeId: stri
     return { status: "error", message: `${key} doesn't answer on mobile` };
   }
   const { pluginId, provider } = parseProviderKey(key);
-  const handler = events.infoFetcher(pluginId, handlerKey(typeId, provider));
+  let handler = events.infoFetcher(pluginId, handlerKey(typeId, provider));
+  // A page opened as the app starts: wait for the plugins rather than call
+  // the lookup a failure (#12). The tabs draw what's kept meanwhile.
+  if (!handler && !pluginsHaveStarted()) {
+    await pluginsStarted();
+    handler = events.infoFetcher(pluginId, handlerKey(typeId, provider));
+  }
   if (!handler) return { status: "error", message: `${pluginNames.get(pluginId) ?? pluginId} isn't running, or didn't register this lookup` };
   // The tabs leave a failed lookup out; Settings > Plugins lists it.
   const what = `lookup ${typeId}${provider ? ` (${provider})` : ""} for "${entity.name}"`;

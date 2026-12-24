@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ago, continuePlan, continueSubtitle, formatClock, isSession, pickSession, type ContinuitySession, type EntryMatch } from "../home/continue";
 import { events } from "../plugins/events";
 
@@ -73,11 +73,20 @@ describe("Continue from another device", () => {
     const offC = events.setContinuityFetcher("c", () => {
       throw new Error("boom");
     });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const got = await events.continuitySessions(20);
-    expect(got.map((s) => (s as ContinuitySession).deviceId)).toEqual(["a"]);
+    expect(got.answered).toBe(true);
+    expect(got.sessions.map((s) => (s as ContinuitySession).deviceId)).toEqual(["a"]);
     offA();
+    // Only failures and silence: nobody answered, so a kept session stands.
+    expect(await events.continuitySessions(20)).toEqual({ answered: false, sessions: [] });
     offB();
     offC();
-    expect(await events.continuitySessions(20)).toEqual([]);
+    expect(await events.continuitySessions(20)).toEqual({ answered: false, sessions: [] });
+    // An answer of none is an answer: the kept session goes.
+    const offD = events.setContinuityFetcher("d", () => null);
+    expect(await events.continuitySessions(20)).toEqual({ answered: true, sessions: [] });
+    offD();
+    log.mockRestore();
   });
 });

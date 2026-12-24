@@ -1,4 +1,4 @@
-// Copied from ViboPLR src/hooks/useInformationTypes.ts @ b0749ef0; unchanged.
+// Copied from ViboPLR src/hooks/useInformationTypes.ts @ b0749ef0; one fix (a failed refresh keeps a stale value drawn; see UPSTREAM.md, Back to desktop).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -255,7 +255,9 @@ export function useInformationTypes({
                 setSections((prev) => {
                   const next = [...prev];
                   const existing = next.find((s) => s.typeId === typeId);
-                  if (existing) {
+                  // Only a section still waiting goes empty: a stale cached
+                  // value whose refresh failed stays drawn.
+                  if (existing && existing.state.kind === "loading") {
                     existing.state = { kind: "empty" };
                   }
                   return next;

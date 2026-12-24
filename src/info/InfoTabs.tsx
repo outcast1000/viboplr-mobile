@@ -4,7 +4,7 @@
 // hooks/useInformationTypes.ts and utils/infoFetchChain.ts. A type with
 // nothing to show is left out; a lookup in flight says who it is asking.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useInformationTypes } from "../hooks/useInformationTypes";
 import { usePlayback } from "../player/PlayerContext";
 import { events } from "../plugins/events";
@@ -19,11 +19,17 @@ import { currentSyncedLineIndex, parseLrc } from "../utils/lyrics";
 /** Drawn under the title, not as a tab. */
 const TITLE_LINE_KINDS: DisplayKind[] = ["title_line"];
 
-/** The tabs remount when the plugins' types are synced again. */
-function useTypesVersion(): number {
+/** When the plugins' types are synced again, read the tabs again in place:
+ *  what's drawn stays until the new read replaces it, so nothing blinks out
+ *  and back (#12). */
+function useReloadOnTypesSynced(reload: () => unknown) {
   const [v, setV] = useState(infoTypesVersion);
   useEffect(() => onInfoTypesSynced(() => setV(infoTypesVersion())), []);
-  return v;
+  const first = useRef(v);
+  useEffect(() => {
+    if (v !== first.current) void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v]);
 }
 
 /** The tree a `plugin_view` value holds: itself, or its `view` (desktop
@@ -52,14 +58,10 @@ export interface InfoTabsProps {
   livePositionSecs?: number;
 }
 
-export function InfoTabs(props: InfoTabsProps) {
-  const version = useTypesVersion();
-  return <InfoTabsBody key={version} {...props} />;
-}
-
-function InfoTabsBody({ entity, livePositionSecs }: InfoTabsProps) {
+export function InfoTabs({ entity, livePositionSecs }: InfoTabsProps) {
   const exclude = useMemo(() => [] as string[], []);
-  const { sections, activate } = useInformationTypes({ entity, exclude, invokeInfoFetch, pluginNames });
+  const { sections, activate, reloadCache } = useInformationTypes({ entity, exclude, invokeInfoFetch, pluginNames });
+  useReloadOnTypesSynced(reloadCache);
   const shown = sections.filter((s) => !TITLE_LINE_KINDS.includes(s.displayKind) && s.state.kind !== "empty");
   const [picked, setPicked] = useState<string | null>(null);
   const current = shown.find((s) => s.typeId === picked) ?? shown[0];
@@ -216,12 +218,8 @@ function LyricsView({ data, positionSecs }: { data: LyricsData; positionSecs?: n
 
 /** The plugins' one-line facts under a title (e.g. "3 shared on Community"). */
 export function TitleLine({ entity }: { entity: InfoEntity | null }) {
-  const version = useTypesVersion();
-  return <TitleLineBody key={version} entity={entity} />;
-}
-
-function TitleLineBody({ entity }: { entity: InfoEntity | null }) {
-  const { sections } = useInformationTypes({ entity, includeKinds: TITLE_LINE_KINDS, invokeInfoFetch, pluginNames });
+  const { sections, reloadCache } = useInformationTypes({ entity, includeKinds: TITLE_LINE_KINDS, invokeInfoFetch, pluginNames });
+  useReloadOnTypesSynced(reloadCache);
   const lines = sections
     .filter((s) => s.state.kind === "loaded")
     .flatMap((s) => ((s.state.kind === "loaded" ? (s.state.data as TitleLineData | null) : null)?.items ?? []));

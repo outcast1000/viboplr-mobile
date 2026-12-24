@@ -85,9 +85,19 @@ onCueSheetChanged((change) => {
 
 let loaded: LoadedPlugin[] = [];
 let markStarted: () => void = () => {};
+let hasStarted = false;
 const started = new Promise<void>((resolve) => {
-  markStarted = resolve;
+  markStarted = () => {
+    hasStarted = true;
+    resolve();
+  };
 });
+
+/** Whether every plugin has had its first start: until then, a plugin with no
+ *  handlers may just not have started yet. */
+export function pluginsHaveStarted(): boolean {
+  return hasStarted;
+}
 
 /** Resolves once every plugin has had its first start (whether it started or failed). */
 export function pluginsStarted(): Promise<void> {

@@ -5,6 +5,7 @@
 // is ContinueCard.tsx.
 
 import { invoke } from "@tauri-apps/api/core";
+import { deleteAnswer, getAnswer, putAnswer } from "../plugins/answers";
 import { events } from "../plugins/events";
 import type { ContinuitySession } from "../types/plugin";
 
@@ -138,10 +139,75 @@ export function dismiss(s: ContinuitySession) {
   }
 }
 
-/** The session to offer, matched to the library, or null. */
-export async function loadContinue(): Promise<{ session: ContinuitySession; plan: ContinuePlan | null } | null> {
-  const session = pickSession(await events.continuitySessions(CONTINUITY_TIMEOUT_MS));
-  if (!session || isDismissed(session)) return null;
+export type Found = { session: ContinuitySession; plan: ContinuePlan | null };
+
+async function match(session: ContinuitySession): Promise<Found> {
   const matches = await invoke<EntryMatch[]>("continue_match", { servers: session.servers ?? [], entries: session.entries });
   return { session, plan: continuePlan(session, matches) };
+}
+
+/** The last session a plugin handed over, matched to the library: kept by the
+ *  core (#12), so Home draws the card on its first frame. `undefined` until
+ *  read. */
+let kept: Found | null | undefined;
+let keptRead: Promise<Found | null> | null = null;
+
+/** Read the kept session. PluginHost starts it as the app starts; Home waits
+ *  for it before drawing what sits below the card. */
+export function preloadContinue(): Promise<Found | null> {
+  keptRead ??= getAnswer<unknown>("continuity", "session")
+    .then((row) => (row && isSession(row.value) ? match(row.value) : null))
+    .catch((e) => {
+      console.error("reading the kept session to continue failed", e);
+      return null;
+    })
+    .then((found) => {
+      // A plugin's answer that came first is newer.
+      if (kept === undefined) kept = found;
+      return kept;
+    });
+  return keptRead;
+}
+
+/** What the card offers now: the kept session, unless "Not now" put it
+ *  away. `undefined` until read. */
+export function keptContinue(): Found | null | undefined {
+  if (kept === undefined) return undefined;
+  return kept && !isDismissed(kept.session) ? kept : null;
+}
+
+/** Asks made so far: an answer to an ask overtaken by a newer one is dropped. */
+let asks = 0;
+
+/** Ask the plugins for the session now, and keep it. With no plugin
+ *  answering (none running yet, or each failed), the kept one stands; an
+ *  answer of none forgets it. The store is written only once the session is
+ *  matched, so memory and store hold the same one. Resolves to
+ *  `keptContinue()` after. */
+export async function refreshContinue(): Promise<Found | null | undefined> {
+  const ask = ++asks;
+  const { answered, sessions } = await events.continuitySessions(CONTINUITY_TIMEOUT_MS);
+  if (ask !== asks || !answered) return keptContinue();
+  const session = pickSession(sessions);
+  if (!session) {
+    // Even before the kept one was read: it must not come back next start.
+    deleteAnswer("continuity", "session");
+    kept = null;
+    return null;
+  }
+  const found = await match(session);
+  if (ask !== asks) return keptContinue();
+  putAnswer("continuity", "session", session);
+  kept = found;
+  return keptContinue();
+}
+
+/** What the card shows after an ask, given what it shows now. A card on
+ *  screen takes the new answer in place, or stays as it is when there is
+ *  none (it goes the next time Home opens); with no card on screen, a new one
+ *  waits for the next time Home opens, so nothing on Home is pushed down.
+ *  Pure — tested. */
+export function cardAfterAsk(shown: Found | null, answer: Found | null | undefined): Found | null {
+  if (!shown) return null;
+  return answer ?? shown;
 }

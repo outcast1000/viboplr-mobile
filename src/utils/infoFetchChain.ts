@@ -184,6 +184,18 @@ export function describeInfoFailures(failures: InfoFetchFailure[]): string {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]} couldn't answer`;
 }
 
+/** Whether the store holds an ok answer for this type and entity, from any
+ *  provider. Mobile's own. */
+async function hasKeptAnswer(typeId: string, entityKey: string): Promise<boolean> {
+  try {
+    const rows = await invoke<[number, string, string, string, number][]>("info_get_values_for_entity", { entityKey });
+    return rows.some(([, t, , status]) => t === typeId && status === "ok");
+  } catch (e) {
+    console.error(`reading the kept "${typeId}" answer for ${entityKey} failed`, e);
+    return false;
+  }
+}
+
 /** Walk the provider chain (first ok wins), persist the outcome into the
  *  shared cache (`info_upsert_value`) and drop other providers' stale rows.
  *  Never throws — a provider that throws is recorded as an error step and the
@@ -241,6 +253,13 @@ export async function fetchInfoThroughChain(
       result = fallback.result;
       usedIntegerId = fallback.integerId;
       usedPluginId = fallback.pluginId;
+    }
+
+    // A refresh that failed (an error, not a "nothing found") leaves an
+    // answer already kept for this type alone: it stays drawn, and it is
+    // asked again when the page next opens (mobile, #12).
+    if (result.status === "error" && (await hasKeptAnswer(typeId, entityKey))) {
+      return { result, usedIntegerId, failures, answeredBy: null };
     }
 
     await invoke("info_upsert_value", {

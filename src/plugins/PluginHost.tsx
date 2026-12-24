@@ -12,6 +12,8 @@ import { onPluginsChanged, startPlugins } from "./host";
 import { deliverPlays } from "./scrobble";
 import { keepPluginsUpdated } from "./selfUpdate";
 import { navigateToEntity } from "./navigate";
+import { preloadNowPlayingLines } from "../info/NowPlayingLines";
+import { preloadContinue } from "../home/continue";
 
 let pluginsRunning: () => void = () => {};
 const running = new Promise<void>((resolve) => {
@@ -83,6 +85,9 @@ export function PluginHost() {
 
   useEffect(() => {
     let stopUpdates: (() => void) | null = null;
+    // What the plugins answered last run, read while they start (#12).
+    void preloadNowPlayingLines();
+    void preloadContinue();
     startPlugins({
       snapshot: () => snap.current,
       notify: (text, kind, action) => notify.current({ kind, text, action }),

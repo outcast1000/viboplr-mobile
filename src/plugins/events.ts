@@ -144,20 +144,36 @@ export const events = {
   },
   /** Ask every plugin that offers one for a session another device left, at
    *  most `timeoutMs` each; their answers, the ones that came back. */
-  async continuitySessions(timeoutMs: number): Promise<unknown[]> {
+  /** Every plugin's session, and whether any plugin answered at all (an
+   *  answer of none counts; a failure or a plugin too slow doesn't): with no
+   *  answer, the session kept from before still stands. */
+  async continuitySessions(timeoutMs: number): Promise<{ answered: boolean; sessions: unknown[] }> {
     const asks = [...plugins].flatMap(([pluginId, p]) => {
       const fn = p.continuityFetcher;
       if (!fn) return [];
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<undefined>((resolve) => {
+      const late = new Promise<{ ok: false }>((resolve) => {
         timer = setTimeout(() => {
           console.error(`[plugin:${pluginId}] continuity handler took over ${timeoutMs} ms`);
-          resolve(undefined);
+          resolve({ ok: false });
         }, timeoutMs);
       });
-      return [Promise.race([call(pluginId, "continuity", fn, []), late]).finally(() => clearTimeout(timer))];
+      const answer = Promise.resolve()
+        .then(() => fn())
+        .then(
+          (value) => ({ ok: true as const, value }),
+          (e) => {
+            console.error(`[plugin:${pluginId}] continuity handler failed`, e);
+            return { ok: false as const };
+          },
+        );
+      return [Promise.race([answer, late]).finally(() => clearTimeout(timer))];
     });
-    return (await Promise.all(asks)).filter((s) => s != null);
+    const answers = await Promise.all(asks);
+    return {
+      answered: answers.some((a) => a.ok),
+      sessions: answers.flatMap((a) => (a.ok && a.value != null ? [a.value] : [])),
+    };
   },
   reportScrobble(pluginId: string, report: unknown) {
     of(pluginId).scrobbleReport = report;

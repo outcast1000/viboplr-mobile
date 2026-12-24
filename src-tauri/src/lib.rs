@@ -30,6 +30,7 @@ pub mod models;
 mod narration;
 pub mod placeholder_names;
 mod plays;
+mod plugin_answers;
 mod plugin_signing;
 mod plugin_update;
 mod plugin_worker;
@@ -236,6 +237,9 @@ pub fn run() {
             plays::plays_outbox_take,
             plays::plays_outbox_ack,
             information::info_sync_types,
+            plugin_answers::plugin_answers_get,
+            plugin_answers::plugin_answers_put,
+            plugin_answers::plugin_answers_delete,
             information::info_get_types_for_entity,
             information::info_get_values_for_entity,
             information::info_upsert_value,
