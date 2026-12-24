@@ -216,6 +216,14 @@ class PlaybackService : MediaSessionService() {
                 // one. A song that ends by itself lets it finish.
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && narrator.active) narrator.stop()
                 showTellButton()
+                // A song chooses its stream again the next time it plays; the
+                // ones that may be playing or buffering keep theirs.
+                val at = player.currentMediaItemIndex
+                MobileStreams.keepPins(
+                    (at until minOf(at + 3, player.mediaItemCount))
+                        .mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }
+                        .toSet(),
+                )
                 val station = mediaItem?.takeIf(LiveStations::isLive)
                 val another = LiveNow.begin(station?.mediaId)
                 if (station != null) {

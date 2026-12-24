@@ -7,6 +7,7 @@ import { NowPlayingLinesSettings } from "../info/NowPlayingLines";
 import { ScrobblingSection } from "../plugins/ScrobblingSection";
 import { DownloadsSettings } from "../downloads/DownloadsSettings";
 import { usePlayback } from "../player/PlayerContext";
+import { StreamQuality } from "./StreamQuality";
 
 /** Settings, opened from the avatar on Home. Accounts (Last.fm, Community)
  *  and data use join it later. About holds the version and app updates. */
@@ -21,6 +22,7 @@ export function Settings() {
         <Servers />
       </div>
       <h2 className="section-title">Listening</h2>
+      <StreamQuality />
       <ReportPlays />
       <RadioHost />
       <h2 className="section-title">Downloads</h2>

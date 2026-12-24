@@ -38,6 +38,9 @@ pub const QUEUE_MAX: usize = 5000;
 
 /// Album / cover art size asked of the server for the notification.
 const ARTWORK_PX: u32 = 512;
+/// Streaming qualities on mobile data, kbps; 0 is the original
+/// (`MobileStreams.CHOICES` in the player plugin).
+pub const MOBILE_KBPS: [u32; 4] = [0, 320, 192, 128];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -317,6 +320,8 @@ pub fn play_report(remote_id: &str, client: &ServerClient) -> PlayReport {
 /// played in place of the stream; the play is still reported to the server.
 fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<String>, local: Option<String>) -> Result<QueueItem, String> {
     let id = remote_id(track)?;
+    // A downloaded copy costs no data; a video isn't transcoded.
+    let mobile_url = (local.is_none() && track.media_type != "video").then(|| mobile_stream_url(id, client));
     let url = match (local, client) {
         (Some(file), _) => file,
         (None, ServerClient::Subsonic(c)) => c.stream_url(id),
@@ -335,7 +340,24 @@ fn queue_item(key: &str, track: &Track, client: &ServerClient, artwork: Option<S
         duration_ms: track.duration_secs.filter(|d| *d > 0.0).map(|d| (d * 1000.0) as u64),
         video: track.media_type == "video",
         live: false,
+        mobile_url,
     })
+}
+
+/// The song as an MP3 transcoded by the server, which the playback service
+/// streams on mobile data (Settings > Listening). `{kbps}` / `{bps}` stand for
+/// the bitrate, filled in by the service as the song opens, so a change of
+/// setting needs no new queue. The estimated length keeps a transcoded stream
+/// seekable. **Carries the credential.**
+pub fn mobile_stream_url(remote_id: &str, client: &ServerClient) -> String {
+    match client {
+        ServerClient::Subsonic(c) => {
+            format!("{}&maxBitRate={{kbps}}&estimateContentLength=true", c.stream_url_with_format(remote_id, Some("mp3")))
+        }
+        ServerClient::Jellyfin(c) => {
+            format!("{}&estimateContentLength=true", c.transcode_url_at(remote_id, "mp3", "mp3", "{bps}"))
+        }
+    }
 }
 
 /// A station's item: its own address, nothing to report to a server.
@@ -352,6 +374,7 @@ fn station_item(e: &Entry) -> QueueItem {
         duration_ms: None,
         video: false,
         live: true,
+        mobile_url: None,
     }
 }
 
@@ -882,6 +905,26 @@ pub async fn player_state<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::V
     crate::commands::run_blocking(move || logged("player_state", app.player().state())).await
 }
 
+/// Settings > Listening: the streaming quality on mobile data, kbps (0: the
+/// original). The playback service keeps it and reads it as each song opens.
+#[tauri::command]
+pub async fn stream_quality_get<R: Runtime>(app: AppHandle<R>) -> Result<u32, String> {
+    crate::commands::run_blocking(move || app.player().mobile_kbps())
+        .await
+        .inspect_err(|e| log::error!("stream_quality_get failed: {e}"))
+}
+
+/// Applies from the next song: the one playing keeps its stream.
+#[tauri::command]
+pub async fn stream_quality_set<R: Runtime>(app: AppHandle<R>, kbps: u32) -> Result<(), String> {
+    if !MOBILE_KBPS.contains(&kbps) {
+        return Err(format!("no streaming quality of {kbps} kbps; choose one of {MOBILE_KBPS:?}"));
+    }
+    crate::commands::run_blocking(move || app.player().set_mobile_kbps(kbps))
+        .await
+        .inspect_err(|e| log::error!("stream_quality_set({kbps}) failed: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,5 +1073,62 @@ mod tests {
         assert_eq!(r.url, "https://jf.example/UserPlayedItems/item1?userId=u1&datePlayed={startedAtIso}");
         assert_eq!(r.fallback_url.as_deref(), Some("https://jf.example/Users/u1/PlayedItems/item1?datePlayed={startedAtIso}"));
         assert!(r.headers["Authorization"].contains("Token=\"secret\""));
+    }
+
+    fn song(media_type: &str) -> Track {
+        Track {
+            id: 7,
+            path: "subsonic://1/so1".into(),
+            title: "Song".into(),
+            artist_id: None,
+            artist_name: None,
+            album_id: None,
+            album_title: None,
+            year: None,
+            track_number: None,
+            duration_secs: Some(200.0),
+            format: None,
+            file_size: None,
+            collection_id: Some(1),
+            collection_name: None,
+            liked: 0,
+            added_at: None,
+            modified_at: None,
+            album_artist_name: None,
+            media_type: media_type.into(),
+        }
+    }
+
+    fn subsonic() -> ServerClient {
+        ServerClient::Subsonic(crate::subsonic::SubsonicClient::from_stored("https://music.example/", "ann", "tok", Some("salt"), "token"))
+    }
+
+    #[test]
+    fn subsonic_streams_an_mp3_at_the_services_bitrate_on_mobile_data() {
+        let item = queue_item("k", &song("audio"), &subsonic(), None, None).unwrap();
+        assert!(item.url.starts_with("https://music.example/rest/stream.view?id=so1&"), "{}", item.url);
+        assert!(!item.url.contains("format="), "Wi-Fi plays the original: {}", item.url);
+        let mobile = item.mobile_url.expect("a song from the server has a mobile stream");
+        assert!(mobile.starts_with("https://music.example/rest/stream.view?id=so1&u=ann&t=tok&s=salt&"), "{mobile}");
+        assert!(mobile.ends_with("&format=mp3&maxBitRate={kbps}&estimateContentLength=true"), "{mobile}");
+    }
+
+    #[test]
+    fn jellyfin_streams_an_mp3_at_the_services_bitrate_on_mobile_data() {
+        let c = ServerClient::Jellyfin(crate::jellyfin::JellyfinClient::from_stored("https://jf.example", "secret", "u1"));
+        let item = queue_item("k", &song("audio"), &c, None, None).unwrap();
+        assert!(item.url.contains("/Audio/so1/stream?static=true"), "{}", item.url);
+        let mobile = item.mobile_url.expect("a song from the server has a mobile stream");
+        assert!(mobile.starts_with("https://jf.example/Audio/so1/stream.mp3?audioCodec=mp3&audioBitRate={bps}&"), "{mobile}");
+        assert!(mobile.ends_with("&estimateContentLength=true"), "{mobile}");
+    }
+
+    #[test]
+    fn a_downloaded_song_or_a_video_never_streams_a_transcode() {
+        let local = Some("file:///data/downloads/1/song.flac".to_string());
+        let item = queue_item("k", &song("audio"), &subsonic(), None, local.clone()).unwrap();
+        assert_eq!((item.url.as_str(), item.mobile_url), (local.as_deref().unwrap(), None));
+        let video = queue_item("k", &song("video"), &subsonic(), None, None).unwrap();
+        assert_eq!(video.mobile_url, None);
     }
 }

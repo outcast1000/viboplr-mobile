@@ -89,6 +89,11 @@ pub struct QueueItem {
     /// An internet radio station: never counted, seeked or skipped; the
     /// service reconnects it after a drop.
     pub live: bool,
+    /// The server's MP3 transcode, `{kbps}` / `{bps}` standing for the
+    /// bitrate: what the service streams on mobile data at the quality set
+    /// with [`Player::set_mobile_kbps`], chosen as the song opens. `None`
+    /// (downloads, videos, stations) always plays `url`. **Carries the credential.**
+    pub mobile_url: Option<String>,
 }
 
 /// The phone's network, as downloads need it (`Player::network`).
@@ -190,6 +195,20 @@ impl<R: Runtime> Player<R> {
     /// Tell about each song by itself, or not (off by default; `radioHost` in the state).
     pub fn set_radio_host(&self, enabled: bool) -> Result<(), String> {
         self.call("setRadioHost", serde_json::json!({ "enabled": enabled })).map(|_| ())
+    }
+
+    /// Streaming quality on mobile data, kbps; 0 is the original file.
+    pub fn mobile_kbps(&self) -> Result<u32, String> {
+        let v = self.call("getMobileKbps", serde_json::json!({}))?;
+        v["kbps"]
+            .as_u64()
+            .map(|k| k as u32)
+            .ok_or_else(|| "player: getMobileKbps answered without `kbps`".to_string())
+    }
+
+    /// Set it: 0 (the original), 320, 192 or 128. Applies from the next song.
+    pub fn set_mobile_kbps(&self, kbps: u32) -> Result<(), String> {
+        self.call("setMobileKbps", serde_json::json!({ "kbps": kbps })).map(|_| ())
     }
 
     /// How many play reports wait to be sent (0 while reporting is off).

@@ -922,6 +922,12 @@ impl JellyfinClient {
     /// offers the original). `stream.{container}` is the endpoint form
     /// Jellyfin names the output container by. **Carries the credential.**
     pub fn transcode_url(&self, item_id: &str, container: &str, codec: &str, bitrate: u32) -> String {
+        self.transcode_url_at(item_id, container, codec, &bitrate.to_string())
+    }
+
+    /// [`Self::transcode_url`] with the bitrate as text: a placeholder such as
+    /// `{bps}` for the playback service to fill in. **Carries the credential.**
+    pub fn transcode_url_at(&self, item_id: &str, container: &str, codec: &str, bitrate: &str) -> String {
         format!(
             "{}/Audio/{}/stream.{}?audioCodec={}&audioBitRate={}&{}",
             self.base_url,

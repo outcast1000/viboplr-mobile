@@ -2,9 +2,6 @@ package com.alex.viboplr.player
 
 import android.app.Activity
 import android.content.ComponentName
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -50,6 +47,14 @@ class QueueItem {
     var video: Boolean = false
     /** An internet radio station ([LiveStations]). */
     var live: Boolean = false
+    /** The server's MP3 transcode, with `{kbps}` / `{bps}`, played instead
+     *  on mobile data ([MobileStreams]). **Carries the credential.** */
+    var mobileUrl: String? = null
+}
+
+@InvokeArg
+class KbpsArgs {
+    var kbps: Int = MobileStreams.DEFAULT_KBPS
 }
 
 @InvokeArg
@@ -376,6 +381,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             meta.setStation(q.title)
             LiveStations.register(q.id, q.url)
         }
+        if (!q.live && !q.video) MobileStreams.register(q.id, q.url, q.mobileUrl)
         PlayInfos.register(
             q.id,
             PlayInfo(q.trackId, q.report?.let { ReportSpec(it.method, it.url, it.headers, it.fallbackUrl, it.failIfBodyContains) }),
@@ -390,6 +396,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         ArtworkUrls.retainOnly(args.items.map { it.id }.toSet())
         PlayInfos.retainOnly(args.items.map { it.id }.toSet())
         LiveStations.retainOnly(args.items.map { it.id }.toSet())
+        MobileStreams.retainOnly(args.items.map { it.id }.toSet())
         withController(invoke) { c ->
             if (items.isEmpty()) {
                 c.stop()
@@ -668,36 +675,36 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** Whether the phone is online, and on a metered network (mobile data)
      *  or not (Wi-Fi): downloads run on Wi-Fi only unless the user allows
-     *  mobile data. A network Android calls temporarily unmetered counts as
-     *  unmetered. Behind a VPN (often how a home server is reached), the VPN
-     *  itself usually reports metered, so the networks under it decide. */
+     *  mobile data ([Networks]). */
     @Command
     fun getNetwork(invoke: Invoke) {
+        val n = Networks.state(activity.applicationContext)
         val o = JSObject()
-        val cm = activity.applicationContext.getSystemService(ConnectivityManager::class.java)
-        val caps = cm?.let { m -> m.activeNetwork?.let { m.getNetworkCapabilities(it) } }
-        val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        val unmetered = when {
-            caps == null || cm == null -> false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> {
-                // The physical networks under it: Android carries the VPN
-                // over Wi-Fi whenever Wi-Fi is up, even with mobile data on.
-                @Suppress("DEPRECATION")
-                val under = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }
-                    .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
-                under.any { isUnmetered(it) }
-            }
-            else -> isUnmetered(caps)
-        }
-        o.put("connected", connected)
-        o.put("metered", connected && !unmetered)
+        o.put("connected", n.connected)
+        o.put("metered", n.metered)
         invoke.resolve(o)
     }
 
-    private fun isUnmetered(caps: NetworkCapabilities): Boolean =
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
+    /** Streaming quality on mobile data, kbps (0: the original). Read by the
+     *  service as each song opens, so a change applies from the next song. */
+    @Command
+    fun getMobileKbps(invoke: Invoke) {
+        val o = JSObject()
+        o.put("kbps", MobileStreams.kbps(activity.applicationContext))
+        invoke.resolve(o)
+    }
+
+    @Command
+    fun setMobileKbps(invoke: Invoke) {
+        val args = invoke.parseArgs(KbpsArgs::class.java)
+        try {
+            MobileStreams.setKbps(activity.applicationContext, args.kbps)
+            invoke.resolve()
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "setMobileKbps(${args.kbps}) refused", e)
+            invoke.reject(e.message)
+        }
+    }
 
     @Command
     fun getState(invoke: Invoke) {

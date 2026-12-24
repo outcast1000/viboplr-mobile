@@ -218,6 +218,8 @@ pub fn run() {
             queue::player_control,
             queue::player_state,
             queue::player_set_radio_host,
+            queue::stream_quality_get,
+            queue::stream_quality_set,
             queue::player_show_video,
             queue::player_inline_video,
             plays::plays_drain,

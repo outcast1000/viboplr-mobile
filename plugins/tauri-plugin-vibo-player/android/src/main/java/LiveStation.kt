@@ -144,17 +144,23 @@ class StationRetryPolicy : DefaultLoadErrorHandlingPolicy() {
 /**
  * Opens what the player plays. A station may redirect between http and https
  * (common for radio; never allowed for the user's own servers, whose address
- * carries the credential), and its end of data is a drop.
+ * carries the credential), and its end of data is a drop. A song from the
+ * user's server opens at the quality the network calls for ([MobileStreams]).
  */
-class StationDataSource(private val normal: DataSource, private val station: DataSource) : DataSource {
-    class Factory(context: Context) : DataSource.Factory {
+class StationDataSource(
+    private val context: Context,
+    private val normal: DataSource,
+    private val station: DataSource,
+) : DataSource {
+    class Factory(private val context: Context) : DataSource.Factory {
         private val normal = DefaultDataSource.Factory(context)
         private val station = DefaultDataSource.Factory(
             context,
             DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true),
         )
 
-        override fun createDataSource(): DataSource = StationDataSource(normal.createDataSource(), station.createDataSource())
+        override fun createDataSource(): DataSource =
+            StationDataSource(context.applicationContext, normal.createDataSource(), station.createDataSource())
     }
 
     private var open: DataSource? = null
@@ -169,7 +175,9 @@ class StationDataSource(private val normal: DataSource, private val station: Dat
         val live = LiveStations.isStation(dataSpec.uri)
         val source = if (live) station else normal
         open = source
-        val length = source.open(dataSpec)
+        val url = dataSpec.uri.toString()
+        val chosen = if (live) url else MobileStreams.resolve(context, url)
+        val length = source.open(if (chosen == url) dataSpec else dataSpec.withUri(Uri.parse(chosen)))
         // An HLS playlist is a small file that does end; so does one with a length.
         endless = live && length == C.LENGTH_UNSET.toLong() && !isPlaylist(source)
         return length
