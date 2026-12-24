@@ -27,7 +27,6 @@ const at = (tree: Tree, path: string) =>
 const api = (pluginId: string) =>
   buildMobileApi({
     pluginId,
-    playTracks: async () => {},
     permissions: [],
     snapshot: () => ({ currentTrack: null, isPlaying: false, positionSecs: 0, queue: { tracks: [], index: 0 } }),
     notify: () => {},

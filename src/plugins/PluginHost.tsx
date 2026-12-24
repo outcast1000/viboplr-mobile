@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef } from "react";
 import { onOpenUrl, getCurrent } from "@tauri-apps/plugin-deep-link";
 import { usePlayback, type HeardTitle } from "../player/PlayerContext";
 import { cleanStreamTitle, parseStreamSong } from "../utils/liveStream";
-import { playPluginTracks } from "./livePlay";
 import type { HostSnapshot } from "./api";
 import { events } from "./events";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,6 +13,7 @@ import { keepPluginsUpdated } from "./selfUpdate";
 import { navigateToEntity } from "./navigate";
 import { preloadNowPlayingLines } from "../info/NowPlayingLines";
 import { preloadContinue } from "../home/continue";
+import { startLiveRadio } from "../liveRadio/LiveRadio";
 
 let pluginsRunning: () => void = () => {};
 const running = new Promise<void>((resolve) => {
@@ -28,7 +28,8 @@ function queueTrack(e: { title: string; artist: string | null; album: string | n
 }
 
 /** The newest stream title the plugins were given (wall-clock ms). Kept, since
- *  the service's list outlives the webview. */
+ *  the service's list outlives the webview. (The key's name is from when Live
+ *  Radio was a plugin; it stays so nothing is handed over twice.) */
 const HEARD_KEY = "vibo.liveRadio.heardUntil";
 
 /** `playback.onStreamTitle`: what stations said since the last time, oldest
@@ -80,11 +81,10 @@ export function PluginHost() {
   };
   const notify = useRef(p.showNotice);
   notify.current = p.showNotice;
-  const playback = useRef(p);
-  playback.current = p;
 
   useEffect(() => {
     let stopUpdates: (() => void) | null = null;
+    let stopRadio: (() => void) | null = null;
     // What the plugins answered last run, read while they start (#12).
     void preloadNowPlayingLines();
     void preloadContinue();
@@ -92,11 +92,12 @@ export function PluginHost() {
       snapshot: () => snap.current,
       notify: (text, kind, action) => notify.current({ kind, text, action }),
       navigate: navigateToEntity,
-      playTracks: (tracks, start) => playPluginTracks(playback.current, tracks, start),
     })
       .then(() => {
         pluginsRunning();
         stopUpdates = keepPluginsUpdated((text, kind) => notify.current({ kind, text }));
+        // The sync providers run now: live radio's favorites can reach them.
+        stopRadio = startLiveRadio((n) => notify.current(n));
         return deliverPlays().catch((e) => {
           console.error("handing plays to the plugins failed", e);
           notify.current({ kind: "error", text: `Couldn't send plays to the plugins: ${String(e)}` });
@@ -106,7 +107,10 @@ export function PluginHost() {
         console.error("starting the plugins failed", e);
         notify.current({ kind: "error", text: `Plugins couldn't start: ${String(e)}` });
       });
-    return () => stopUpdates?.();
+    return () => {
+      stopUpdates?.();
+      stopRadio?.();
+    };
   }, []);
 
   // A plugin's sign-in comes back as a viboplr:// link (network.onDeepLink).
@@ -186,11 +190,11 @@ export function PluginHost() {
       catchUpStreamTitles();
     }
   }, [state?.heard, state?.live, state?.streamTitle]);
-  // And when Live Radio comes (back) up: what was named meanwhile.
+  // And when the plugins (re)start: what was named meanwhile.
   useEffect(() => {
     let wasUp = false;
     return onPluginsChanged((all) => {
-      const up = all.some((x) => x.id === "live-radio" && x.status.state === "active");
+      const up = all.some((x) => x.status.state === "active");
       if (up && !wasUp) catchUpStreamTitles();
       wasUp = up;
     });

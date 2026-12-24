@@ -16,7 +16,8 @@ import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
-import { PluginViewPage } from "./plugins/PluginViewPage";
+import { RadioPage } from "./liveRadio/RadioPage";
+import { StationPage } from "./liveRadio/StationPage";
 import { BackIcon } from "./ui/icons";
 import { PageFrame } from "./ui/PageFrame";
 import { UpdateProvider } from "./update/UpdateContext";
@@ -145,8 +146,10 @@ function PageView({ page }: { page: Page }) {
       return <Settings section={page.section} />;
     case "pluginSettings":
       return <PluginSettingsPage pluginId={page.pluginId} />;
-    case "pluginView":
-      return <PluginViewPage pluginId={page.pluginId} viewId={page.viewId} title={page.title} />;
+    case "radio":
+      return <RadioPage tab={page.tab} genre={page.genre} similarTo={page.similarTo} />;
+    case "station":
+      return <StationPage station={page.station} played={page.played} />;
     case "nowPlaying":
       return <NowPlaying onOpenQueue={() => nav.push({ kind: "queue" })} onClose={nav.back} />;
     case "queue":

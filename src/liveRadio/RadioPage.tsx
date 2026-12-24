@@ -1,0 +1,822 @@
+// Live radio's own page: Home (the station playing, favorites, recently
+// played, stations for you, popular ones), On air (what the stations the
+// radio service watches play now, and what played a song this week),
+// Discover (the directory by name, genre or country) and the songs heard.
+// Mobile's native take on the Live Radio plugin's screen (v0.7.0).
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useNav } from "../nav";
+import { usePlayback } from "../player/PlayerContext";
+import { longPress, showMenu } from "../ui/menu";
+import { usePageActive } from "../ui/PageFrame";
+import { SkeletonRows, SkeletonText } from "../ui/Skeleton";
+import {
+  AIR_SORTS,
+  airGenres,
+  airStation,
+  capitalized,
+  filterAir,
+  filterWords,
+  formatWhen,
+  GENRES,
+  ORDERS,
+  radio,
+  sameStation,
+  songQueryOk,
+  stationUrls,
+  type AirEntry,
+  type AirSort,
+  type Country,
+  type HeardSong,
+  type OnAirSong,
+  type RadioTab,
+  type Station,
+  type Suggestions,
+} from "./api";
+import { countryChanged, onCountryChange, onHeard, radioChanged, TabVisible, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
+import { StationRows } from "./StationRows";
+
+const TABS: { id: RadioTab; label: string }[] = [
+  { id: "home", label: "Home" },
+  { id: "onair", label: "On air" },
+  { id: "discover", label: "Discover" },
+  { id: "heard", label: "Heard" },
+];
+
+export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTab; genre?: string; similarTo?: Station }) {
+  const [tab, setTab] = useState<RadioTab>(initialTab ?? "home");
+  // Discover opens on a genre or "More like this" from elsewhere, or from Home's "More".
+  const [discoverFrom, setDiscoverFrom] = useState<{ genre?: string; similarTo?: Station; n: number }>({ genre, similarTo, n: 0 });
+  // On air opens filtered from Discover's "Find stations playing …".
+  const [airFrom, setAirFrom] = useState<{ query?: string; n: number }>({ n: 0 });
+  const [shown, setShown] = useState<Set<RadioTab>>(() => new Set([initialTab ?? "home"]));
+  const open = (t: RadioTab) => {
+    setTab(t);
+    setShown((s) => (s.has(t) ? s : new Set([...s, t])));
+  };
+  return (
+    <section>
+      <div className="page-head">
+        <h1>Live radio</h1>
+      </div>
+      <div className="segmented" role="tablist">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "seg on" : "seg"} onClick={() => open(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {/* Each tab keeps its place once opened. */}
+      <div hidden={tab !== "home"}>
+        <TabVisible.Provider value={tab === "home"}>
+          {shown.has("home") && (
+            <HomeTab
+              onGenre={(g) => {
+                setDiscoverFrom((d) => ({ genre: g, n: d.n + 1 }));
+                open("discover");
+              }}
+              onDiscover={() => open("discover")}
+            />
+          )}
+        </TabVisible.Provider>
+      </div>
+      <div hidden={tab !== "onair"}>
+        <TabVisible.Provider value={tab === "onair"}>
+          {shown.has("onair") && <OnAirTab key={airFrom.n} query={airFrom.query} visible={tab === "onair"} />}
+        </TabVisible.Provider>
+      </div>
+      <div hidden={tab !== "discover"}>
+        <TabVisible.Provider value={tab === "discover"}>
+          {shown.has("discover") && (
+            <DiscoverTab
+              key={discoverFrom.n}
+              genre={discoverFrom.genre}
+              similarTo={discoverFrom.similarTo}
+              onSongs={(q) => {
+                setAirFrom((a) => ({ query: q, n: a.n + 1 }));
+                open("onair");
+              }}
+            />
+          )}
+        </TabVisible.Provider>
+      </div>
+      <div hidden={tab !== "heard"}>
+        <TabVisible.Provider value={tab === "heard"}>{shown.has("heard") && <HeardTab />}</TabVisible.Provider>
+      </div>
+    </section>
+  );
+}
+
+// ---- Home -------------------------------------------------------------------
+
+function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDiscover: () => void }) {
+  const { mine, error } = useMine();
+  const queued = usePlayingStation();
+  // The queue knows only its name, address and logo: the user's copy has
+  // its directory id and tags, which starring and playing it keep.
+  const playing = useMemo(
+    () => (queued && [...(mine?.favorites ?? []), ...(mine?.recents ?? [])].find((s) => sameStation(s, queued))) || queued,
+    [queued, mine],
+  );
+  const [adding, setAdding] = useState(false);
+  const [suggest, setSuggest] = useState<{ s: Suggestions | null; error: string | null; loading: boolean }>({ s: null, error: null, loading: true });
+
+  const loadSuggestions = useCallback((force: boolean) => {
+    setSuggest((x) => ({ ...x, error: null, loading: true }));
+    radio
+      .suggestions(force)
+      .then((s) => setSuggest({ s, error: null, loading: false }))
+      .catch((e) => {
+        console.error("loading suggested stations failed", e);
+        setSuggest((x) => ({ ...x, error: String(e), loading: false }));
+      });
+  }, []);
+  useEffect(() => {
+    loadSuggestions(false);
+    // The core forgot its suggestions for the old country.
+    return onCountryChange(() => loadSuggestions(false));
+  }, [loadSuggestions]);
+
+  // Suggestions leave out the user's own stations, and a station only once.
+  const { forYou, popular } = useMemo(() => {
+    const shown: Station[] = [...(mine?.favorites ?? []), ...(mine?.recents ?? [])];
+    const fresh = (list: Station[], max: number) => {
+      const picked: Station[] = [];
+      for (const s of list) {
+        if (picked.length < max && !shown.some((x) => sameStation(x, s))) {
+          picked.push(s);
+          shown.push(s);
+        }
+      }
+      return picked;
+    };
+    const forYou = (suggest.s?.groups ?? []).map((g) => ({ ...g, stations: fresh(g.stations, 5) })).filter((g) => g.stations.length > 0);
+    return { forYou, popular: fresh(suggest.s?.popular ?? [], 8) };
+  }, [mine, suggest.s]);
+
+  const all = useMemo(
+    () => [playing, ...(mine?.favorites ?? []), ...(mine?.recents ?? []), ...forYou.flatMap((g) => g.stations), ...popular],
+    [playing, mine, forYou, popular],
+  );
+  const onAir = useOnAir(all);
+  const favorites = mine?.favorites ?? null;
+
+  return (
+    <>
+      {playing && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">Now playing</h2>
+          </div>
+          <StationRows stations={[playing]} favorites={favorites} onAir={onAir} playing={playing} />
+        </>
+      )}
+      <div className="section-head">
+        <h2 className="section-title">Favorites</h2>
+        <button className="link" onClick={() => setAdding(true)}>
+          Add a station…
+        </button>
+      </div>
+      {error && <p className="error pad">Your stations couldn't be read: {error}</p>}
+      {!mine && !error && <SkeletonRows count={3} />}
+      {mine && mine.favorites.length === 0 && (
+        <div className="pad">
+          <p className="hint">Star a station to keep it here and on Home.</p>
+          <button onClick={onDiscover}>Discover stations</button>
+        </div>
+      )}
+      {mine && mine.favorites.length > 0 && <StationRows stations={mine.favorites} favorites={favorites} onAir={onAir} playing={playing} />}
+      {mine && mine.recents.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">Recently played</h2>
+          </div>
+          <StationRows stations={mine.recents} favorites={favorites} onAir={onAir} playing={playing} />
+        </>
+      )}
+      {forYou.length > 0 && (
+        <div className="section-head">
+          <h2 className="section-title">For you</h2>
+        </div>
+      )}
+      {forYou.map((g) => (
+        <div key={g.tag}>
+          <div className="section-head sub">
+            <span>
+              <span className="item-title">{g.label}</span>
+              <span className="hint"> · {g.why}</span>
+            </span>
+            <button className="link" onClick={() => onGenre(g.tag)}>
+              More
+            </button>
+          </div>
+          <StationRows stations={g.stations} favorites={favorites} onAir={onAir} playing={playing} />
+        </div>
+      ))}
+      {popular.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">{suggest.s?.popularLabel || "Popular today"}</h2>
+          </div>
+          <StationRows stations={popular} favorites={favorites} onAir={onAir} playing={playing} />
+        </>
+      )}
+      {suggest.loading && forYou.length === 0 && popular.length === 0 && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">For you</h2>
+          </div>
+          <SkeletonRows count={5} />
+        </>
+      )}
+      {suggest.error && forYou.length === 0 && popular.length === 0 && (
+        <p className="error pad">
+          {suggest.error}{" "}
+          <button className="link" onClick={() => loadSuggestions(true)}>
+            Try again
+          </button>
+        </p>
+      )}
+      {adding && <AddStation onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+/** "Add a station": a stream address or a .pls / .m3u file, and a name.
+ *  Closed only by its own buttons (CLAUDE.md, modals). */
+function AddStation({ onClose }: { onClose: () => void }) {
+  const [url, setUrl] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { showNotice } = usePlayback();
+  async function add() {
+    if (!/^https?:\/\/[^\s/]+/i.test(url.trim())) {
+      setError("Enter the station's stream address, starting with http:// or https://");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await radio.add(url.trim(), name.trim() || null);
+      radioChanged();
+      showNotice({ kind: "info", text: `${s.name} is in your favorites.` });
+      onClose();
+    } catch (e) {
+      console.error(`adding the station at ${url} failed`, e);
+      setError(String(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="modal-overlay">
+      <form
+        className="modal"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <h2>Add a station</h2>
+        <p className="hint">A stream address, or a .pls / .m3u playlist file. Stations the directory lists get their name and logo from it.</p>
+        <label>
+          Stream address
+          <input type="url" inputMode="url" autoCapitalize="none" autoCorrect="off" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} />
+        </label>
+        <label>
+          Name (optional)
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" disabled={busy}>
+            {busy ? "Adding…" : "Add to favorites"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// ---- On air -----------------------------------------------------------------
+
+/** On air rows a page at a time; a minute between loads (the service caches
+ *  `/json/onair` that long); this week's plays asked once typing pauses. */
+const AIR_PAGE = 100;
+const AIR_EVERY_MS = 60 * 1000;
+const AIR_PLAYS_DELAY_MS = 600;
+const noOnAir = (): OnAirSong | null => null;
+
+interface Air {
+  rows: AirEntry[];
+  at: number;
+  loading: boolean;
+  error: string | null;
+}
+
+interface Plays {
+  query: string;
+  stations: Station[];
+  loading: boolean;
+  error: string | null;
+}
+
+/** What the stations the radio service watches play now, filtered as the
+ *  user types; for a song or an artist, also the stations that played it
+ *  this week. Kept current every minute while it is on screen. */
+function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boolean }) {
+  const fail = useFail();
+  const active = usePageActive();
+  const { mine } = useMine();
+  const playing = usePlayingStation();
+  const [air, setAir] = useState<Air>({ rows: [], at: 0, loading: true, error: null });
+  const [query, setQuery] = useState(startQuery ?? "");
+  const [genre, setGenre] = useState("");
+  const [sort, setSort] = useState<AirSort>("recent");
+  const [shown, setShown] = useState(AIR_PAGE);
+  const [plays, setPlays] = useState<Plays>({ query: "", stations: [], loading: false, error: null });
+  const [playsAttempt, setPlaysAttempt] = useState(0);
+
+  const load = useCallback((force: boolean) => {
+    setAir((a) => ({ ...a, loading: true, error: null }));
+    radio
+      .onAirList(force)
+      .then((l) => setAir({ rows: l.rows, at: l.at, loading: false, error: null }))
+      .catch((e) => {
+        console.error("loading what stations are playing failed", e);
+        setAir((a) => ({ ...a, loading: false, error: String(e) }));
+      });
+  }, []);
+  useEffect(() => {
+    if (!active || !visible) return;
+    load(false);
+    const t = setInterval(() => load(false), AIR_EVERY_MS);
+    return () => clearInterval(t);
+  }, [active, visible, load]);
+
+  // This week's plays: the first search at once (opened from Discover), later ones once typing pauses.
+  const firstPlays = useRef(true);
+  useEffect(() => {
+    const q = query.trim();
+    const delay = firstPlays.current ? 0 : AIR_PLAYS_DELAY_MS;
+    firstPlays.current = false;
+    if (!songQueryOk(q)) {
+      setPlays({ query: "", stations: [], loading: false, error: null });
+      return;
+    }
+    let live = true;
+    const t = setTimeout(
+      () => {
+        setPlays({ query: q, stations: [], loading: true, error: null });
+        radio
+          .searchSongs("plays", q)
+          .then((stations) => live && setPlays({ query: q, stations, loading: false, error: null }))
+          .catch((e) => {
+            console.error(`searching this week's plays for "${q}" failed`, e);
+            if (live) setPlays({ query: q, stations: [], loading: false, error: String(e) });
+          });
+      },
+      delay,
+    );
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [query, playsAttempt]);
+
+  const hits = useMemo(() => filterAir(air.rows, query, genre, sort), [air.rows, query, genre, sort]);
+  const genres = useMemo(() => airGenres(air.rows), [air.rows]);
+  const rows = useMemo(() => hits.slice(0, shown).map(airStation), [hits, shown]);
+  const filtered = filterWords(query).length > 0 || !!genre;
+  const q = query.trim();
+  const isSong = songQueryOk(q);
+  // Played this week, without the stations already listed as playing it now.
+  const earlier = useMemo(() => {
+    const now = new Set(hits.map((e) => e.station.uuid));
+    return plays.query === q ? plays.stations.filter((s) => !now.has(s.uuid)) : [];
+  }, [hits, plays, q]);
+  const earlierOnAir = useOnAir(earlier);
+  const favorites = mine?.favorites ?? null;
+
+  async function pick(title: string, options: { value: string; label: string }[], current: string, set: (v: string) => void) {
+    try {
+      const choice = await showMenu(title, null, options.map((o) => ({ id: `v:${o.value}`, label: o.value === current ? `✓ ${o.label}` : o.label })));
+      if (choice) set(choice.slice(2));
+    } catch (e) {
+      fail(`Opening "${title}"`, e);
+    }
+  }
+  const genreOptions = [
+    { value: "", label: "Any genre" },
+    ...(genre && !genres.some((g) => g.value === genre) ? [{ value: genre, label: capitalized(genre) }] : []),
+    ...genres,
+  ];
+  const now = Date.now();
+
+  return (
+    <>
+      <form className="pad-x" onSubmit={(e) => e.preventDefault()}>
+        <div className="field">
+          <input
+            type="search"
+            enterKeyHint="search"
+            placeholder="Filter by song, artist or station"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setShown(AIR_PAGE);
+            }}
+          />
+        </div>
+      </form>
+      <div className="chips">
+        <button
+          className={genre ? "chip on" : "chip"}
+          disabled={air.rows.length === 0}
+          onClick={() => void pick("Genre", genreOptions, genre, (v) => (setGenre(v), setShown(AIR_PAGE)))}
+        >
+          {genre ? capitalized(genre) : "Any genre"}
+        </button>
+        <button className="chip" onClick={() => void pick("Sort by", AIR_SORTS, sort, (v) => (setSort(v as AirSort), setShown(AIR_PAGE)))}>
+          {AIR_SORTS.find((o) => o.value === sort)?.label}
+        </button>
+      </div>
+      <div className="section-head sub">
+        <span className="hint">
+          {air.rows.length
+            ? `${filtered ? `${hits.length} of ${air.rows.length} stations` : `${air.rows.length} stations playing a song now`}${air.at ? ` · updated ${formatWhen(air.at, now)}` : ""}`
+            : "\u00a0"}
+        </span>
+        <button className="link" disabled={air.loading} onClick={() => load(true)}>
+          {air.loading && air.rows.length ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {rows.length > 0 && <StationRows stations={rows} favorites={favorites} onAir={noOnAir} playing={playing} />}
+      {air.error ? (
+        <p className="error pad">
+          {air.error}{" "}
+          <button className="link" onClick={() => load(true)}>
+            Try again
+          </button>
+        </p>
+      ) : air.loading && air.rows.length === 0 ? (
+        <SkeletonRows count={8} />
+      ) : hits.length === 0 && air.rows.length > 0 ? (
+        <p className="hint pad">No station is playing {filterWords(query).length ? `“${q}”` : "a song in this genre"} right now.</p>
+      ) : air.rows.length === 0 && air.at > 0 ? (
+        <p className="hint pad">No station is saying what it plays right now.</p>
+      ) : null}
+      {hits.length > shown && (
+        <div className="more">
+          <button className="secondary" onClick={() => setShown((n) => n + AIR_PAGE)}>
+            Show more ({hits.length - shown})
+          </button>
+        </div>
+      )}
+      {isSong && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">Played this week</h2>
+          </div>
+          {earlier.length > 0 && <StationRows stations={earlier} favorites={favorites} onAir={earlierOnAir} playing={playing} />}
+          {plays.error ? (
+            <p className="error pad">
+              {plays.error}{" "}
+              <button className="link" onClick={() => setPlaysAttempt((n) => n + 1)}>
+                Try again
+              </button>
+            </p>
+          ) : plays.loading || plays.query !== q ? (
+            <SkeletonRows count={3} />
+          ) : earlier.length === 0 ? (
+            <p className="hint pad">
+              {plays.stations.length ? "No other station" : "No station"} played “{q}” in the last 7 days.
+            </p>
+          ) : null}
+        </>
+      )}
+      <p className="hint pad">
+        <i>The about 500 most played stations in the Radio Browser directory, from the Viboplr Radio service. Updated every few minutes.</i>
+      </p>
+    </>
+  );
+}
+
+// ---- Discover ---------------------------------------------------------------
+
+interface Results {
+  stations: Station[];
+  more: boolean;
+  loading: boolean;
+  error: string | null;
+}
+
+const PAGE = 60;
+
+function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string; similarTo?: Station; onSongs: (query: string) => void }) {
+  const fail = useFail();
+  const { mine } = useMine();
+  const playing = usePlayingStation();
+  const [query, setQuery] = useState("");
+  const [typed, setTyped] = useState("");
+  const [genre, setGenre] = useState(startGenre ?? "");
+  const [country, setCountry] = useState<string | null>(null);
+  const [order, setOrder] = useState("clickcount");
+  const [similar, setSimilar] = useState<{ id: string; name: string; tags: string[] } | null>(
+    similarTo?.tags.length ? { id: similarTo.id, name: similarTo.name, tags: similarTo.tags.slice(0, 2) } : null,
+  );
+  const [countries, setCountries] = useState<Country[]>([]);
+  const [results, setResults] = useState<Results>({ stations: [], more: false, loading: true, error: null });
+  const seq = useRef(0);
+  // Where "Show more" goes on from, and the tags "More like this" settled on.
+  const nextOffset = useRef(0);
+  const similarNow = useRef(similar);
+  similarNow.current = similar;
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    radio
+      .settings()
+      .then((s) => setCountry((c) => c ?? s.country))
+      .catch((e) => {
+        console.error("reading the radio country failed", e);
+        setCountry((c) => c ?? "");
+      });
+    radio
+      .countries()
+      .then(setCountries)
+      .catch((e) => console.error("loading the country list failed", e));
+  }, []);
+
+  const search = useCallback(
+    async (append: boolean) => {
+      if (country === null) return;
+      const mineSeq = ++seq.current;
+      setResults((r) => ({ ...r, loading: true, error: null, ...(append ? {} : { stations: [], more: false }) }));
+      try {
+        const offset = append ? nextOffset.current : 0;
+        const like = similarNow.current;
+        const page = await radio.search(
+          { query: like ? "" : query, genre: like ? "" : genre, country, order, similarTags: like?.tags ?? [] },
+          offset,
+          like?.id ?? null,
+        );
+        if (mineSeq !== seq.current) return;
+        if (like && page.similarTags.length !== like.tags.length) setSimilar({ ...like, tags: page.similarTags });
+        nextOffset.current = offset + PAGE;
+        setResults((r) => ({
+          stations: append ? dedupe([...r.stations, ...page.stations]) : page.stations,
+          more: page.more,
+          loading: false,
+          error: null,
+        }));
+      } catch (e) {
+        console.error("searching stations failed", e);
+        if (mineSeq === seq.current) setResults((r) => ({ ...r, loading: false, error: String(e) }));
+      }
+    },
+    // The tags "More like this" settled on don't search again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [query, genre, country, order, similar?.id],
+  );
+  useEffect(() => {
+    void search(false);
+  }, [search, attempt]);
+
+  const onAir = useOnAir(results.stations);
+
+  async function pick(title: string, options: { value: string; label: string }[], current: string, set: (v: string) => void) {
+    try {
+      const choice = await showMenu(title, null, options.map((o) => ({ id: `v:${o.value}`, label: o.value === current ? `✓ ${o.label}` : o.label })));
+      if (choice) set(choice.slice(2));
+    } catch (e) {
+      fail(`Opening "${title}"`, e);
+    }
+  }
+
+  const label = (list: { value: string; label: string }[], v: string, fallback: string) => list.find((o) => o.value === v)?.label ?? fallback;
+  const genreOptions = [{ value: "", label: "Any genre" }, ...[...(genre && !GENRES.includes(genre) ? [genre] : []), ...GENRES].map((g) => ({ value: g, label: capitalized(g) }))];
+  const countryOptions = [{ value: "", label: "Any country" }, ...countries];
+  // A name search for what is really a song or an artist: offer On air.
+  const askSong = !similar && songQueryOk(query) && !results.loading;
+
+  return (
+    <>
+      <form
+        className="pad-x"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setSimilar(null);
+          setQuery(typed.trim());
+        }}
+      >
+        <div className="field">
+          <input
+            type="search"
+            enterKeyHint="search"
+            placeholder="Search stations by name"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </div>
+      </form>
+      <div className="chips">
+        <button className={genre ? "chip on" : "chip"} onClick={() => void pick("Genre", genreOptions, genre, (v) => (setSimilar(null), setGenre(v)))}>
+          {genre ? capitalized(genre) : "Any genre"}
+        </button>
+        <button
+          className={country ? "chip on" : "chip"}
+          disabled={country === null}
+          onClick={() =>
+            void pick("Country", countryOptions, country ?? "", (v) => {
+              setCountry(v);
+              radio
+                .setCountry(v)
+                .then(countryChanged)
+                .catch((e) => fail("Keeping the country", e));
+            })
+          }
+        >
+          {country ? label(countryOptions, country, country) : "Any country"}
+        </button>
+        <button className="chip" onClick={() => void pick("Sort by", ORDERS, order, setOrder)}>
+          {label(ORDERS, order, "Most played")}
+        </button>
+      </div>
+      {similar && (
+        <div className="section-head sub">
+          <span className="hint">
+            Stations like “{similar.name}”: {similar.tags.join(", ")}
+          </span>
+          <button className="link" onClick={() => setSimilar(null)}>
+            Show all stations
+          </button>
+        </div>
+      )}
+      {results.stations.length > 0 && <StationRows stations={results.stations} favorites={mine?.favorites ?? null} onAir={onAir} playing={playing} />}
+      {results.error ? (
+        <p className="error pad">
+          {results.error}{" "}
+          <button className="link" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      ) : results.loading ? (
+        <SkeletonRows count={results.stations.length ? 2 : 8} />
+      ) : results.stations.length === 0 ? (
+        <p className="hint pad">
+          {similar ? `No other stations share these tags${country ? " in this country" : ""}.` : "No station is called that. Try another name, genre or country."}
+        </p>
+      ) : (
+        results.more && (
+          <div className="more">
+            <button className="secondary" onClick={() => void search(true)}>
+              Show more
+            </button>
+          </div>
+        )
+      )}
+      {askSong && (
+        <div className="hand-off pad">
+          <span className="hint">Looking for a song or an artist?</span>
+          <button className="link" onClick={() => onSongs(query)}>
+            Find stations playing “{query}”
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function dedupe(stations: Station[]): Station[] {
+  const seen = new Set<string>();
+  return stations.filter((s) => {
+    const key = s.url.replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// ---- Songs heard ------------------------------------------------------------
+
+const HEARD_SHOWN = 200;
+
+export function HeardTab({ station }: { station?: Station }) {
+  const fail = useFail();
+  const [heard, setHeard] = useState<{ songs: HeardSong[]; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const playSong = usePlaySong();
+  const songMenu = useSongMenu();
+
+  const urls = station ? stationUrls(station).join("\n") : null;
+  const load = useCallback(() => {
+    radio
+      .heard(HEARD_SHOWN, urls == null ? null : urls.split("\n"), station?.name)
+      .then((h) => {
+        setHeard(h);
+        setError(null);
+      })
+      .catch((e) => {
+        console.error("reading the songs heard failed", e);
+        setError(String(e));
+      });
+  }, [urls, station?.name]);
+  useEffect(() => {
+    load();
+    return onHeard(load);
+  }, [load]);
+
+  async function clear() {
+    try {
+      const choice = await showMenu("Clear the list of songs you heard?", null, [{ id: "clear", label: "Clear list" }]);
+      if (choice !== "clear") return;
+      await radio.clearHeard();
+      load();
+    } catch (e) {
+      fail("Clearing the songs heard", e);
+    }
+  }
+
+  if (error) return <p className="error pad">The songs heard couldn't be read: {error}</p>;
+  if (!heard) return station ? <SkeletonRows count={4} art="none" /> : <SkeletonText lines={6} />;
+  if (heard.songs.length === 0) {
+    return <p className="hint pad">{station ? "No songs heard on this station yet." : "Songs your stations play are listed here, when the station says what it is playing."}</p>;
+  }
+  const now = Date.now();
+  return (
+    <>
+      {!station && (
+        <div className="section-head sub">
+          <span className="hint">
+            {heard.total} {heard.total === 1 ? "song" : "songs"}
+          </span>
+          <button className="link" onClick={() => void clear()}>
+            Clear list
+          </button>
+        </div>
+      )}
+      <ul className="list">
+        {heard.songs.map((h) => (
+          <li key={h.at}>
+            <button className="item" onClick={() => void playSong(h)} {...longPress(() => void songMenu(h))}>
+              <span className="item-text">
+                <span className="item-title">{h.title}</span>
+                <span className="hint">{[h.artist, station ? null : h.station, formatWhen(h.at, now)].filter(Boolean).join(" · ")}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** A song a station played is a song, not the station's recording of it: it
+ *  plays from the library, found through the core's folded match. */
+export function usePlaySong() {
+  const p = usePlayback();
+  const fail = useFail();
+  return useCallback(
+    async (h: { title: string; artist: string }) => {
+      try {
+        const hits = await invoke<{ id: number }[]>("find_tracks_by_metadata", { title: h.title, artistName: h.artist, albumName: null });
+        if (hits.length === 0) {
+          p.showNotice({ kind: "info", text: `“${h.title}” isn't in your library.` });
+          return;
+        }
+        await p.play([hits[0].id], 0);
+      } catch (e) {
+        fail(`Playing “${h.title}”`, e);
+      }
+    },
+    [p, fail],
+  );
+}
+
+/** A song's long-press sheet (songs heard, what a station played). */
+export function useSongMenu() {
+  const playSong = usePlaySong();
+  const nav = useNav();
+  const fail = useFail();
+  return useCallback(
+    async (h: { title: string; artist: string }) => {
+      try {
+        const choice = await showMenu(h.title, h.artist, [
+          { id: "play", label: "Play this song" },
+          { id: "search", label: "Search for it" },
+        ]);
+        if (choice === "play") await playSong(h);
+        else if (choice === "search") nav.push({ kind: "search", query: `${h.artist} ${h.title}` });
+      } catch (e) {
+        fail(`Opening the menu of "${h.title}"`, e);
+      }
+    },
+    [playSong, nav, fail],
+  );
+}

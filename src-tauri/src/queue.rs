@@ -60,6 +60,10 @@ pub struct Entry {
     pub live: bool,
     /// A station's logo.
     pub image_url: Option<String>,
+    /// A station's stream address (its `path`), so the app can tell which of
+    /// the user's stations it is. Never a song's: that carries the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station_url: Option<String>,
 }
 
 /// A station to play (`queue_play_stations`).
@@ -134,6 +138,7 @@ impl Queue {
             duration_secs: t.duration_secs,
             live: false,
             image_url: None,
+            station_url: None,
         }
     }
 
@@ -152,6 +157,7 @@ impl Queue {
             duration_secs: None,
             live: true,
             image_url: s.image_url.clone().filter(|u| is_http(u)),
+            station_url: Some(s.url.clone()),
         })
     }
 
@@ -572,6 +578,7 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) -> Queue {
             duration_secs: t.duration_secs,
             live: false,
             image_url: None,
+            station_url: None,
         });
     }
     if let Some(s) = state {
@@ -684,7 +691,7 @@ pub async fn queue_play<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>, star
 }
 
 /// Replace the queue with live stations and play the one at `start_index`
-/// (the Live Radio plugin's `playback.playTracks`, and its Home shelf).
+/// (live radio's screens, Home shelf and Search: `src/liveRadio/`).
 #[tauri::command]
 pub async fn queue_play_stations<R: Runtime>(app: AppHandle<R>, stations: Vec<Station>, start_index: usize) -> Result<QueueView, String> {
     crate::commands::run_blocking(move || {
@@ -912,7 +919,13 @@ pub async fn player_inline_video<R: Runtime>(app: AppHandle<R>, rect: Option<Vid
 /// starts or comes back to the foreground.
 #[tauri::command]
 pub async fn player_state<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
-    crate::commands::run_blocking(move || logged("player_state", app.player().state())).await
+    crate::commands::run_blocking(move || {
+        let state = logged("player_state", app.player().state())?;
+        // The songs the player heard while nothing passed its events on.
+        crate::live_radio::heard::catch_up(&app, &state);
+        Ok(state)
+    })
+    .await
 }
 
 /// Settings > Listening: the streaming quality on mobile data, kbps (0: the
@@ -952,6 +965,7 @@ mod tests {
                 duration_secs: None,
                 live: false,
                 image_url: None,
+                station_url: None,
             });
         }
         q.index = index;

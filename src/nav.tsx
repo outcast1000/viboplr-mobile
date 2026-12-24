@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Album, Artist, Entity, MediaType, Tag } from "./library/api";
+import type { RadioTab, Station } from "./liveRadio/api";
 
 /** Settings' areas, each a sub-page of the index (src/settings/Settings.tsx). */
 export type SettingsSection = "servers" | "playback" | "downloads" | "plugins" | "accounts" | "about";
@@ -17,8 +18,11 @@ export type Page =
   /** Settings: its index, or one area's sub-page. */
   | { kind: "settings"; section?: SettingsSection }
   | { kind: "pluginSettings"; pluginId: string }
-  /** A plugin's own screen (`contributes.sidebarItems`). */
-  | { kind: "pluginView"; pluginId: string; viewId: string; title: string }
+  /** Live radio (src/liveRadio/): its Home, On air, Discover (a genre, or
+   *  stations like one, when given) and the songs heard. */
+  | { kind: "radio"; tab?: RadioTab; genre?: string; similarTo?: Station }
+  /** One station's details and the songs it played (`played`: scrolled to them). */
+  | { kind: "station"; station: Station; played?: boolean }
   | { kind: "nowPlaying" }
   | { kind: "queue" };
 

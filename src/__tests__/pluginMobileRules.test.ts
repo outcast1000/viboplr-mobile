@@ -12,11 +12,9 @@ type Tree = Record<string, unknown>;
 const at = (tree: Tree, path: string) =>
   path.split(".").reduce<unknown>((o, k) => (o as Tree | undefined)?.[k], tree) as (...a: unknown[]) => unknown;
 
-const playTracks = vi.fn(async () => {});
 const api = (pluginId = "t") =>
   buildMobileApi({
     pluginId,
-    playTracks,
     permissions: [],
     snapshot: () => ({ currentTrack: null, isPlaying: false, positionSecs: 0, queue: { tracks: [], index: 0 } }),
     notify: () => {},
@@ -65,7 +63,6 @@ describe("mobile plugin rules", () => {
     }
     expect(implemented).toEqual(expect.arrayContaining(["saved.list", "saved.put", "saved.remove", "saved.onChanged", "saved.sync.listAll", "saved.sync.apply", "saved.sync.onLocalChange"]));
     expect(isDeniedPermission("saved:sync")).toBe(false);
-    expect(isDeniedPermission("saved:sync", "community")).toBe(false);
   });
 
   it("drops denied contributions and lists denied permissions", () => {
@@ -108,18 +105,19 @@ describe("mobile plugin rules", () => {
 });
 
 describe("the bundled plugins on mobile", () => {
-  it("Live Radio alone may play, search and have a screen of its own", async () => {
-    const m = forMobile(bundled("live-radio"));
-    expect(m.deniedPermissions).toEqual([]);
-    expect(m.deniedContributes).toEqual([]);
+  it("no plugin may play, search or have a screen of its own: not even one with Live Radio's id (#11)", async () => {
+    const liveRadio = {
+      id: "live-radio",
+      permissions: ["network:*.api.radio-browser.info", "playback:control", "playback:read"],
+      contributes: { sidebarItems: [{ id: "radio" }], searchProviders: [{ id: "stations" }], homeShelves: [{ id: "favorites" }] },
+    };
+    const m = forMobile(liveRadio);
+    expect(m.deniedPermissions).toEqual(["playback:control"]);
+    expect([...m.deniedContributes].sort()).toEqual(["searchProviders", "sidebarItems"]);
     const tree = api("live-radio");
-    await at(tree, "playback.playTracks")([{ title: "FM" }], 0);
-    expect(playTracks).toHaveBeenCalledWith([{ title: "FM" }], 0);
-    // The rest of playback:control stays denied, for it too.
-    for (const path of ["playback.insertTracks", "playback.playWithBackfill", "playback.onAutoContinue", "playback.onStreamResolve"]) {
+    for (const path of ["playback.playTracks", "search.onQuery", "playback.insertTracks", "playback.onStreamResolve"]) {
       await expect(at(tree, path)()).rejects.toMatchObject({ code: UNSUPPORTED_ON_MOBILE });
     }
-    expect(forMobile({ ...bundled("live-radio"), id: "other" }).deniedPermissions).toEqual(["playback:control"]);
   });
 
   const bundled = (id: string) =>

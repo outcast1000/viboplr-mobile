@@ -1,0 +1,504 @@
+//! What stations play, from the Viboplr Radio service
+//! (github.com/outcast1000/viboplr-radio-api): now playing for any station by
+//! its directory uuid, and a week of history for about 500 of the most played.
+//! All of it is extra: when the service can't be reached, rows just say
+//! nothing about what's on air.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{directory, now_ms, trim, SongMatch, Station};
+
+const RADIO_API: &str = "https://radio.viboplr.com";
+const TIMEOUT: Duration = Duration::from_secs(8);
+/// Uuids per `/json/now` request (the service's most).
+const BATCH: usize = 100;
+/// Most uuids asked for at once.
+const MAX: usize = 300;
+/// A station is asked again after this.
+pub const EVERY_MS: i64 = 2 * 60 * 1000;
+/// A title last confirmed longer ago isn't on air: the service's slowest
+/// scheduled check is every 10 minutes.
+pub const FRESH_MS: i64 = 20 * 60 * 1000;
+pub const SONG_SEARCH_LIMIT: u32 = 100;
+pub const SONG_SEARCH_SHOWN: usize = 40;
+
+/// A song a station plays.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnAirSong {
+    pub artist: String,
+    pub title: String,
+    pub at: Option<i64>,
+}
+
+/// Why the service gave nothing.
+#[derive(Debug)]
+pub struct Failure {
+    /// It said it is busy (429).
+    pub busy: bool,
+    pub message: String,
+}
+
+impl Failure {
+    /// What the user reads.
+    pub fn said(&self) -> String {
+        if self.busy {
+            "The radio service is busy. Try again in a minute.".into()
+        } else {
+            "Couldn't reach the radio service. Check your connection and try again.".into()
+        }
+    }
+}
+
+fn get(path: &str) -> Result<Value, Failure> {
+    let failed = |message: String| Failure { busy: false, message };
+    let res = directory::client()
+        .map_err(failed)?
+        .get(format!("{RADIO_API}{path}"))
+        .timeout(TIMEOUT)
+        .send()
+        .map_err(|e| failed(format!("couldn't reach the radio service: {e}")))?;
+    let status = res.status();
+    if !status.is_success() {
+        return Err(Failure { busy: status.as_u16() == 429, message: format!("the radio service answered {}", status.as_u16()) });
+    }
+    res.json().map_err(|e| failed(format!("the radio service's answer was unreadable: {e}")))
+}
+
+/// A song from the service as `{ artist, title, at }`, or None for a jingle,
+/// a show name, or (with `require_fresh`) a title nobody confirmed lately.
+pub fn api_song(entry: &Value, now: i64, require_fresh: bool) -> Option<OnAirSong> {
+    if entry["is_song"].as_bool() != Some(true) {
+        return None;
+    }
+    let artist = trim(entry["artist"].as_str().unwrap_or(""));
+    let title = trim(entry["title"].as_str().unwrap_or(""));
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+    let at = ["checked_at", "started_at", "since"]
+        .iter()
+        .find_map(|k| entry[*k].as_str().filter(|s| !s.trim().is_empty()))
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map(|d| d.timestamp_millis());
+    if require_fresh && at.is_none_or(|at| now - at > FRESH_MS) {
+        return None;
+    }
+    Some(OnAirSong { artist, title, at })
+}
+
+/// `/json/now`'s answer as uuid → the song on air now.
+pub fn on_air_index(rows: &Value, now: i64) -> HashMap<String, OnAirSong> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let uuid = trim(r["stationuuid"].as_str().unwrap_or(""));
+            if uuid.is_empty() {
+                return None;
+            }
+            Some((uuid, api_song(&r["now"], now, true)?))
+        })
+        .collect()
+}
+
+/// Asked and answered, per uuid: (when asked, the song then).
+static CACHE: LazyLock<Mutex<HashMap<String, (i64, Option<OnAirSong>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// What these stations play now, by uuid: the ones not asked for in
+/// `EVERY_MS` are asked (from the service's cache only), the rest come from
+/// here. Never fails: a failure leaves stations without a song, and waits
+/// `EVERY_MS` like an answer.
+pub fn now_playing(uuids: &[String]) -> HashMap<String, OnAirSong> {
+    let now = now_ms();
+    let ask: Vec<String> = {
+        let mut cache = CACHE.lock().unwrap();
+        // Stations not asked for in an hour have scrolled away.
+        cache.retain(|_, (asked, _)| now - *asked <= 60 * 60 * 1000);
+        let mut seen = std::collections::HashSet::new();
+        let ask: Vec<String> = uuids
+            .iter()
+            .filter(|u| !u.is_empty() && seen.insert(u.as_str()))
+            .filter(|u| cache.get(*u).is_none_or(|(asked, _)| now - asked >= EVERY_MS))
+            .take(MAX)
+            .cloned()
+            .collect();
+        for u in &ask {
+            let before = cache.get(u).and_then(|(_, s)| s.clone());
+            cache.insert(u.clone(), (now, before));
+        }
+        ask
+    };
+    for chunk in ask.chunks(BATCH) {
+        let list = chunk.iter().map(|u| urlencoding::encode(u).into_owned()).collect::<Vec<_>>().join(",");
+        match get(&format!("/json/now?uuids={list}")) {
+            Ok(rows) => {
+                let index = on_air_index(&rows, now_ms());
+                let mut cache = CACHE.lock().unwrap();
+                for u in chunk {
+                    cache.insert(u.clone(), (now, index.get(u).cloned()));
+                }
+            }
+            Err(e) => log::error!("live radio: couldn't ask what stations are playing: {}", e.message),
+        }
+    }
+    let cache = CACHE.lock().unwrap();
+    let now = now_ms();
+    uuids
+        .iter()
+        .filter_map(|u| {
+            let song = cache.get(u)?.1.clone()?;
+            song.at.is_some_and(|at| now - at <= FRESH_MS).then(|| (u.clone(), song))
+        })
+        .collect()
+}
+
+/// At least two letters or digits: what the service needs to search.
+pub fn song_query_ok(query: &str) -> bool {
+    query.chars().filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation()).count() >= 2
+}
+
+/// "now" (on air now) or "plays" (played this week); every word of `q` has
+/// to match the artist or the title.
+pub fn song_search_path(kind: &str, query: &str, limit: u32) -> String {
+    let kind = if kind == "plays" { "plays" } else { "now" };
+    format!("/json/search/{kind}?q={}&limit={limit}", urlencoding::encode(&trim(query)))
+}
+
+/// A station a song search found: its uuid, and what matched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub uuid: String,
+    pub matched: SongMatch,
+}
+
+/// The stations a song search found, one each, in the order to show: the
+/// ones playing it now first, then the ones that played it most recently.
+/// Either answer may be missing.
+pub fn song_matches(now_answer: Option<&Value>, plays_answer: Option<&Value>, now: i64) -> Vec<Found> {
+    let mut out: Vec<Found> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for s in now_answer.and_then(|a| a["stations"].as_array()).into_iter().flatten() {
+        let uuid = trim(s["stationuuid"].as_str().unwrap_or(""));
+        if uuid.is_empty() || index.contains_key(&uuid) {
+            continue;
+        }
+        let Some(song) = api_song(&s["now"], now, false) else { continue };
+        index.insert(uuid.clone(), out.len());
+        out.push(Found { uuid, matched: SongMatch { artist: song.artist, title: song.title, at: song.at, on_air: true, plays: 0 } });
+    }
+    for p in plays_answer.and_then(|a| a["plays"].as_array()).into_iter().flatten() {
+        let uuid = trim(p["stationuuid"].as_str().unwrap_or(""));
+        if uuid.is_empty() {
+            continue;
+        }
+        let Some(song) = api_song(p, now, false) else { continue };
+        let i = *index.entry(uuid.clone()).or_insert_with(|| {
+            // Plays come newest first: the first one seen is the latest.
+            out.push(Found { uuid, matched: SongMatch { artist: song.artist, title: song.title, at: song.at, on_air: false, plays: 0 } });
+            out.len() - 1
+        });
+        out[i].matched.plays += 1;
+    }
+    out
+}
+
+/// Stations by a song or artist they play: on air now ("now"), played this
+/// week ("plays"), or both ("both", the ones on air first), as directory
+/// stations carrying `match`.
+pub fn stations_playing(kind: &str, query: &str) -> Result<Vec<Station>, Failure> {
+    let ask = |k: &str| get(&song_search_path(k, query, SONG_SEARCH_LIMIT));
+    let (now_answer, plays_answer) = std::thread::scope(|s| {
+        let now = (kind != "plays").then(|| s.spawn(|| ask("now")));
+        let plays = (kind != "now").then(|| s.spawn(|| ask("plays")));
+        let join = |h: Option<std::thread::ScopedJoinHandle<'_, Result<Value, Failure>>>| {
+            h.map(|h| h.join().unwrap_or_else(|_| Err(Failure { busy: false, message: "the song search stopped".into() })))
+        };
+        (join(now), join(plays))
+    });
+    let asked = [now_answer.is_some(), plays_answer.is_some()].iter().filter(|a| **a).count();
+    let failed: Vec<&Failure> = [&now_answer, &plays_answer].into_iter().flatten().filter_map(|r| r.as_ref().err()).collect();
+    if !failed.is_empty() && (failed.len() == asked || kind != "both") {
+        let first = [now_answer, plays_answer].into_iter().flatten().find_map(Result::err).expect("a failure");
+        return Err(first);
+    }
+    for f in &failed {
+        log::error!("live radio: half of a song search failed: {}", f.message);
+    }
+    let ok = |r: &Option<Result<Value, Failure>>| r.as_ref().and_then(|r| r.as_ref().ok()).cloned();
+    let found: Vec<Found> = song_matches(ok(&now_answer).as_ref(), ok(&plays_answer).as_ref(), now_ms())
+        .into_iter()
+        .take(SONG_SEARCH_SHOWN)
+        .collect();
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let uuids: Vec<String> = found.iter().map(|f| f.uuid.clone()).collect();
+    let listed: HashMap<String, Station> = directory::by_uuids(&uuids)
+        .map_err(|message| Failure { busy: false, message })?
+        .into_iter()
+        .filter_map(|s| Some((s.uuid.clone()?, s)))
+        .collect();
+    Ok(found
+        .into_iter()
+        .filter_map(|f| listed.get(&f.uuid).map(|s| Station { matched: Some(f.matched), ..s.clone() }))
+        .collect())
+}
+
+// ---- On air: what the watched stations play now --------------------------
+
+/// `/json/onair` is cached at the service for a minute.
+pub const AIR_REFRESH_MS: i64 = 60 * 1000;
+
+/// A row of the On air tab: a station, the song it is on, when that song
+/// started, its rank among the most played, and all its tags by `tag_key`
+/// (the station keeps three), for the genre filter.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AirEntry {
+    pub station: Station,
+    pub song: OnAirSong,
+    pub since: Option<i64>,
+    pub rank: Option<i64>,
+    pub keys: Vec<String>,
+    /// ISO 3166-1, upper case.
+    pub country_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AirList {
+    pub rows: Vec<AirEntry>,
+    /// When it was loaded (unix ms).
+    pub at: i64,
+}
+
+/// `/json/onair`'s answer as rows, in its order (the song that started last
+/// first). Rows that can't be played or aren't a song are left out.
+pub fn air_entries(answer: &Value, now: i64) -> Vec<AirEntry> {
+    let mut seen = std::collections::HashSet::new();
+    answer["stations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let station = super::to_station(r)?;
+            let uuid = station.uuid.clone()?;
+            if seen.contains(&uuid) {
+                return None;
+            }
+            let song = api_song(&r["now"], now, true)?;
+            seen.insert(uuid);
+            let since = r["now"]["since"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+                .map(|d| d.timestamp_millis())
+                .or(song.at);
+            let keys = r["tags"].as_str().unwrap_or("").split(',').map(super::suggest::tag_key).filter(|k| !k.is_empty()).collect();
+            let code = trim(r["countrycode"].as_str().unwrap_or("")).to_uppercase();
+            Some(AirEntry {
+                station,
+                song,
+                since,
+                rank: r["top_rank"].as_i64().filter(|n| *n > 0),
+                keys,
+                country_code: (!code.is_empty()).then_some(code),
+            })
+        })
+        .collect()
+}
+
+static AIR: LazyLock<Mutex<AirList>> = LazyLock::new(|| Mutex::new(AirList::default()));
+
+/// What the watched stations play now, loaded at most every
+/// `AIR_REFRESH_MS` unless `force`. Every other list knows these songs too.
+pub fn air(force: bool) -> Result<AirList, Failure> {
+    {
+        let kept = AIR.lock().unwrap();
+        if !force && kept.at > 0 && now_ms() - kept.at < AIR_REFRESH_MS {
+            return Ok(kept.clone());
+        }
+    }
+    let answer = get("/json/onair")?;
+    let now = now_ms();
+    let mut rows = air_entries(&answer, now);
+    // The answer has only the country's code; the directory's list names it.
+    match directory::countries() {
+        Ok(list) => {
+            let names: HashMap<String, String> = list.into_iter().map(|c| (c.value.to_uppercase(), c.label)).collect();
+            for e in &mut rows {
+                if let Some(name) = e.country_code.as_ref().and_then(|c| names.get(c)) {
+                    e.station.country = Some(name.clone());
+                }
+            }
+        }
+        Err(e) => log::error!("live radio: couldn't name the countries of the stations on air: {e}"),
+    }
+    {
+        let mut cache = CACHE.lock().unwrap();
+        for e in &rows {
+            if let Some(u) = &e.station.uuid {
+                cache.insert(u.clone(), (now, Some(e.song.clone())));
+            }
+        }
+    }
+    let list = AirList { rows, at: now };
+    *AIR.lock().unwrap() = list.clone();
+    Ok(list)
+}
+
+// ---- What a station played ------------------------------------------------
+
+pub const HISTORY_PAGE: u32 = 50;
+
+/// A page of what a station played, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    /// The station's directory uuid, when it is listed there.
+    pub uuid: Option<String>,
+    /// The service follows it all the time (keeps its playlist).
+    pub followed: bool,
+    pub plays: Vec<OnAirSong>,
+    pub more: bool,
+    /// Where the next page starts (the last play's start, as the service said it).
+    pub before: Option<String>,
+    /// For a station the service doesn't follow: what it is on now.
+    pub now: Option<OnAirSong>,
+}
+
+pub fn history_path(uuid: &str, before: Option<&str>, limit: u32) -> String {
+    let mut path = format!("/json/stations/{}/history?limit={limit}", urlencoding::encode(uuid));
+    if let Some(b) = before.filter(|b| !b.is_empty()) {
+        path.push_str(&format!("&before={}", urlencoding::encode(b)));
+    }
+    path
+}
+
+/// The service's history answer as a page.
+pub fn history_page(uuid: &str, answer: &Value, limit: u32) -> History {
+    let rows = answer["plays"].as_array().cloned().unwrap_or_default();
+    History {
+        uuid: Some(uuid.to_string()),
+        followed: answer["monitored"].as_bool() != Some(false),
+        plays: rows.iter().filter_map(|p| api_song(p, 0, false)).collect(),
+        more: rows.len() == limit as usize,
+        before: rows.last().map(|p| trim(p["started_at"].as_str().unwrap_or(""))).filter(|s| !s.is_empty()),
+        now: None,
+    }
+}
+
+/// A page of what the station `uuid` played; for the first page of a station
+/// the service doesn't follow, what it is on now (the service checks its
+/// stream when nobody did lately).
+pub fn history(uuid: &str, before: Option<&str>) -> Result<History, Failure> {
+    let mut page = history_page(uuid, &get(&history_path(uuid, before, HISTORY_PAGE))?, HISTORY_PAGE);
+    if before.is_none() && !page.followed {
+        match get(&format!("/json/stations/{}/now", urlencoding::encode(uuid))) {
+            Ok(answer) => page.now = api_song(&answer["now"], now_ms(), false),
+            Err(e) => log::error!("live radio: couldn't ask what {uuid} is playing: {}", e.message),
+        }
+    }
+    Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const NOW: i64 = 1_796_119_200_000; // 2026-12-01T10:00:00Z
+
+    #[test]
+    fn a_song_is_an_artist_and_a_title_said_to_be_one() {
+        let fresh = json!({ "is_song": true, "artist": " Daft Punk ", "title": "One More Time", "checked_at": "2026-12-01T09:50:00Z" });
+        assert_eq!(api_song(&fresh, NOW, true).unwrap().at, Some(NOW - 10 * 60 * 1000));
+        let stale = json!({ "is_song": true, "artist": "A", "title": "B", "checked_at": "2026-12-01T09:00:00Z" });
+        assert!(api_song(&stale, NOW, true).is_none());
+        assert!(api_song(&stale, NOW, false).is_some());
+        assert!(api_song(&json!({ "is_song": false, "artist": "A", "title": "B" }), NOW, false).is_none());
+        assert!(api_song(&json!({ "is_song": true, "artist": "", "title": "B" }), NOW, false).is_none());
+    }
+
+    #[test]
+    fn the_now_answer_is_indexed_by_station() {
+        let rows = json!([
+            { "stationuuid": "a", "now": { "is_song": true, "artist": "A", "title": "T", "checked_at": "2026-12-01T09:59:00Z" } },
+            { "stationuuid": "b", "now": { "is_song": false } },
+            { "stationuuid": "", "now": { "is_song": true, "artist": "A", "title": "T", "checked_at": "2026-12-01T09:59:00Z" } }
+        ]);
+        let index = on_air_index(&rows, NOW);
+        assert_eq!(index.len(), 1);
+        assert_eq!(index["a"].title, "T");
+    }
+
+    #[test]
+    fn a_song_search_puts_the_stations_on_air_first_and_counts_plays() {
+        let now = json!({ "stations": [
+            { "stationuuid": "x", "now": { "is_song": true, "artist": "ABBA", "title": "Waterloo", "checked_at": "2026-12-01T09:59:00Z" } }
+        ]});
+        let plays = json!({ "plays": [
+            { "stationuuid": "y", "is_song": true, "artist": "ABBA", "title": "Waterloo", "started_at": "2026-12-01T09:00:00Z" },
+            { "stationuuid": "x", "is_song": true, "artist": "ABBA", "title": "Waterloo", "started_at": "2026-12-01T08:00:00Z" },
+            { "stationuuid": "y", "is_song": true, "artist": "ABBA", "title": "SOS", "started_at": "2026-11-30T08:00:00Z" }
+        ]});
+        let found = song_matches(Some(&now), Some(&plays), NOW);
+        let got: Vec<_> = found.iter().map(|f| (f.uuid.as_str(), f.matched.on_air, f.matched.plays, f.matched.title.as_str())).collect();
+        assert_eq!(got, [("x", true, 1, "Waterloo"), ("y", false, 2, "Waterloo")]);
+        assert!(song_matches(None, None, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_song_query_needs_two_letters() {
+        assert!(song_query_ok("ab"));
+        assert!(song_query_ok("Μά"));
+        assert!(!song_query_ok(" a - "));
+        assert_eq!(song_search_path("plays", " daft  punk ", 100), "/json/search/plays?q=daft%20punk&limit=100");
+        assert_eq!(song_search_path("bogus", "x", 5), "/json/search/now?q=x&limit=5");
+    }
+
+    #[test]
+    fn on_air_rows_are_songs_only_with_every_tag() {
+        let row = |n: u32, artist: &str, title: &str, tags: &str, song: bool| json!({
+            "stationuuid": format!("uuid-{n}"), "name": format!("Station {n}"), "url": format!("https://s.example/{n}"),
+            "countrycode": "gr", "tags": tags, "codec": "MP3", "bitrate": 128, "top_rank": n,
+            "now": { "artist": artist, "title": title, "is_song": song, "since": "2026-12-01T09:58:00Z", "checked_at": "2026-12-01T09:59:00Z" }
+        });
+        let answer = json!({ "stations": [
+            row(3, "Daft Punk", "One More Time", "electronic,house,dance,french", true),
+            row(1, "Beyoncé", "Halo", "pop,Classic-Rock", true),
+            row(4, "", "Station 4", "jazz", false),
+            row(3, "Daft Punk", "One More Time", "electronic", true)
+        ]});
+        let rows = air_entries(&answer, NOW);
+        assert_eq!(rows.iter().map(|e| e.station.id.as_str()).collect::<Vec<_>>(), ["uuid-3", "uuid-1"]);
+        assert_eq!(rows[0].keys, ["electronic", "house", "dance", "french"]);
+        assert_eq!(rows[0].station.tags.len(), 3);
+        assert_eq!(rows[1].keys, ["pop", "classic rock"]);
+        assert_eq!(rows[1].country_code.as_deref(), Some("GR"));
+        assert_eq!(rows[1].rank, Some(1));
+        assert_eq!(rows[0].since, Some(NOW - 2 * 60 * 1000));
+        assert_eq!(rows[0].song.at, Some(NOW - 60 * 1000));
+    }
+
+    #[test]
+    fn a_history_page_says_where_the_next_starts() {
+        assert_eq!(history_path("u 1", None, 50), "/json/stations/u%201/history?limit=50");
+        assert_eq!(history_path("u", Some("2026-12-01T09:00:00Z"), 2), "/json/stations/u/history?limit=2&before=2026-12-01T09%3A00%3A00Z");
+        let answer = json!({ "monitored": true, "plays": [
+            { "is_song": true, "artist": "A", "title": "One", "started_at": "2026-12-01T09:02:00Z" },
+            { "is_song": false, "artist": "", "title": "News", "started_at": "2026-12-01T09:00:00Z" }
+        ]});
+        let page = history_page("u", &answer, 2);
+        assert!(page.followed && page.more);
+        assert_eq!(page.plays.len(), 1);
+        assert_eq!(page.before.as_deref(), Some("2026-12-01T09:00:00Z"));
+        let unfollowed = history_page("u", &json!({ "monitored": false, "plays": [] }), 50);
+        assert!(!unfollowed.followed && !unfollowed.more && unfollowed.before.is_none());
+    }
+}

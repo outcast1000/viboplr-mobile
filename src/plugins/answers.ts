@@ -6,8 +6,8 @@
 //   - "np_line": a Now Playing line's text for a song (key `lineKey(…)`);
 //   - "np_lines": the lines the plugins registered last run (key "registered"),
 //     so Now Playing reserves their space before the plugins have started;
-//   - "home_shelf": a plugin's Home shelf (Live radio's, key "live-radio" or
-//     "live-radio:popular"), so Home draws it before the plugin has started (#9).
+//   - "home_shelf": a plugin's Home shelf. Unused since live radio, whose
+//     shelf it kept, moved into the core (#11), which keeps its own.
 
 import { invoke } from "@tauri-apps/api/core";
 

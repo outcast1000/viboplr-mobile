@@ -66,6 +66,7 @@ textarea,
 .pv-text,
 .update-notes,
 .update-detail,
+.station-url,
 .plugin-error-list .error {
   -webkit-user-select: text;
   user-select: text;
@@ -1469,6 +1470,62 @@ button.watch {
 }
 
 /* Live radio */
+.star {
+  color: var(--muted);
+}
+.star.on {
+  color: var(--accent);
+}
+.section-head.sub {
+  align-items: center;
+  padding: 8px 8px 4px 16px;
+}
+.actions.start {
+  justify-content: flex-start;
+}
+.actions button svg,
+.now-actions button svg {
+  vertical-align: -3px;
+}
+.station-hero {
+  text-align: center;
+}
+.station-hero h1 {
+  margin: 12px 0 4px;
+  font-size: 22px;
+}
+.station-hero p {
+  margin: 2px 0;
+}
+.station-hero .actions {
+  justify-content: center;
+  margin-top: 12px;
+}
+.station-hero-art {
+  width: 128px;
+  height: 128px;
+  border-radius: 16px;
+  margin: 8px auto 0;
+  display: block;
+}
+.station-hero-art.placeholder {
+  display: grid;
+  place-items: center;
+}
+.station-hero-art svg {
+  width: 48px;
+  height: 48px;
+}
+/* One line, whatever the song: the buttons below never move. */
+.on-air-line {
+  min-height: 1.4em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.station-url {
+  overflow-wrap: anywhere;
+}
 .station-art {
   object-fit: contain;
   background: var(--surface-2);
@@ -1706,4 +1763,17 @@ button.secondary:active:not(:disabled),
   .skel {
     animation: none;
   }
+}
+
+/* Discover's offer to look for a song on air instead. */
+.hand-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+/* Scrolled to: clear of the sticky top bar. */
+.scroll-target {
+  scroll-margin-top: calc(env(safe-area-inset-top) + 52px);
 }

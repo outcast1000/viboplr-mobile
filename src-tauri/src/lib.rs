@@ -21,6 +21,7 @@ mod history;
 mod home;
 mod information;
 mod library;
+mod live_radio;
 mod likes;
 mod main_playlist;
 pub mod media_server;
@@ -40,6 +41,7 @@ mod radio;
 pub mod scanner;
 pub mod server_detect;
 mod servers;
+mod stream_titles;
 pub mod subsonic;
 pub mod sync;
 pub mod timing;
@@ -154,6 +156,8 @@ pub fn run() {
             }
             queue::follow_player(app.handle());
             plays::follow(app.handle());
+            live_radio::heard::follow(app.handle());
+            live_radio::commands::start(app.handle(), &db);
             if let Err(e) = downloads::start(app.handle()) {
                 log::error!("downloads won't run: {e}");
             }
@@ -214,6 +218,27 @@ pub fn run() {
             queue::queue_get,
             queue::queue_play,
             queue::queue_play_stations,
+            live_radio::commands::live_radio_status,
+            live_radio::commands::live_radio_mine,
+            live_radio::commands::live_radio_refresh,
+            live_radio::commands::live_radio_set_favorite,
+            live_radio::commands::live_radio_station_at,
+            live_radio::commands::live_radio_played,
+            live_radio::commands::live_radio_add,
+            live_radio::commands::live_radio_search,
+            live_radio::commands::live_radio_search_songs,
+            live_radio::commands::live_radio_countries,
+            live_radio::commands::live_radio_settings,
+            live_radio::commands::live_radio_set_country,
+            live_radio::commands::live_radio_suggestions,
+            live_radio::commands::live_radio_shelf_kept,
+            live_radio::commands::live_radio_shelf,
+            live_radio::commands::live_radio_find,
+            live_radio::commands::live_radio_on_air,
+            live_radio::commands::live_radio_on_air_list,
+            live_radio::commands::live_radio_history,
+            live_radio::commands::live_radio_heard,
+            live_radio::commands::live_radio_heard_clear,
             queue::queue_insert,
             queue::queue_remove,
             queue::queue_move,

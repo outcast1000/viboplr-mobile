@@ -114,7 +114,7 @@ export function Home() {
       {!ready && <HomeSkeleton />}
       {ready && tracks === 0 && (
         <>
-          <LiveRadioShelf popular />
+          <LiveRadioShelf />
           <h2 className="section-title">Your own music</h2>
           <div className="empty-card">
             <p>Have a music server? Add a Subsonic or Jellyfin server to play it here. Your library syncs to this phone, so it opens fast and works offline.</p>

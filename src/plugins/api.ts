@@ -83,8 +83,6 @@ export interface ApiDeps {
   listPlugins: () => { id: string; name: string; version: string; enabled: boolean }[];
   /** Open an entity's page (`ui.navigateToEntity`); rejects when it isn't in the library. */
   navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
-  /** Play what `playback.playTracks` was given (livePlay.ts); only for a plugin mobile lets play. */
-  playTracks: (tracks: unknown, startIndex: unknown) => Promise<void>;
   /** A plugin's view (its settings panel): `ui.setViewData`. */
   setViewData: (viewId: string, data: unknown) => void;
 }
@@ -122,7 +120,22 @@ function announceLocalSavedChange(raw: RawSyncedSavedItem) {
 function announceAppliedSavedChanges(raws: RawSyncedSavedItem[]) {
   for (const { pluginId, change } of groupSavedChanges(raws.map(fromRawSavedItem))) {
     deliver("savedChanged", (id) => id === pluginId, change);
+    for (const fn of appliedListeners) fn(pluginId);
   }
+}
+
+/** The app's own owners of saved items (live radio's favorites, under the
+ *  plugin id it had): told when another device's changes were applied. */
+const appliedListeners = new Set<(owner: string) => void>();
+export function onSavedApplied(fn: (owner: string) => void): () => void {
+  appliedListeners.add(fn);
+  return () => appliedListeners.delete(fn);
+}
+
+/** Changes the core made to saved items (live radio's favorites), for the
+ *  sync providers, as a plugin's own `saved.put` would be. */
+export function announceCoreSavedChanges(raws: RawSyncedSavedItem[]) {
+  for (const raw of raws) announceLocalSavedChange(raw);
 }
 
 /** The implemented paths. Everything else comes from PERMISSION_TABLE below. */
@@ -230,15 +243,9 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     "plugins.list": () => deps.listPlugins(),
     "playback.onTrackStarted": (handler: unknown) => subscribe(pluginId, "trackStarted", handler),
     "playback.onStreamTitle": (handler: unknown) => subscribe(pluginId, "streamTitle", handler),
-    // Denied but for Live Radio (mobileRules.ts GRANTS).
-    "playback.playTracks": (tracks: unknown, startIndex?: unknown) => deps.playTracks(tracks, startIndex),
     "home.onFetchShelf": (shelfId: unknown, handler: unknown) => {
       if (typeof handler !== "function") throw new TypeError("home.onFetchShelf: the handler must be a function");
       return events.setShelfFetcher(pluginId, String(shelfId), handler as AnyFn);
-    },
-    "search.onQuery": (providerId: unknown, handler: unknown) => {
-      if (typeof handler !== "function") throw new TypeError("search.onQuery: the handler must be a function");
-      return events.setSearcher(pluginId, String(providerId), handler as AnyFn);
     },
     "playback.onTrackScrobbled": (handler: unknown) => subscribe(pluginId, "trackScrobbled", handler),
     "playback.reportScrobble": (report: unknown) => {
@@ -490,7 +497,7 @@ export function buildMobileApi(deps: ApiDeps): ApiTree {
   const tree: ApiTree = {};
   for (const path of Object.keys(PERMISSION_TABLE)) {
     // Denied first: some paths are implemented for one plugin only.
-    if (isDeniedPath(path, deps.pluginId)) setPath(tree, path, failing(path, () => unsupported(path)));
+    if (isDeniedPath(path)) setPath(tree, path, failing(path, () => unsupported(path)));
     else if (impl[path]) setPath(tree, path, impl[path]);
     else setPath(tree, path, failing(path, () => notYet(path)));
   }
@@ -506,7 +513,6 @@ export function classifyPaths(): { implemented: string[]; denied: string[]; notY
     notify: () => {},
     listPlugins: () => [],
     navigate: async () => {},
-    playTracks: async () => {},
     setViewData: () => {},
     runAction: () => {},
   });

@@ -1,0 +1,265 @@
+//! The user's stations: favorites (saved items, as the plugin kept them, so
+//! a sync plugin carries them to the user's other devices) and the recently
+//! played ones (`db/live_radio.rs`), and keeping both fresh from the directory.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use crate::db::saved_items::SyncedSavedItem;
+use crate::db::Database;
+
+use super::{directory, now_ms, Station, FAVORITES, OWNER};
+
+/// The directory caches its answers for 10 minutes: asking sooner gets the
+/// same numbers back.
+pub const REFRESH_MS: i64 = 10 * 60 * 1000;
+/// Addresses kept per station after the directory moved it.
+const MAX_FORMER_URLS: usize = 3;
+
+/// The favorites, in the order they were starred.
+pub fn favorites(db: &Database) -> Result<Vec<Station>, String> {
+    Ok(favorites_read(db)?.into_iter().map(|(s, _)| s).collect())
+}
+
+/// The favorites with each one's value as stored, from one read.
+fn favorites_read(db: &Database) -> Result<Vec<(Station, String)>, String> {
+    let items = db.saved_list(OWNER, FAVORITES)?;
+    let mut out: Vec<(Station, String)> = items
+        .into_iter()
+        .filter_map(|i| {
+            let mut s = Station::from_json(&i.value)?;
+            s.id = i.key;
+            Some((s, i.value))
+        })
+        .collect();
+    out.sort_by(|(a, _), (b, _)| a.added_at.unwrap_or(0).cmp(&b.added_at.unwrap_or(0)).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+pub fn is_favorite(favorites: &[Station], station: &Station) -> bool {
+    favorites.iter().any(|f| f.same(station))
+}
+
+/// The station with the details the user's copy has, when it is known only
+/// by its address (the queue's name, address and logo): a favorite or
+/// recent station at that address, so its directory id, tags and the name
+/// the user typed are kept.
+pub fn known(db: &Database, station: &Station) -> Result<Station, String> {
+    if station.uuid.is_some() {
+        return Ok(station.clone());
+    }
+    let mine = favorites(db)?.into_iter().chain(recents(db)?).find(|s| s.same(station));
+    Ok(match mine {
+        // A name the user just typed wins over the one kept.
+        Some(m) if station.own_name => Station { name: station.name.clone(), own_name: true, matched: station.matched.clone(), ..m },
+        Some(m) => Station { matched: station.matched.clone(), ..m },
+        None => station.clone(),
+    })
+}
+
+/// Star or unstar a station. Starring it again keeps its place. Returns the
+/// changes for the sync providers.
+pub fn set_favorite(db: &Database, station: &Station, on: bool) -> Result<Vec<SyncedSavedItem>, String> {
+    let station = &known(db, station)?;
+    let now = now_ms();
+    let gone: Vec<Station> = favorites(db)?.into_iter().filter(|f| f.same(station)).collect();
+    let added = on.then(|| Station { added_at: gone.first().and_then(|g| g.added_at).or(Some(now)), ..station.kept() });
+    let mut changes = Vec::new();
+    for g in gone.iter().filter(|g| added.as_ref().is_none_or(|a| a.id != g.id)) {
+        changes.extend(db.saved_write(OWNER, FAVORITES, &g.id, None, now)?);
+    }
+    if let Some(a) = added {
+        changes.extend(db.saved_write(OWNER, FAVORITES, &a.id, Some(&a.saved_value()), now)?);
+    }
+    Ok(changes)
+}
+
+/// The recent stations, newest first.
+pub fn recents(db: &Database) -> Result<Vec<Station>, String> {
+    Ok(db.live_radio_recents().map_err(|e| e.to_string())?.iter().filter_map(|j| Station::from_json(j)).collect())
+}
+
+/// A station just played goes first among the recent ones.
+pub fn played(db: &Database, station: &Station) -> Result<(), String> {
+    let kept = known(db, station)?.kept();
+    let json = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
+    let mut same: Vec<String> = vec![kept.id.clone()];
+    same.extend(kept.urls().into_iter().map(String::from));
+    // Rows of the same station under another id (an address it moved from).
+    for r in recents(db)? {
+        if r.same(&kept) {
+            same.push(r.id);
+        }
+    }
+    db.live_radio_recent_put(&kept.id, &kept.url, &json, &same, now_ms()).map_err(|e| e.to_string())
+}
+
+/// A station as the directory has it now, with what the user's copy keeps:
+/// the name they typed, when they starred it, and the addresses it moved
+/// from (a queue entry may still play one).
+pub fn freshened(mine: &Station, fresh: &Station) -> Station {
+    let mut f = fresh.clone();
+    if mine.own_name {
+        f.name = mine.name.clone();
+        f.own_name = true;
+    }
+    f.added_at = mine.added_at;
+    f.extra = mine.extra.clone();
+    f.former_urls = mine.urls().into_iter().filter(|u| *u != f.url).take(MAX_FORMER_URLS).map(String::from).collect();
+    f
+}
+
+static REFRESHED_AT: AtomicI64 = AtomicI64::new(0);
+
+/// What a refresh found.
+pub struct Refreshed {
+    /// Today's numbers by uuid (listeners, offline), for the rows on screen.
+    pub fresh: HashMap<String, Station>,
+    /// Changes to the favorites, for the sync providers.
+    pub changes: Vec<SyncedSavedItem>,
+}
+
+/// Favorites and recent stations as the directory has them now: logo,
+/// address, quality, today's listeners and whether the stream works. One
+/// request per 100 stations, at most once per `REFRESH_MS` unless `force`.
+/// Stations the directory no longer lists are left as they are. None when
+/// it wasn't time yet.
+pub fn refresh(db: &Database, force: bool) -> Result<Option<Refreshed>, String> {
+    let now = now_ms();
+    if !force && now - REFRESHED_AT.load(Ordering::SeqCst) < REFRESH_MS {
+        return Ok(None);
+    }
+    // Each with its value as stored, read once, so a write can check that
+    // nothing (a star, a play, a sync) changed it while the directory was asked.
+    let favs = favorites_read(db)?;
+    let recent: Vec<(Station, String)> = db
+        .live_radio_recents()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter_map(|j| Some((Station::from_json(&j)?, j)))
+        .collect();
+    let mut uuids: Vec<String> = Vec::new();
+    for (s, _) in favs.iter().chain(recent.iter()) {
+        if let Some(u) = &s.uuid {
+            if !uuids.contains(u) {
+                uuids.push(u.clone());
+            }
+        }
+    }
+    if uuids.is_empty() {
+        return Ok(Some(Refreshed { fresh: HashMap::new(), changes: Vec::new() }));
+    }
+    REFRESHED_AT.store(now, Ordering::SeqCst);
+    let fresh: HashMap<String, Station> = match directory::by_uuids(&uuids) {
+        Ok(list) => list.into_iter().filter_map(|s| Some((s.uuid.clone()?, s))).collect(),
+        Err(e) => {
+            REFRESHED_AT.store(0, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    let mut changes = Vec::new();
+    for (mine, before) in &favs {
+        let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
+        let next = freshened(mine, f);
+        let value = next.saved_value();
+        if value != mine.saved_value() {
+            changes.extend(db.live_radio_favorite_refresh(&mine.id, before, &value, now_ms())?);
+        }
+    }
+    for (mine, before) in &recent {
+        let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
+        let next = freshened(mine, f).kept();
+        if next != mine.kept() {
+            let json = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+            db.live_radio_recent_update(&mine.id, before, &next.url, &json).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(Some(Refreshed { fresh, changes }))
+}
+
+/// A small value of live radio's own.
+pub fn setting(db: &Database, key: &str) -> Result<Option<String>, String> {
+    db.live_radio_setting(key).map_err(|e| e.to_string())
+}
+
+pub fn set_setting(db: &Database, key: &str, value: &str) -> Result<(), String> {
+    db.live_radio_set_setting(key, value).map_err(|e| e.to_string())
+}
+
+/// Discover's country (ISO code), also "Popular in …"; empty for any.
+pub const COUNTRY: &str = "country";
+/// The Home shelf's last suggestions, so it has an answer at once.
+pub const SHELF_PICKS: &str = "suggested";
+
+pub fn stations_setting(db: &Database, key: &str) -> Vec<Station> {
+    match setting(db, key) {
+        Ok(Some(json)) => serde_json::from_str::<Vec<serde_json::Value>>(&json)
+            .map(|v| v.iter().filter_map(|s| Station::from_json(&s.to_string())).collect())
+            .unwrap_or_else(|e| {
+                log::error!("live radio: the kept {key} are unreadable: {e}");
+                Vec::new()
+            }),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            log::error!("live radio: reading the kept {key} failed: {e}");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn station(id: &str, url: &str) -> Station {
+        Station { id: id.into(), uuid: Some(id.into()), name: id.to_uppercase(), url: url.into(), ..Station::default() }
+    }
+
+    #[test]
+    fn favorites_keep_their_order_and_a_second_star_keeps_the_place() {
+        let db = Database::new_in_memory().unwrap();
+        let a = station("a", "https://a");
+        let b = station("b", "https://b");
+        assert_eq!(set_favorite(&db, &a, true).unwrap().len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        set_favorite(&db, &b, true).unwrap();
+        // `a` again, fresh from the directory: same place.
+        set_favorite(&db, &Station { listeners_today: Some(9), ..a.clone() }, true).unwrap();
+        let names: Vec<_> = favorites(&db).unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["A", "B"]);
+        // Unstarred by its address under another id.
+        let changes = set_favorite(&db, &Station::at("https://a", None, None), false).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].value, None);
+        assert_eq!(favorites(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_refreshed_station_keeps_the_users_name_and_old_address() {
+        let mine = Station { own_name: true, name: "Mine".into(), added_at: Some(7), ..station("u", "https://old") };
+        let fresh = Station { listeners_today: Some(3), ..station("u", "https://new") };
+        let next = freshened(&mine, &fresh);
+        assert_eq!((next.name.as_str(), next.own_name, next.added_at), ("Mine", true, Some(7)));
+        assert_eq!(next.former_urls, ["https://old"]);
+        assert_eq!(next.url, "https://new");
+    }
+
+    #[test]
+    fn a_station_played_again_replaces_its_old_row() {
+        let db = Database::new_in_memory().unwrap();
+        played(&db, &station("a", "https://a")).unwrap();
+        played(&db, &station("b", "https://b")).unwrap();
+        // Played again from the queue, known by its address only: it moves
+        // first and keeps the directory's details.
+        played(&db, &Station::at("https://a", Some("A by address"), None)).unwrap();
+        let got: Vec<_> = recents(&db).unwrap().into_iter().map(|s| (s.name, s.uuid)).collect();
+        assert_eq!(got, [("A".to_string(), Some("a".to_string())), ("B".to_string(), Some("b".to_string()))]);
+        // Starred that way too: the favorite is the directory's station.
+        set_favorite(&db, &Station::at("https://b", Some("B by address"), None), true).unwrap();
+        assert_eq!(favorites(&db).unwrap()[0].uuid.as_deref(), Some("b"));
+        // Added again with a typed name: the name is kept, as the user's own.
+        set_favorite(&db, &Station { own_name: true, ..Station::at("https://b", Some("My B"), None) }, true).unwrap();
+        let b = &favorites(&db).unwrap()[0];
+        assert_eq!((b.name.as_str(), b.own_name, b.uuid.as_deref()), ("My B", true, Some("b")));
+    }
+}
