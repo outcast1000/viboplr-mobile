@@ -1,6 +1,10 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.viboplr_mobile" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- Vibo is always dark. The window and the launch splash are the app's
+         background (the bg colour in styles.css), so nothing flashes white before the
+         webview's first frame (#9). -->
+    <style name="Theme.viboplr_mobile" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/vibo_bg</item>
+        <item name="android:colorBackground">@color/vibo_bg</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/vibo_bg</item>
     </style>
 </resources>

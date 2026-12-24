@@ -24,6 +24,7 @@ Guidance for Claude Code in this repository.
 - **Error logging:** every `catch` logs with `console.error` (or `log::error!` in Rust), with context. No empty catches.
 - **Feedback:** anything that hits the network, writes to disk or takes over 500 ms shows feedback; failures are visible to the user.
 - **Modals** never close on an outside tap; the user dismisses them explicitly.
+- **Nothing on screen moves when content arrives** (#9): what loads gets a placeholder of its final size (`src/ui/Skeleton.tsx`, never a "Loading…" line), buttons that wait on data are drawn disabled in place, and late content never lands above what the user sees (Home draws its shelves together, from the plugins' kept answers). Text selection is off app-wide except real text (lyrics, information, inputs).
 - **Scrobble rule:** a track counts once played for half its length or 4 minutes, whichever comes first, and only if it is 30 s or longer (desktop `shouldScrobble`, `src/utils.ts`).
 - **Track matching by metadata** goes through the backend's folded match (`find_track_by_metadata` semantics), never a JS string comparison.
 - **Likes** belong to the song (folded title + artist), stored in the local likes store, as on the desktop.

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { listServers, removeServer, resyncServer, type ServerSummary, type SyncProgress } from "./api";
 import { AddServer } from "./AddServer";
 import { EditServer } from "./EditServer";
+import { SkeletonText } from "../ui/Skeleton";
 
 function lastSynced(s: ServerSummary): string {
   if (!s.last_synced_at) return "Not synced yet";
@@ -125,7 +126,7 @@ export function Servers() {
   return (
     <section className="servers">
       {loadError && <p className="error">{loadError}</p>}
-      {servers === null && !loadError && <p className="hint">Loading…</p>}
+      {servers === null && !loadError && <SkeletonText lines={4} />}
       {servers?.length === 0 && <p className="hint">No servers yet. Add one to start listening.</p>}
       <ul>
         {servers?.map((s) => {

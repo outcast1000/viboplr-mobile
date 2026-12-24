@@ -3,6 +3,7 @@
 // screen. It needs no server, so it is what a new user can play at once.
 
 import { useEffect, useState } from "react";
+import { getAnswers, putAnswer } from "../plugins/answers";
 import { useNav, type Page } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { StationArt } from "../player/StationArt";
@@ -12,6 +13,7 @@ import { toStation } from "../plugins/livePlay";
 import type { Station } from "../queue/api";
 import { RadioIcon } from "../ui/icons";
 import { ShelfHead } from "../ui/ShelfHead";
+import { SkeletonShelf } from "../ui/Skeleton";
 import { usePageReturns } from "../ui/PageFrame";
 
 const PLUGIN = "live-radio";
@@ -53,12 +55,33 @@ function usePlayStation() {
 
 type Load = { rows: StationRow[]; favorites: boolean; error: string | null } | null;
 
+/** Where the shelf's last answer is kept (`home_shelf` answers). */
+const keptKey = (popular: boolean) => (popular ? `${PLUGIN}:popular` : PLUGIN);
+
+/** The shelf as last drawn, per `popular`, read back from the core at app
+ *  start: Home draws it on its first frame, before the plugin has started,
+ *  and the plugin's answer replaces it in place (#9). */
+const keptShelves = new Map<string, Load>();
+let keptRead: Promise<void> | null = null;
+
+/** Read the kept shelves; Home waits for this before drawing (a local read). */
+export function preloadLiveRadioShelf(): Promise<void> {
+  keptRead ??= getAnswers<{ rows: StationRow[]; favorites: boolean }>("home_shelf", [keptKey(false), keptKey(true)])
+    .then((answers) => {
+      for (const a of answers) {
+        if (a.value && Array.isArray(a.value.rows)) keptShelves.set(a.key, { rows: a.value.rows, favorites: a.value.favorites === true, error: null });
+      }
+    })
+    .catch((e) => console.error("reading the kept live radio shelf failed", e));
+  return keptRead;
+}
+
 /** The user's stations; with `popular` (no server yet) and none of their own,
  *  the directory's most played, so there is something to play right away. */
 export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   const nav = useNav();
   const play = usePlayStation();
-  const [load, setLoad] = useState<Load>(null);
+  const [load, setLoad] = useState<Load>(() => keptShelves.get(keptKey(popular)) ?? null);
   const [attempt, setAttempt] = useState(0);
   // Back from the plugin's screen the favorites may have changed.
   const returns = usePageReturns();
@@ -66,7 +89,8 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
   useEffect(() => {
     let live = true;
     // Stations already on screen stay until the new answer.
-    setLoad((l) => (l?.error ? null : l));
+    // A retry takes the error away; stations already on screen stay.
+    setLoad((l) => (l?.error ? (l.rows.length > 0 ? { ...l, error: null } : null) : l));
     (async () => {
       await pluginsStarted();
       const mine = stationRows(await events.fetchShelf(PLUGIN, "favorites", SHELF_SIZE));
@@ -77,7 +101,15 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
         console.error("loading the live radio shelf failed", e);
         return { rows: [], favorites: false, error: e instanceof Error ? e.message : String(e) };
       })
-      .then((r) => live && setLoad((l) => (r.error && l && !l.error ? l : r)));
+      .then((r) => {
+        if (!r.error) {
+          keptShelves.set(keptKey(popular), r);
+          putAnswer("home_shelf", keptKey(popular), { rows: r.rows, favorites: r.favorites });
+        }
+        // A failure keeps the stations on screen (kept or fresh) and says so
+        // under the heading, with Try again: they may not play now.
+        if (live) setLoad((l) => (r.error && l && l.rows.length > 0 ? { ...l, error: r.error } : r));
+      });
     return () => {
       live = false;
     };
@@ -111,7 +143,7 @@ export function LiveRadioShelf({ popular = false }: { popular?: boolean }) {
           </button>
         }
       />
-      {!load && <p className="hint pad">Loading stations…</p>}
+      {!load && <SkeletonShelf />}
       {load?.error && (
         <p className="error pad">
           {load.error}.{" "}
@@ -141,16 +173,26 @@ export function StationResults({ query }: { query: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setRows([]);
-    setError(null);
-    if (query.length < 2) return;
+    // The stations shown stay until the new answer replaces them, so the
+    // block doesn't blink out and back on each keystroke (#9).
+    if (query.length < 2) {
+      setRows([]);
+      setError(null);
+      return;
+    }
     const t = setTimeout(() => {
       pluginsStarted()
         .then(() => events.search(PLUGIN, "stations", query, SEARCH_RESULTS))
-        .then((a) => live && setRows(stationRows(a).slice(0, SEARCH_RESULTS)))
+        .then((a) => {
+          if (!live) return;
+          setRows(stationRows(a).slice(0, SEARCH_RESULTS));
+          setError(null);
+        })
         .catch((e) => {
           console.error(`searching stations for "${query}" failed`, e);
-          if (live) setError(e instanceof Error ? e.message : String(e));
+          if (!live) return;
+          setRows([]);
+          setError(e instanceof Error ? e.message : String(e));
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {

@@ -74,3 +74,15 @@ describe("the plugin's lists", () => {
     expect(() => stationRows({ status: "error", message: "down" })).toThrow("down");
   });
 });
+
+describe("Live radio shelf kept for Home's first frame (#9)", () => {
+  it("reads the kept favorites and popular shelves once", async () => {
+    const { preloadLiveRadioShelf } = await import("../liveRadio/LiveRadio");
+    invoke.mockReset();
+    invoke.mockResolvedValueOnce([{ key: "live-radio", value: { rows: [], favorites: true }, fetchedAt: 1 }]);
+    await preloadLiveRadioShelf();
+    await preloadLiveRadioShelf();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("plugin_answers_get", { kind: "home_shelf", keys: ["live-radio", "live-radio:popular"] });
+  });
+});

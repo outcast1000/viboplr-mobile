@@ -3,7 +3,7 @@ import { searchKind, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
 import { ContinueCard } from "./ContinueCard";
 import { keptContinue, preloadContinue } from "./continue";
-import { LiveRadioShelf } from "../liveRadio/LiveRadio";
+import { LiveRadioShelf, preloadLiveRadioShelf } from "../liveRadio/LiveRadio";
 import { LibraryItems } from "./LibraryItems";
 import { useNav } from "../nav";
 import { usePageReturns } from "../ui/PageFrame";
@@ -13,6 +13,7 @@ import { pickRadioSeeds, useRadio } from "../radio/radio";
 import { coerceSeedCooldown, rememberShownSeeds } from "../radio/radioSeedCooldown";
 import { HeartIcon, HistoryIcon, PersonIcon, SearchIcon } from "../ui/icons";
 import { ShelfHead } from "../ui/ShelfHead";
+import { SkeletonShelf } from "../ui/Skeleton";
 import {
   decades,
   FORGOTTEN_MIX_COUNT,
@@ -42,7 +43,12 @@ const LIBRARY_ID = "home-library";
  *  for you, Your lists, Discover by decade, Forgotten favorites; then
  *  Recently added), and last Your library (browse, Liked songs, History,
  *  Downloads). With no server: Live radio, then the offer to add one. A shelf
- *  with nothing to show is left out; one that fails says so on its own shelf. */
+ *  with nothing to show is left out; one that fails says so on its own shelf.
+ *
+ *  Nothing moves as Home fills in (#9): it draws once the plugins' kept
+ *  answers and the library's totals are in, and each library shelf still
+ *  loading holds its place with placeholders of its size; the plugins'
+ *  fresh answers change shelves already drawn in place. */
 export function Home() {
   const nav = useNav();
   // Home stays mounted under the pages pushed over it. Back on screen it reads
@@ -59,13 +65,18 @@ export function Home() {
   const lists = useLoad(() => yourLists(YOUR_LISTS_SIZE), "your lists", [returns], true);
   const mixes = useLoad(homeMixes, "home mixes", [picks], true);
   const forgotten = useLoad(() => forgottenMixes(FORGOTTEN_MIX_COUNT, MIX_SIZE), "forgotten favorites", [picks], true);
+  const seeds = useRadioSeeds(picks);
   const tracks = totals.data?.[0].total ?? null;
-  // The Continue card sits at the top: Home draws the shelves once it knows
-  // whether there is a kept session, so the card never pushes them down.
-  const [continueRead, setContinueRead] = useState(() => keptContinue() !== undefined);
+  // The Continue card sits at the top and Live radio under it: Home draws the
+  // shelves once it has their kept answers, so neither pushes the rest down.
+  const [keptRead, setKeptRead] = useState(false);
   useEffect(() => {
-    if (!continueRead) void preloadContinue().then(() => setContinueRead(true));
-  }, [continueRead]);
+    void Promise.all([keptContinue() !== undefined || preloadContinue(), preloadLiveRadioShelf()]).then(() => setKeptRead(true));
+  }, []);
+  // Once drawn, Home stays drawn: a later reload changes the shelves in place.
+  const drawn = useRef(false);
+  const ready = drawn.current || homeReady(keptRead, totals);
+  drawn.current = ready;
   const picked = useRef<{ at: number; tracks: number } | null>(null);
   useEffect(() => {
     if (tracks == null) return;
@@ -90,7 +101,7 @@ export function Home() {
           <PersonIcon />
         </button>
       </div>
-      {tracks != null && tracks > 0 && (
+      {ready && tracks != null && tracks > 0 && (
         <button
           className="hint field-note pad-x library-jump"
           onClick={() => document.getElementById(LIBRARY_ID)?.scrollIntoView({ behavior: "smooth", block: "start" })}
@@ -100,8 +111,8 @@ export function Home() {
         </button>
       )}
       {totals.error && <p className="error pad">{totals.error}</p>}
-      {!totals.data && !totals.error && <p className="hint pad">Loading…</p>}
-      {tracks === 0 && (
+      {!ready && <HomeSkeleton />}
+      {ready && tracks === 0 && (
         <>
           <LiveRadioShelf popular />
           <h2 className="section-title">Your own music</h2>
@@ -111,11 +122,11 @@ export function Home() {
           </div>
         </>
       )}
-      {tracks != null && tracks > 0 && continueRead && (
+      {ready && tracks != null && tracks > 0 && (
         <>
           <ContinueCard initial={keptContinue() ?? null} />
           <LiveRadioShelf />
-          <RadioShelf picks={picks} />
+          <RadioShelf seeds={seeds.data} error={seeds.error} />
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
           <ListsShelf lists={lists.data} error={lists.error} />
           <MixShelf
@@ -130,7 +141,8 @@ export function Home() {
             mixes={forgotten.data?.map((m, i) => ({ id: i, name: forgottenMixName(m.tag), kind: "forgotten", tracks: m.tracks })) ?? null}
             error={forgotten.error}
           />
-          {(newest.error || albums.length > 0) && <ShelfHead title="Recently added" subtitle="Albums new to your library" />}
+          {(newest.error || !newest.data || albums.length > 0) && <ShelfHead title="Recently added" subtitle="Albums new to your library" />}
+          {!newest.data && !newest.error && <SkeletonShelf />}
           {newest.error && <p className="error pad">Couldn't load recently added albums: {newest.error}</p>}
           {albums.length > 0 && <AlbumShelf albums={albums} />}
           <ShelfHead id={LIBRARY_ID} title="Your library" subtitle="Browse everything, and what you liked, played and downloaded" />
@@ -139,6 +151,14 @@ export function Home() {
       )}
     </section>
   );
+}
+
+/** Whether Home can draw: the kept plugin answers are read (the Continue
+ *  card and Live radio, at the top) and the totals are in (or failed). A
+ *  library shelf still loading draws its own placeholders, so the slowest
+ *  query never holds back the rest. Pure — tested. */
+export function homeReady(keptRead: boolean, totals: { data: unknown; error: string | null }): boolean {
+  return keptRead && (totals.data != null || totals.error != null);
 }
 
 const LISTS_SUB = "Lists from your plays and likes";
@@ -154,7 +174,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
       </>
     );
   }
-  if (!lists) return null;
+  if (!lists) return <ShelfPlaceholder title="Your lists" subtitle={LISTS_SUB} />;
   // The desktop's cards (useHome.ts YOUR_LISTS), named as there; the subtitle
   // is the track count, as on the desktop.
   const tiles: { key: string; title: string; tracks: Track[]; icon: ReactNode; color: string }[] = [
@@ -196,13 +216,46 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
   );
 }
 
-/** Stations from songs you'll like (`pick_radio_seeds`); a seed shown on the
- *  last refreshes is cooled down so the row changes (desktop rule). */
-function RadioShelf({ picks }: { picks: number }) {
-  const startRadio = useRadio();
+const RADIO_TITLE = "Stations from your library";
+const RADIO_SUB = "Endless radio spun from songs you’ll like";
+
+/** A shelf still loading: its heading and tiles' worth of placeholders, so
+ *  it lands in place (#9). */
+function ShelfPlaceholder({ title, subtitle, round = false }: { title: string; subtitle?: string; round?: boolean }) {
+  return (
+    <>
+      <ShelfHead title={title} subtitle={subtitle} />
+      <SkeletonShelf round={round} />
+    </>
+  );
+}
+
+/** Home before its shelves are in: the totals line and two shelves' worth of
+ *  placeholders, so the first shelves land where the placeholders were. */
+function HomeSkeleton() {
+  return (
+    <>
+      <div className="library-jump-skel" aria-hidden="true">
+        <span className="skel skel-line" />
+      </div>
+      {[0, 1].map((i) => (
+        <div key={i} aria-hidden="true">
+          <div className="section-head">
+            <span className="section-title skel skel-line" style={{ width: "40%", height: 18 }} />
+          </div>
+          <SkeletonShelf />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Seeds for Stations from your library (`pick_radio_seeds`), picked again
+ *  when `picks` changes; a seed shown on the last refreshes is cooled down so
+ *  the row changes (desktop rule). What's shown stays until the new pick. */
+function useRadioSeeds(picks: number): { data: Track[] | null; error: string | null } {
   const [seeds, setSeeds] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -231,11 +284,18 @@ function RadioShelf({ picks }: { picks: number }) {
       live = false;
     };
   }, [picks]);
+  return { data: seeds, error };
+}
 
-  if (!error && (!seeds || seeds.length === 0)) return null;
+/** Stations from songs you'll like, from `useRadioSeeds`. */
+function RadioShelf({ seeds, error }: { seeds: Track[] | null; error: string | null }) {
+  const startRadio = useRadio();
+  const [starting, setStarting] = useState<number | null>(null);
+  if (!error && !seeds) return <ShelfPlaceholder title={RADIO_TITLE} subtitle={RADIO_SUB} round />;
+  if (!error && seeds!.length === 0) return null;
   return (
     <>
-      <ShelfHead title="Stations from your library" subtitle="Endless radio spun from songs you’ll like" />
+      <ShelfHead title={RADIO_TITLE} subtitle={RADIO_SUB} />
       {error && <p className="error pad">Couldn't pick radio stations: {error}</p>}
       <div className="shelf">
         {(seeds ?? []).map((t) => (
@@ -270,6 +330,7 @@ function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?:
     );
   }
   const shown = (mixes ?? []).filter((m) => m.tracks.length > 0);
+  if (!mixes) return <ShelfPlaceholder title={title} subtitle={subtitle} />;
   if (shown.length === 0) return null;
   return (
     <>

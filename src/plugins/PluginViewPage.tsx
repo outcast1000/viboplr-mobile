@@ -4,6 +4,7 @@ import type { PluginViewData } from "../types/plugin";
 import { events } from "./events";
 import { onPluginsChanged, onPluginView, type LoadedPlugin } from "./host";
 import { PluginView } from "./view/PluginView";
+import { SkeletonText } from "../ui/Skeleton";
 
 /** A plugin's own screen (manifest `contributes.sidebarItems`; only Live Radio
  *  has one on mobile): the view it draws with `ui.setViewData`. */
@@ -24,7 +25,7 @@ export function PluginViewPage({ pluginId, viewId, title }: { pluginId: string; 
             {title} isn't running{plugin.status.state === "failed" ? `: ${plugin.status.error}` : ""}.
           </p>
         ) : !plugin || !view ? (
-          <p className="hint">Loading…</p>
+          <SkeletonText lines={6} />
         ) : (
           <PluginView
             node={view}

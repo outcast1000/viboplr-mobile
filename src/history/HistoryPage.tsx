@@ -5,6 +5,7 @@ import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
 import { useMenus } from "../library/menus";
 import { longPress } from "../ui/menu";
+import { SkeletonRows } from "../ui/Skeleton";
 import {
   historyArtistsPage,
   historyRecentPage,
@@ -105,7 +106,7 @@ export function HistoryPage() {
       </div>
 
       {error && <p className="error pad">{error}</p>}
-      {busy && rows.length === 0 && !error && <p className="hint pad">Loading…</p>}
+      {busy && rows.length === 0 && !error && <SkeletonRows art={tab === "artists" ? "round" : "square"} />}
       {!busy && !error && total === 0 && (
         <p className="hint pad">
           {range === "all-time"

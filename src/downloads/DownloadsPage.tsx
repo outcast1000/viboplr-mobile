@@ -4,6 +4,7 @@ import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
 import { MoreIcon, PlayIcon } from "../ui/icons";
 import { longPress, showMenu } from "../ui/menu";
+import { SkeletonRows } from "../ui/Skeleton";
 import {
   addDownloads,
   clearDownloads,
@@ -155,14 +156,20 @@ export function DownloadsPage() {
     <section>
       <div className="page-head">
         <h1>Downloads</h1>
-        {playableIds.length > 0 && (
-          <button className="play-round" aria-label="Play downloads" onClick={() => void playback.play(playableIds, 0).catch((e) => fail("Playing the downloads", e))}>
+        {/* Held in place (disabled) until the list is in, so the heading doesn't grow. */}
+        {(!data || playableIds.length > 0) && (
+          <button className="play-round" aria-label="Play downloads" disabled={!data} onClick={() => void playback.play(playableIds, 0).catch((e) => fail("Playing the downloads", e))}>
             <PlayIcon size={22} />
           </button>
         )}
       </div>
       {error && <p className="error pad">{error}</p>}
-      {!data && !error && <p className="hint pad">Loading…</p>}
+      {!data && !error && (
+        <>
+          <p className="hint pad">{"\u00a0"}</p>
+          <SkeletonRows />
+        </>
+      )}
       {data && status && (
         <>
           <p className={status.warn ? "hint warn pad" : "hint pad"}>{status.text}</p>

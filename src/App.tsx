@@ -97,11 +97,11 @@ function Shell() {
         )}
         {!fullPlayer && <UpdateBanner />}
         <main className="app">
-          <PageFrame active={!top}>
+          <PageFrame active={!top} enter="none">
             <Home />
           </PageFrame>
           {stack.map((e) => (
-            <PageFrame key={e.id} active={e === topEntry}>
+            <PageFrame key={e.id} active={e === topEntry} enter={e.page.kind === "nowPlaying" ? "up" : "push"}>
               <PageView page={e.page} />
             </PageFrame>
           ))}

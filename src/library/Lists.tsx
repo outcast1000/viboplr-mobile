@@ -13,6 +13,7 @@ import {
   useDownloadStates,
 } from "../downloads/api";
 import { longPress } from "../ui/menu";
+import { SkeletonRows } from "../ui/Skeleton";
 import { useMenus, type MenuTrack } from "./menus";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
 import type { InfoEntity } from "../types/informationTypes";
@@ -71,9 +72,22 @@ export function useLoad<T>(load: () => Promise<T>, what: string, deps: unknown[]
   return { data, error };
 }
 
-export function Status({ error, loading, empty }: { error: string | null; loading: boolean; empty: string | false }) {
+/** A list's error, empty or loading state. Loading draws placeholder rows
+ *  like the ones coming (`rows`: with square or round art, or numbered
+ *  without), so the list takes their place instead of growing (#9). */
+export function Status({
+  error,
+  loading,
+  empty,
+  rows = "square",
+}: {
+  error: string | null;
+  loading: boolean;
+  empty: string | false;
+  rows?: "square" | "round" | "none";
+}) {
   if (error) return <p className="error pad">{error}</p>;
-  if (loading) return <p className="hint pad">Loading…</p>;
+  if (loading) return <SkeletonRows art={rows} />;
   if (empty) return <p className="hint pad">{empty}</p>;
   return null;
 }
@@ -322,6 +336,7 @@ export function KindList({
       <Status
         error={error}
         loading={busy && pages.length === 0}
+        rows={entity === "artists" ? "round" : entity === "tags" ? "none" : "square"}
         empty={pages.length > 0 && total === 0 && (query ? `No ${what} match “${query}”.` : `No ${what} yet.`)}
       />
       {entity === "tracks" && <TrackRows tracks={tracks} onPlay={onPlayTrack} />}
@@ -383,30 +398,34 @@ export function AlbumView({ album }: { album: Album }) {
         <Art trackId={album.id} subject="album" px={512} className="hero-art" />
         <h1 className="hero-title">{album.title}</h1>
         <p className="hint">{[album.artist_name, album.year, `${album.track_count} tracks`].filter(Boolean).join(" · ")}</p>
-        <TitleLine entity={albumEntity(album)} />
-        {data && data.length > 0 && (
+        <div className="hero-title-line">
+          <TitleLine entity={albumEntity(album)} />
+        </div>
+        {/* Drawn at once, waiting for the tracks, so the list doesn't drop when they come. */}
+        {(!data || data.length > 0) && (
           <div className="hero-actions">
-            <button className="secondary" onClick={() => void playback.addToQueue(data.map((t) => t.id))}>
+            <button className="secondary" disabled={!data} onClick={() => data && void playback.addToQueue(data.map((t) => t.id))}>
               Add to queue
             </button>
-            <button className="secondary" onClick={() => void playback.playNext(data.map((t) => t.id))}>
+            <button className="secondary" disabled={!data} onClick={() => data && void playback.playNext(data.map((t) => t.id))}>
               Play next
             </button>
             <button
               className={offline === "done" ? "icon secondary on" : "icon secondary"}
               aria-label={offline === "done" ? "Remove download" : offline === "active" ? "Cancel download" : "Download album"}
               aria-pressed={offline === "done"}
+              disabled={!data}
               onClick={() => void toggleDownload()}
             >
               <DownloadIcon size={20} />
             </button>
-            <button className="play-round" aria-label="Play album" onClick={() => void play(data, 0)}>
+            <button className="play-round" aria-label="Play album" disabled={!data} onClick={() => data && void play(data, 0)}>
               <PlayIcon size={22} />
             </button>
           </div>
         )}
       </div>
-      <Status error={error} loading={!data && !error} empty={data?.length === 0 && "This album has no tracks."} />
+      <Status error={error} loading={!data && !error} rows="none" empty={data?.length === 0 && "This album has no tracks."} />
       {data && <TrackRows tracks={data} numbered />}
       <InfoTabs entity={albumEntity(album)} />
     </section>
@@ -422,7 +441,9 @@ export function ArtistView({ artist }: { artist: Artist }) {
         <Art trackId={artist.id} subject="artist" px={512} className="hero-art round" />
         <h1 className="hero-title">{artist.name}</h1>
         <p className="hint">{artistDetail(artist)}</p>
-        <TitleLine entity={artistEntity(artist)} />
+        <div className="hero-title-line">
+          <TitleLine entity={artistEntity(artist)} />
+        </div>
         <div className="hero-actions">
           <button className="icon secondary" aria-label={`More for ${artist.name}`} onClick={() => void menus.artist(artist)}>
             <MoreIcon size={20} />
@@ -444,8 +465,9 @@ export function TagView({ tag }: { tag: Tag }) {
     <section>
       <div className="page-head">
         <h1>{tag.name}</h1>
-        {data && data.length > 0 && (
-          <button className="play-round" aria-label={`Play ${tag.name}`} onClick={() => void play(data, 0)}>
+        {/* Held in place (disabled) until the tracks are in, so the heading doesn't grow. */}
+        {(!data || data.length > 0) && (
+          <button className="play-round" aria-label={`Play ${tag.name}`} disabled={!data} onClick={() => data && void play(data, 0)}>
             <PlayIcon size={22} />
           </button>
         )}

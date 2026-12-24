@@ -5,11 +5,13 @@
 //   - "continuity": the Continue card's session (key "session");
 //   - "np_line": a Now Playing line's text for a song (key `lineKey(…)`);
 //   - "np_lines": the lines the plugins registered last run (key "registered"),
-//     so Now Playing reserves their space before the plugins have started.
+//     so Now Playing reserves their space before the plugins have started;
+//   - "home_shelf": a plugin's Home shelf (Live radio's, key "live-radio" or
+//     "live-radio:popular"), so Home draws it before the plugin has started (#9).
 
 import { invoke } from "@tauri-apps/api/core";
 
-export type AnswerKind = "continuity" | "np_line" | "np_lines";
+export type AnswerKind = "continuity" | "np_line" | "np_lines" | "home_shelf";
 
 export interface KeptAnswer<T = unknown> {
   key: string;

@@ -13,6 +13,7 @@ import type { PluginViewData, TrackRowItem } from "../../types/plugin";
 import { StationArt } from "../../player/StationArt";
 import { longPress, showMenu } from "../../ui/menu";
 import { sanitizeHTML } from "./htmlSanitize";
+import { SkeletonText } from "../../ui/Skeleton";
 
 export type OnViewAction = (actionId: string, data?: unknown) => void;
 
@@ -68,7 +69,7 @@ function ViewNode({ node, onAction }: { node: PluginViewData; onAction: OnViewAc
     case "spacer":
       return <div className="pv-spacer" />;
     case "loading":
-      return <p className="hint">{node.message ?? "Loading…"}</p>;
+      return node.message ? <p className="hint">{node.message}</p> : <SkeletonText lines={3} />;
     case "section":
       return (
         <div className="pv-section">

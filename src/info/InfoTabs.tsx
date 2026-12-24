@@ -14,6 +14,7 @@ import { recordPluginError } from "../plugins/pluginErrors";
 import type { DisplayKind, InfoEntity, InfoSection, LyricsData, TitleLineData } from "../types/informationTypes";
 import type { PluginViewData } from "../types/plugin";
 import { formatCompactCount } from "../utils/formatCount";
+import { SkeletonText } from "../ui/Skeleton";
 import { currentSyncedLineIndex, parseLrc } from "../utils/lyrics";
 
 /** Drawn under the title, not as a tab. */
@@ -101,7 +102,12 @@ function SectionBody({ section, entity, livePositionSecs }: { section: InfoSecti
   const st = section.state;
   if (st.kind === "loading") {
     const asking = st.progress?.filter((p) => p.status === "fetching").map((p) => p.provider) ?? [];
-    return <p className="hint">{asking.length ? `Asking ${asking.join(", ")}…` : "Loading…"}</p>;
+    return (
+      <>
+        {asking.length > 0 && <p className="hint">Asking {asking.join(", ")}…</p>}
+        <SkeletonText lines={4} />
+      </>
+    );
   }
   if (st.kind !== "loaded") return null;
   switch (section.displayKind) {

@@ -5,6 +5,7 @@ import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
 import { MoreIcon, PlayIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
+import { SkeletonRows } from "../ui/Skeleton";
 import { likedTracks, useLikesChanged, type LikedTrack } from "./api";
 
 /** Liked songs, newest like first. A like belongs to the song, so one whose
@@ -43,14 +44,20 @@ export function LikedPage() {
     <section>
       <div className="page-head">
         <h1>Liked songs</h1>
-        {playable.length > 0 && (
-          <button className="play-round" aria-label="Play liked songs" onClick={() => void play(null)}>
+        {/* Held in place (disabled) until the list is in, so the heading doesn't grow. */}
+        {(!rows || playable.length > 0) && (
+          <button className="play-round" aria-label="Play liked songs" disabled={!rows} onClick={() => void play(null)}>
             <PlayIcon size={22} />
           </button>
         )}
       </div>
       {error && <p className="error pad">{error}</p>}
-      {!rows && !error && <p className="hint pad">Loading…</p>}
+      {!rows && !error && (
+        <>
+          <p className="hint pad">{"\u00a0"}</p>
+          <SkeletonRows />
+        </>
+      )}
       {rows && rows.length === 0 && (
         <p className="hint pad">No liked songs yet. Tap the heart on Now Playing, or long-press a track and choose Add to Liked songs.</p>
       )}

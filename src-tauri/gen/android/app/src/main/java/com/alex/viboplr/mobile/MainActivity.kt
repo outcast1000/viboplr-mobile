@@ -2,6 +2,8 @@ package com.alex.viboplr.mobile
 
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 
@@ -23,5 +25,18 @@ class MainActivity : TauriActivity() {
     } catch (ex: Exception) {
       android.util.Log.e("ViboSync", "scheduling the background sync failed", ex)
     }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    // Text follows the system font size, as a native app's does. A change to
+    // it recreates the activity (fontScale isn't in the manifest's
+    // configChanges), so this runs again with the new scale.
+    webView.settings.textZoom = (resources.configuration.fontScale * 100).toInt()
+    // No overscroll glow or stretch at the ends of the page (#9); the page's
+    // own lists don't bounce either (styles.css overscroll-behavior).
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    // Dark until the page's first frame, never the webview's default white.
+    webView.setBackgroundColor(getColor(R.color.vibo_bg))
   }
 }

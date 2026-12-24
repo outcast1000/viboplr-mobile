@@ -4,6 +4,7 @@ import type { PluginViewData } from "../types/plugin";
 import { events } from "./events";
 import { onPluginsChanged, onPluginView, type LoadedPlugin } from "./host";
 import { PluginView } from "./view/PluginView";
+import { SkeletonText } from "../ui/Skeleton";
 
 /** A plugin's own settings screen (manifest `contributes.settingsPanel`): the
  *  view it draws with `ui.setViewData`, whose buttons reach its
@@ -26,7 +27,7 @@ export function PluginSettingsPage({ pluginId }: { pluginId: string }) {
       </div>
       <div className="pad-x">
         {!plugin ? (
-          <p className="hint">Loading…</p>
+          <SkeletonText lines={4} />
         ) : plugin.status.state !== "active" ? (
           <p className="error">This plugin isn't running, so its settings can't be shown.</p>
         ) : !view ? (
