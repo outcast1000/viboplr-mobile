@@ -68,15 +68,16 @@ fn move_all(db: &Database) -> Result<Moved, String> {
         }
     }
 
-    // The plugin's recents are newest first: played in reverse, so the
-    // newest ends up first.
-    let recents = stations(stored(db, "recents")?.as_ref());
-    if store::recents(db)?.is_empty() {
-        for s in recents.iter().rev() {
-            store::played(db, s)?;
-            moved.recents += 1;
-        }
-    }
+    // The plugin's recents, newest first, all in one go: a move cut short
+    // leaves none, and is tried whole at the next start.
+    let rows = super::dedupe(stations(stored(db, "recents")?.as_ref()))
+        .into_iter()
+        .map(|s| {
+            let k = s.kept();
+            serde_json::to_string(&k).map(|json| (k.id.clone(), k.url.clone(), json)).map_err(|e| e.to_string())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    moved.recents = db.live_radio_recents_import(&rows, now).map_err(|e| e.to_string())?;
 
     let heard: Vec<HeardSong> = stored(db, "heard")?
         .as_ref()

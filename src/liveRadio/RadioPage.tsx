@@ -24,6 +24,7 @@ import {
   radio,
   sameStation,
   songQueryOk,
+  stationUrls,
   type AirEntry,
   type AirSort,
   type Country,
@@ -101,7 +102,13 @@ export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTa
 
 function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDiscover: () => void }) {
   const { mine, error } = useMine();
-  const playing = usePlayingStation();
+  const queued = usePlayingStation();
+  // The queue knows only its name, address and logo: the user's copy has
+  // its directory id and tags, which starring and playing it keep.
+  const playing = useMemo(
+    () => (queued && [...(mine?.favorites ?? []), ...(mine?.recents ?? [])].find((s) => sameStation(s, queued))) || queued,
+    [queued, mine],
+  );
   const [adding, setAdding] = useState(false);
   const [suggest, setSuggest] = useState<{ s: Suggestions | null; error: string | null; loading: boolean }>({ s: null, error: null, loading: true });
 
@@ -690,9 +697,10 @@ export function HeardTab({ station }: { station?: Station }) {
   const playSong = usePlaySong();
   const songMenu = useSongMenu();
 
+  const urls = station ? stationUrls(station).join("\n") : null;
   const load = useCallback(() => {
     radio
-      .heard(HEARD_SHOWN, station?.url, station?.name)
+      .heard(HEARD_SHOWN, urls == null ? null : urls.split("\n"), station?.name)
       .then((h) => {
         setHeard(h);
         setError(null);
@@ -701,7 +709,7 @@ export function HeardTab({ station }: { station?: Station }) {
         console.error("reading the songs heard failed", e);
         setError(String(e));
       });
-  }, [station?.url, station?.name]);
+  }, [urls, station?.name]);
   useEffect(() => {
     load();
     return onHeard(load);

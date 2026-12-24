@@ -147,8 +147,9 @@ export const radio = {
   onAir: (uuids: string[]) => invoke<Record<string, OnAirSong>>("live_radio_on_air", { uuids }),
   onAirList: (force: boolean) => invoke<{ rows: AirEntry[]; at: number }>("live_radio_on_air_list", { force }),
   history: (station: Station, before: string | null) => invoke<History>("live_radio_history", { station, before }),
-  heard: (limit: number, stationUrl?: string | null, stationName?: string | null) =>
-    invoke<{ songs: HeardSong[]; total: number }>("live_radio_heard", { limit, stationUrl: stationUrl ?? null, stationName: stationName ?? null }),
+  /** With `stationUrls` (every address the station is known by), that station's songs. */
+  heard: (limit: number, stationUrls?: string[] | null, stationName?: string | null) =>
+    invoke<{ songs: HeardSong[]; total: number }>("live_radio_heard", { limit, stationUrls: stationUrls ?? null, stationName: stationName ?? null }),
   clearHeard: () => invoke<void>("live_radio_heard_clear"),
 };
 

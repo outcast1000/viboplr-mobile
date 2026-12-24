@@ -35,9 +35,22 @@ pub fn is_favorite(favorites: &[Station], station: &Station) -> bool {
     favorites.iter().any(|f| f.same(station))
 }
 
+/// The station with the details the user's copy has, when it is known only
+/// by its address (the queue's name, address and logo): a favorite or
+/// recent station at that address, so its directory id, tags and the name
+/// the user typed are kept.
+pub fn known(db: &Database, station: &Station) -> Result<Station, String> {
+    if station.uuid.is_some() {
+        return Ok(station.clone());
+    }
+    let mine = favorites(db)?.into_iter().chain(recents(db)?).find(|s| s.same(station));
+    Ok(mine.map(|m| Station { matched: station.matched.clone(), ..m }).unwrap_or_else(|| station.clone()))
+}
+
 /// Star or unstar a station. Starring it again keeps its place. Returns the
 /// changes for the sync providers.
 pub fn set_favorite(db: &Database, station: &Station, on: bool) -> Result<Vec<SyncedSavedItem>, String> {
+    let station = &known(db, station)?;
     let now = now_ms();
     let gone: Vec<Station> = favorites(db)?.into_iter().filter(|f| f.same(station)).collect();
     let added = on.then(|| Station { added_at: gone.first().and_then(|g| g.added_at).or(Some(now)), ..station.kept() });
@@ -58,7 +71,7 @@ pub fn recents(db: &Database) -> Result<Vec<Station>, String> {
 
 /// A station just played goes first among the recent ones.
 pub fn played(db: &Database, station: &Station) -> Result<(), String> {
-    let kept = station.kept();
+    let kept = known(db, station)?.kept();
     let json = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
     let mut same: Vec<String> = vec![kept.id.clone()];
     same.extend(kept.urls().into_iter().map(String::from));
@@ -107,6 +120,9 @@ pub fn refresh(db: &Database, force: bool) -> Result<Option<Refreshed>, String> 
         return Ok(None);
     }
     let favs = favorites(db)?;
+    // The values as stored, so a write can check nothing changed them while
+    // the directory was asked.
+    let stored: HashMap<String, String> = db.saved_list(OWNER, FAVORITES)?.into_iter().map(|i| (i.key, i.value)).collect();
     let recent = recents(db)?;
     let mut uuids: Vec<String> = Vec::new();
     for s in favs.iter().chain(recent.iter()) {
@@ -132,8 +148,9 @@ pub fn refresh(db: &Database, force: bool) -> Result<Option<Refreshed>, String> 
         let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
         let next = freshened(mine, f);
         let value = next.saved_value();
+        let Some(before) = stored.get(&mine.id) else { continue };
         if value != mine.saved_value() {
-            changes.extend(db.saved_write(OWNER, FAVORITES, &mine.id, Some(&value), now_ms())?);
+            changes.extend(db.live_radio_favorite_refresh(&mine.id, before, &value, now_ms())?);
         }
     }
     for mine in &recent {
@@ -219,8 +236,13 @@ mod tests {
         let db = Database::new_in_memory().unwrap();
         played(&db, &station("a", "https://a")).unwrap();
         played(&db, &station("b", "https://b")).unwrap();
+        // Played again from the queue, known by its address only: it moves
+        // first and keeps the directory's details.
         played(&db, &Station::at("https://a", Some("A by address"), None)).unwrap();
-        let names: Vec<_> = recents(&db).unwrap().into_iter().map(|s| s.name).collect();
-        assert_eq!(names, ["A by address", "B"]);
+        let got: Vec<_> = recents(&db).unwrap().into_iter().map(|s| (s.name, s.uuid)).collect();
+        assert_eq!(got, [("A".to_string(), Some("a".to_string())), ("B".to_string(), Some("b".to_string()))]);
+        // Starred that way too: the favorite is the directory's station.
+        set_favorite(&db, &Station::at("https://b", Some("B by address"), None), true).unwrap();
+        assert_eq!(favorites(&db).unwrap()[0].uuid.as_deref(), Some("b"));
     }
 }

@@ -132,11 +132,21 @@ export function useOnAir(stations: (Station | null | undefined)[]): (s: Station)
   useEffect(() => {
     if (!active || asked.current.length === 0) return;
     let live = true;
-    const ask = () =>
-      radio
-        .onAir(asked.current)
-        .then((s) => live && setSongs((before) => ({ ...before, ...s })))
+    const ask = () => {
+      const uuids = asked.current;
+      return radio
+        .onAir(uuids)
+        .then((s) => {
+          if (!live) return;
+          // A station asked for and left out isn't naming a song any more.
+          setSongs((before) => {
+            const next = { ...before };
+            for (const u of uuids) delete next[u];
+            return { ...next, ...s };
+          });
+        })
         .catch((e) => console.error("asking what stations play failed", e));
+    };
     void ask();
     const t = setInterval(ask, EVERY_MS);
     return () => {

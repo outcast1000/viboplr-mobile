@@ -88,6 +88,63 @@ impl Database {
         tx.commit()
     }
 
+    /// A favorite's refreshed value (`saved_items`), written only if it still
+    /// holds `expected`: a refresh read it before asking the directory, and
+    /// the user (or a sync) may have changed or removed it since. Checked and
+    /// written under the one connection, so nothing comes between. Stamped as
+    /// `saved_write` does. None when it changed meanwhile, or nothing would.
+    pub fn live_radio_favorite_refresh(&self, key: &str, expected: &str, value: &str, now_ms: i64) -> Result<Option<crate::db::saved_items::SyncedSavedItem>, String> {
+        let owner = crate::live_radio::OWNER;
+        let collection = crate::live_radio::FAVORITES;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let have: Option<(Option<String>, i64)> = conn
+            .query_row(
+                "SELECT value, changed_at FROM plugin_saved_items WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+                params![owner, collection, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((Some(before), at)) = have else { return Ok(None) };
+        if before != expected || before == value {
+            return Ok(None);
+        }
+        let changed_at = now_ms.max(at + 1);
+        conn.execute(
+            "UPDATE plugin_saved_items SET value = ?4, changed_at = ?5 WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+            params![owner, collection, key, value, changed_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Some(crate::db::saved_items::SyncedSavedItem {
+            collection: format!("{owner}/{collection}"),
+            key: key.to_string(),
+            value: Some(value.to_string()),
+            changed_at,
+        }))
+    }
+
+    /// The old plugin's recent stations (`(id, url, JSON)`, newest first),
+    /// in one transaction, and only into an empty table: a move cut short
+    /// leaves nothing behind, and one that ran already is not repeated.
+    /// Returns how many went in.
+    pub fn live_radio_recents_import(&self, rows: &[(String, String, String)], now_ms: i64) -> SqlResult<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let have: i64 = tx.query_row("SELECT COUNT(*) FROM live_radio_recents", [], |r| r.get(0))?;
+        if have > 0 {
+            return Ok(0);
+        }
+        let rows = &rows[..rows.len().min(LIVE_RADIO_MAX_RECENT as usize)];
+        for (i, (id, url, json)) in rows.iter().enumerate() {
+            tx.execute(
+                "INSERT OR IGNORE INTO live_radio_recents (id, url, station, played_at) VALUES (?1, ?2, ?3, ?4)",
+                params![id, url, json, now_ms - i as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
     /// Replace a recent station's JSON (fresh from the directory), keeping
     /// its place. Nothing happens when it isn't there any more.
     pub fn live_radio_recent_update(&self, id: &str, url: &str, station_json: &str) -> SqlResult<()> {
@@ -148,19 +205,24 @@ impl Database {
         tx.commit()
     }
 
-    /// The songs heard, newest first; with `station_url`, that station's only
-    /// (by address, or by `station_name` for rows without one).
-    pub fn live_radio_heard(&self, limit: i64, station_url: Option<&str>, station_name: Option<&str>) -> SqlResult<Vec<HeardSong>> {
+    /// The songs heard, newest first; with `station_urls`, that station's only
+    /// (by any address it is known by, or by `station_name` for rows without
+    /// one, which the old plugin kept).
+    pub fn live_radio_heard(&self, limit: i64, station_urls: Option<&[String]>, station_name: Option<&str>) -> SqlResult<Vec<HeardSong>> {
         let conn = self.conn.lock().unwrap();
         let map = |r: &rusqlite::Row| {
             Ok(HeardSong { at: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, station: r.get(3)?, station_url: r.get(4)? })
         };
         let cols = "SELECT at, title, artist, station, station_url FROM live_radio_heard";
-        if let Some(url) = station_url {
-            let mut stmt = conn.prepare_cached(&format!(
-                "{cols} WHERE station_url = ?1 OR (station_url IS NULL AND station = ?2) ORDER BY at DESC LIMIT ?3"
+        if let Some(urls) = station_urls {
+            let marks = (0..urls.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
+            let any = if urls.is_empty() { "0".to_string() } else { format!("station_url IN ({marks})") };
+            let mut stmt = conn.prepare(&format!(
+                "{cols} WHERE {any} OR (station_url IS NULL AND station = ?1) ORDER BY at DESC LIMIT ?2"
             ))?;
-            let rows = stmt.query_map(params![url, station_name.unwrap_or(""), limit], map)?;
+            let mut values: Vec<rusqlite::types::Value> = vec![station_name.unwrap_or("").to_string().into(), limit.into()];
+            values.extend(urls.iter().map(|u| u.clone().into()));
+            let rows = stmt.query_map(rusqlite::params_from_iter(values), map)?;
             return rows.collect();
         }
         let mut stmt = conn.prepare_cached(&format!("{cols} ORDER BY at DESC LIMIT ?1"))?;
@@ -253,7 +315,38 @@ mod tests {
         db.live_radio_heard_import(&[HeardSong { station_url: None, ..song(0, "Old") }]).unwrap();
         db.live_radio_heard_add(&HeardSong { station: "Other".into(), station_url: Some("https://other".into()), ..song(2, "Three") })
             .unwrap();
-        let fip: Vec<_> = db.live_radio_heard(10, Some("https://fip"), Some("FIP")).unwrap().into_iter().map(|s| s.title).collect();
-        assert_eq!(fip, ["One", "Old"]);
+        // An address the station moved from finds the songs heard there.
+        db.live_radio_heard_add(&HeardSong { station_url: Some("https://fip-old".into()), ..song(3, "Moved") }).unwrap();
+        let urls = ["https://fip".to_string(), "https://fip-old".to_string()];
+        let fip: Vec<_> = db.live_radio_heard(10, Some(&urls), Some("FIP")).unwrap().into_iter().map(|s| s.title).collect();
+        assert_eq!(fip, ["Moved", "One", "Old"]);
+    }
+
+    #[test]
+    fn recents_are_imported_whole_and_only_into_an_empty_table() {
+        let db = Database::new_in_memory().unwrap();
+        let rows: Vec<(String, String, String)> = (0..3).map(|i| (format!("s{i}"), format!("https://s{i}"), format!(r#"{{"n":{i}}}"#))).collect();
+        assert_eq!(db.live_radio_recents_import(&rows, 1000).unwrap(), 3);
+        assert_eq!(db.live_radio_recents().unwrap(), [r#"{"n":0}"#, r#"{"n":1}"#, r#"{"n":2}"#]);
+        assert_eq!(db.live_radio_recents_import(&rows, 2000).unwrap(), 0);
+        assert_eq!(db.live_radio_recents().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_refreshed_favorite_is_written_only_if_unchanged_meanwhile() {
+        use crate::live_radio::{FAVORITES, OWNER};
+        let db = Database::new_in_memory().unwrap();
+        db.saved_write(OWNER, FAVORITES, "u1", Some(r#""old""#), 10).unwrap();
+        // The user changed it while the directory was asked: the refresh loses.
+        db.saved_write(OWNER, FAVORITES, "u1", Some(r#""theirs""#), 20).unwrap();
+        assert!(db.live_radio_favorite_refresh("u1", r#""old""#, r#""fresh""#, 30).unwrap().is_none());
+        // Removed meanwhile: not brought back.
+        db.saved_write(OWNER, FAVORITES, "u1", None, 40).unwrap();
+        assert!(db.live_radio_favorite_refresh("u1", r#""theirs""#, r#""fresh""#, 50).unwrap().is_none());
+        assert!(db.saved_list(OWNER, FAVORITES).unwrap().is_empty());
+        // Unchanged: written, stamped after the last change.
+        db.saved_write(OWNER, FAVORITES, "u2", Some(r#""old""#), 60).unwrap();
+        let change = db.live_radio_favorite_refresh("u2", r#""old""#, r#""fresh""#, 5).unwrap().unwrap();
+        assert_eq!((change.value.as_deref(), change.changed_at), (Some(r#""fresh""#), 61));
     }
 }

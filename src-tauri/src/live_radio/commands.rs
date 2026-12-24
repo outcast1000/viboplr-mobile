@@ -452,12 +452,13 @@ pub struct Heard {
     pub total: i64,
 }
 
-/// Songs heard, newest first; with `station_url`, that station's.
+/// Songs heard, newest first; with `station_urls` (every address the
+/// station is known by), that station's.
 #[tauri::command]
-pub async fn live_radio_heard(state: State<'_, AppState>, limit: i64, station_url: Option<String>, station_name: Option<String>) -> Result<Heard, String> {
+pub async fn live_radio_heard(state: State<'_, AppState>, limit: i64, station_urls: Option<Vec<String>>, station_name: Option<String>) -> Result<Heard, String> {
     let db = state.db.clone();
     blocking("live_radio_heard", move || {
-        let songs = db.live_radio_heard(limit, station_url.as_deref(), station_name.as_deref()).map_err(|e| e.to_string())?;
+        let songs = db.live_radio_heard(limit, station_urls.as_deref(), station_name.as_deref()).map_err(|e| e.to_string())?;
         let total = db.live_radio_heard_count().map_err(|e| e.to_string())?;
         Ok(Heard { songs, total })
     })

@@ -5,7 +5,7 @@ import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { SkeletonRows } from "../ui/Skeleton";
 import { capitalized, describe, formatSong, formatWhen, radio, sameStation, type History, type OnAirSong, type Station } from "./api";
-import { useOnAir, usePlayingStation, usePlayStation, useSetFavorite } from "./hooks";
+import { onRadioChanges, useOnAir, usePlayingStation, usePlayStation, useSetFavorite } from "./hooks";
 import { HeardTab, usePlaySong, useSongMenu } from "./RadioPage";
 
 /** One station: what it is, what it plays now, what it played this week,
@@ -36,8 +36,11 @@ export function StationPage({ station: given, played }: { station: Station; play
         })
         .catch((e) => console.error(`reading the station "${given.name}" failed`, e));
     void read();
+    // Starred or unstarred elsewhere while this page waits under another.
+    const off = onRadioChanges(() => void read());
     return () => {
       live = false;
+      off();
     };
   }, [given]);
 
@@ -172,14 +175,15 @@ function WhatItPlayed({ station, onAir }: { station: Station; onAir: OnAirSong |
           The radio service doesn't follow this station all the time, so it keeps no list of what it played
           {song ? `; on air now: ${formatSong(song)}.` : ", and the station isn't saying what it is playing."}
         </p>
-      ) : p.plays.length === 0 ? (
-        <p className="hint pad">The station didn't name any song in the last 7 days.</p>
       ) : p.more ? (
+        // A page of jingles and show names may have no song, with more to come.
         <div className="more">
           <button className="secondary" disabled={p.loading} onClick={() => load(p.before)}>
             {p.loading ? "Loading…" : "Show more"}
           </button>
         </div>
+      ) : p.plays.length === 0 ? (
+        <p className="hint pad">The station didn't name any song in the last 7 days.</p>
       ) : (
         <p className="hint pad">
           <i>That's everything from the last 7 days.</i>
