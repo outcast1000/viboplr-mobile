@@ -9,7 +9,7 @@ import { onSavedApplied } from "../plugins/api";
 import { showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
 import { radio, sameStation, stationOfEntry, type Mine, type OnAirSong, type Station } from "./api";
-import { stationSource, track } from "../telemetry";
+import { stationSource, stationStarting } from "../telemetry";
 
 /** The owner of the favorites among saved items (the plugin id they had). */
 const OWNER = "live-radio";
@@ -93,8 +93,10 @@ export function usePlayStation() {
   const fail = useFail();
   return useCallback(
     async (s: Station) => {
+      const source = stationSource();
       if (!(await p.playStations([{ title: s.name, url: s.url, imageUrl: s.image }], 0))) return;
-      track("station_played", { source: stationSource() });
+      // Counted once the player says it plays (PlayerContext's notePlayback).
+      stationStarting(source);
       try {
         await radio.played(s);
         radioChanged();

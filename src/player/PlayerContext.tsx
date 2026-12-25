@@ -17,6 +17,7 @@ import {
 import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueEntry, QueueView } from "../queue/types";
 import { onAir, type OnAir } from "../utils/liveStream";
+import { notePlayback } from "../telemetry";
 
 /** The playback service's state (`player-event` of type "state"). */
 export interface PlayerState {
@@ -183,6 +184,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const durationMs = (live ? state?.durationMs : null) ?? (current?.durationSecs ?? 0) * 1000;
   const playingIntent = live && !!state && state.playWhenReady && state.status !== "ended";
   const loading = live && !!state && state.status === "buffering" && state.playWhenReady;
+
+  // Usage data: a station started from a screen counts once it plays.
+  const playingNow = live && state?.playing && current && state.mediaId === current.key ? (current.live ? "station" : "song") : null;
+  useEffect(() => notePlayback(playingNow), [playingNow]);
 
   const streamTitle = live && state?.mediaId === current?.key ? (state?.streamTitle ?? null) : null;
   const air = useMemo(() => (current ? onAir(current, streamTitle) : null), [current, streamTitle]);

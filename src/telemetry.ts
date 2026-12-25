@@ -139,6 +139,24 @@ export function telemetryPath(page: Page | undefined): string {
   }
 }
 
+// A station started from a screen, waiting to play (`stationStarting`).
+let pendingStation: { source: string } | null = null;
+
+/** A station was handed to the player from the screen on display. It counts
+ *  as `station_played` once the player says it plays (`notePlayback`). */
+export function stationStarting(source: string = stationSource()): void {
+  pendingStation = { source };
+}
+
+/** What the player plays now: a station, a song, or nothing. A station that
+ *  plays after `stationStarting` is reported once; a song in between drops it
+ *  (that station never played). */
+export function notePlayback(playing: "station" | "song" | null): void {
+  if (!pendingStation || playing === null) return;
+  if (playing === "station") track("station_played", { source: pendingStation.source });
+  pendingStation = null;
+}
+
 /** Where a station was started from, by the screen it was started on. */
 export function stationSource(path: string = currentScreen()): string {
   if (path === "/home") return "home";

@@ -74,6 +74,10 @@ const KEY_INSTALLED: &str = "telemetry_installed";
 
 /// Read-modify-write of the stored queue, one at a time.
 static QUEUE: Mutex<()> = Mutex::new(());
+/// Held from the sender's consent check through its POST, and taken by an
+/// opt-out after it records the switch: once turning off has returned, no
+/// request is in flight and none can start.
+static SENDING: Mutex<()> = Mutex::new(());
 /// Wakes the sender thread (set once it runs).
 static WAKE: OnceLock<mpsc::Sender<()>> = OnceLock::new();
 static WARNED: AtomicBool = AtomicBool::new(false);
@@ -369,6 +373,11 @@ fn record(db: &Database, name: Option<&str>, url: Option<&str>, props: Option<Ma
     );
     {
         let _guard = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        // Again under the lock: an opt-out that cleared the queue while this
+        // body was built must not be undone by it.
+        if !enabled(db) {
+            return Ok(());
+        }
         let mut queue = read_queue(db);
         enqueue(&mut queue, Queued { key, body });
         write_queue(db, &queue)?;
@@ -540,13 +549,22 @@ fn drain(db: &Database, client: &reqwest::blocking::Client, cache: &mut Option<S
         let Some(ua) = read_client(db).and_then(|c| user_agent(&c.user_agent, VERSION)) else {
             return true;
         };
+        let sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if !enabled(db) {
+            drop(sending);
+            clear_queue(db);
+            return true;
+        }
         let Some(next) = ({
             let _guard = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             read_queue(db).into_iter().next()
         }) else {
             return true;
         };
-        match send_one(client, &ua, cache, &next.body) {
+        let body = with_client_facts(next.body.clone(), read_client(db).as_ref());
+        let outcome = send_one(client, &ua, cache, &body);
+        drop(sending);
+        match outcome {
             Outcome::Remove(problem) => {
                 if let Some(p) = problem {
                     warn_once(&p);
@@ -564,6 +582,23 @@ fn drain(db: &Database, client: &reqwest::blocking::Client, cache: &mut Option<S
             }
         }
     }
+}
+
+/// An event built before the webview reported itself (`app_installed` on a
+/// first start, a play drained at start) gets the facts it lacks, as they are
+/// now: screen, language and the WebView's version. What it has is kept.
+fn with_client_facts(mut body: Value, client: Option<&ClientFacts>) -> Value {
+    let Some(client) = client else { return body };
+    let payload = &mut body["payload"];
+    for (key, value) in [("screen", client.screen.as_deref()), ("language", client.language.as_deref())] {
+        if let (Some(v), true) = (value, payload[key].as_str().is_none_or(str::is_empty)) {
+            payload[key] = Value::String(v.to_string());
+        }
+    }
+    if let (Some(data), Some(engine)) = (payload.get_mut("data").and_then(Value::as_object_mut), engine_version(&client.user_agent)) {
+        data.entry("engine_version").or_insert(Value::String(engine));
+    }
+    body
 }
 
 fn clear_queue(db: &Database) {
@@ -596,13 +631,19 @@ pub fn start(db: Arc<Database>) {
         };
         let mut cache: Option<String> = None;
         loop {
-            let wait = if drain(&db, &client, &mut cache) { None } else { Some(RETRY_DELAY) };
-            let woke = match wait {
-                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                Some(d) => rx.recv_timeout(d),
-            };
-            if woke == Err(RecvTimeoutError::Disconnected) {
-                return;
+            if drain(&db, &client, &mut cache) {
+                if rx.recv().is_err() {
+                    return;
+                }
+            } else {
+                // Back off the full delay: new events while offline or
+                // rate-limited wait in the queue, they don't hurry a retry.
+                let until = std::time::Instant::now() + RETRY_DELAY;
+                while let Some(left) = until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero()) {
+                    if rx.recv_timeout(left) == Err(RecvTimeoutError::Disconnected) {
+                        return;
+                    }
+                }
             }
             // Several wakes in a row are one drain.
             while rx.try_recv().is_ok() {}
@@ -658,6 +699,8 @@ pub async fn telemetry_set_enabled(state: State<'_, AppState>, enabled: bool) ->
     crate::commands::run_blocking(move || {
         db.plugin_storage_set(OWNER, KEY_ENABLED, if enabled { "1" } else { "0" })?;
         if !enabled {
+            // Waits out a POST already under way (at most SEND_TIMEOUT).
+            let _sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
             clear_queue(&db);
         }
         wake();
@@ -856,6 +899,22 @@ mod tests {
         // Flagged: a later fresh-looking start counts nothing either.
         note_install(&db, true);
         assert!(read_queue(&db).is_empty());
+    }
+
+    #[test]
+    fn an_event_built_before_the_webview_reported_gets_its_facts_at_send() {
+        let body = build_body("w-1", "s-1", &SystemFacts { version: "1".into(), ..Default::default() }, bare_event("app_installed"));
+        let client = ClientFacts { user_agent: WEBVIEW_UA.into(), screen: Some("412x915".into()), language: Some("el-GR".into()) };
+        let filled = with_client_facts(body, Some(&client));
+        let p = &filled["payload"];
+        assert_eq!(p["screen"], "412x915");
+        assert_eq!(p["language"], "el-GR");
+        assert_eq!(p["data"]["engine_version"], "131.0.6778.135");
+        // What the event already carried is kept, and a pageview gets no data.
+        let mut kept = build_body("w-1", "s-1", &facts(), Event { name: None, url: "/", props: None, screen: Some("1x1"), language: None, timestamp: 0 });
+        kept = with_client_facts(kept, Some(&client));
+        assert_eq!(kept["payload"]["screen"], "1x1");
+        assert!(kept["payload"].get("data").is_none());
     }
 
     #[test]

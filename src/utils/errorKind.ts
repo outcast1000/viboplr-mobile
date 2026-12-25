@@ -1,4 +1,7 @@
 // Copied from ViboPLR src/utils/errorKind.ts @ 0626e32c; trimmed for mobile.
+// Mobile change: `server` is matched before `not_found`, so "503 Service
+// Unavailable" is a server outage, not a missing file (see UPSTREAM.md,
+// Back to desktop).
 // Cut: the `dependency` bucket and `setDependencyNames` (the phone runs no
 // helper programs). The Rust core has the same classifier (error_kind.rs);
 // both are pinned by src-tauri/tests/fixtures/error-kinds.json.
@@ -37,8 +40,8 @@ const PATTERNS: Array<[ErrorKind, RegExp]> = [
   ["disk_full", /\b(enospc|no space left|disk (is )?full|insufficient (disk )?space|out of space)\b/],
   ["permission", /\b(eacces|eperm|permission denied|access is denied|operation not permitted|read-?only file ?system)\b/],
   ["timeout", /\b(etimedout|timed? ?out|timeout|deadline exceeded)\b/],
-  ["not_found", /\b(404|enoent|not found|no such file|does not exist|missing file|unavailable|removed by)\b/],
   ["server", /\b(5\d{2}|internal server error|bad gateway|service unavailable|gateway timeout)\b/],
+  ["not_found", /\b(404|enoent|not found|no such file|does not exist|missing file|unavailable|removed by)\b/],
   // Decode / container problems. Distinct from `parse` (the app's own
   // JSON/text handling) because this one is the format-support path.
   ["format", /\b(unsupported|not supported|no decoder|codec|demux|decode (error|failed)|malformed (stream|media)|src not supported|media_err_src_not_supported|no playable source)\b/],

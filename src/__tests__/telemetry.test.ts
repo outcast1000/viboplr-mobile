@@ -98,6 +98,21 @@ describe("events", () => {
     expect(sent("telemetry_track")).toEqual([{ name: "station_played", url: "/search", props: { source: "search" } }]);
   });
 
+  it("a station counts once it plays, from where it was started", async () => {
+    const t = await load();
+    t.stationStarting("radio_discover");
+    t.notePlayback(null);
+    expect(sent("telemetry_track")).toEqual([]);
+    t.notePlayback("station");
+    t.notePlayback("station");
+    expect(sent("telemetry_track").map((p) => p.props)).toEqual([{ source: "radio_discover" }]);
+    // One that never played (a song came first) isn't counted.
+    t.stationStarting("home");
+    t.notePlayback("song");
+    t.notePlayback("station");
+    expect(sent("telemetry_track")).toHaveLength(1);
+  });
+
   it("name where a station was started from, never which one", async () => {
     const { stationSource } = await load();
     expect(stationSource("/home")).toBe("home");
