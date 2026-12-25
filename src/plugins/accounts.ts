@@ -48,6 +48,9 @@ export function declaredAccount(pluginId: string, manifest: { contributes?: Reco
   return { label: a.label as string, signInAction: a.signInAction as string, signOutAction: a.signOutAction as string };
 }
 
+/** The user, checked. A name is required; a picture or page address that
+ *  isn't https is left out (logged), never the whole report: the account
+ *  still shows who is signed in, with their initial in place of a picture. */
 function parseUser(raw: unknown, what: string): AccountUser {
   const u = (raw ?? {}) as Record<string, unknown>;
   if (typeof u.name !== "string" || !u.name.trim()) throw new TypeError(`${what}: user.name is required`);
@@ -55,15 +58,18 @@ function parseUser(raw: unknown, what: string): AccountUser {
   for (const k of ["avatarUrl", "url"] as const) {
     const v = u[k];
     if (v == null) continue;
-    if (typeof v !== "string" || !/^https:\/\//i.test(v)) throw new TypeError(`${what}: user.${k} must be an https URL`);
+    if (typeof v !== "string" || !/^https:\/\//i.test(v)) {
+      console.error(`${what}: user.${k} must be an https URL; left out`, v);
+      continue;
+    }
     user[k] = v;
   }
   return user;
 }
 
 /** `api.account.set`'s argument, checked; throws a TypeError naming what's wrong. Pure — tested. */
-export function parseAccountState(raw: unknown): AccountStateInput {
-  const what = "account.set";
+export function parseAccountState(raw: unknown, pluginId?: string): AccountStateInput {
+  const what = pluginId ? `[plugin:${pluginId}] account.set` : "account.set";
   const s = (raw ?? {}) as Record<string, unknown>;
   switch (s.state) {
     case "signedIn":
@@ -155,7 +161,7 @@ export function preloadAccounts(): Promise<void> {
 /** A plugin's `account.set`: checked against its declaration, then kept. */
 export async function reportAccount(pluginId: string, account: PluginManifestAccount | null, raw: unknown): Promise<void> {
   if (!account) throw new Error("account.set: declare the account in the manifest first (contributes.account)");
-  const report = parseAccountState(raw);
+  const report = parseAccountState(raw, pluginId);
   await preloadAccounts();
   const at = signOuts.get(pluginId);
   const userSignedOut = at != null && Date.now() - at < SIGN_OUT_WINDOW_MS;
