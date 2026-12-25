@@ -5,6 +5,7 @@ import { Servers } from "../servers/Servers";
 import { listServers } from "../servers/api";
 import { PluginsSection } from "../plugins/PluginsSection";
 import { onPluginsChanged, type LoadedPlugin } from "../plugins/host";
+import { AccountsSettings, accountsSummary, useAccounts } from "./Accounts";
 import { UpdateSection } from "../update/UpdateViews";
 import { useUpdates } from "../update/UpdateContext";
 import { NowPlayingLinesSettings } from "../info/NowPlayingLines";
@@ -16,9 +17,6 @@ import { usePageReturns } from "../ui/PageFrame";
 import { ChevronIcon, DownloadIcon, InfoIcon, PersonIcon, PlaybackIcon, PluginIcon, ServerIcon } from "../ui/icons";
 import { PlaybackSettings } from "./PlaybackSettings";
 import { kbpsLabel } from "./StreamQuality";
-
-/** The plugins whose settings page holds a sign-in (Settings > Accounts). */
-export const ACCOUNT_PLUGINS = ["community", "lastfm"] as const;
 
 const TITLES: Record<SettingsSection, string> = {
   servers: "Servers",
@@ -122,6 +120,7 @@ function SettingsIndex() {
   const downloads = useDownloadsOverview();
   const plugins = usePlugins();
   const updates = useUpdates();
+  const accounts = useAccounts();
 
   const serverSummary = (): { text: string; warn: boolean } => {
     if (servers.error) return { text: "Couldn't read the servers", warn: true };
@@ -155,11 +154,6 @@ function SettingsIndex() {
     return { text: `${plugins.length} installed · Send plays, Now Playing lines`, warn: false };
   };
 
-  const accountsSummary = (): string => {
-    const names = (plugins ?? []).filter((p) => (ACCOUNT_PLUGINS as readonly string[]).includes(p.id)).map((p) => p.name);
-    return names.length > 0 ? names.join(", ") : " ";
-  };
-
   const aboutSummary = (): { text: string; warn: boolean } => {
     if (updates.available) return { text: `Update available: Vibo ${updates.available.version}`, warn: true };
     if (updates.error) return { text: updates.error.message, warn: true };
@@ -171,56 +165,15 @@ function SettingsIndex() {
   const d = downloadsSummary();
   const g = pluginsSummary();
   const a = aboutSummary();
+  const c = accountsSummary(accounts.accounts, accounts.started);
   return (
     <ul className="list">
       <IndexRow section="servers" icon={<ServerIcon />} title="Servers" summary={s.text} warn={s.warn} />
       <IndexRow section="playback" icon={<PlaybackIcon />} title="Playback" summary={p.text} warn={p.warn} />
       <IndexRow section="downloads" icon={<DownloadIcon />} title="Downloads" summary={d.text} warn={d.warn} />
       <IndexRow section="plugins" icon={<PluginIcon />} title="Plugins" summary={g.text} warn={g.warn} />
-      <IndexRow section="accounts" icon={<PersonIcon />} title="Accounts" summary={accountsSummary()} />
+      <IndexRow section="accounts" icon={<PersonIcon />} title="Accounts" summary={c.text} warn={c.warn} />
       <IndexRow section="about" icon={<InfoIcon />} title="About" summary={a.text} warn={a.warn} />
     </ul>
-  );
-}
-
-/** Settings > Accounts: the plugins with a sign-in, each opening its own
- *  settings page, where the sign-in is. */
-function AccountsSettings() {
-  const nav = useNav();
-  const plugins = usePlugins();
-  if (!plugins) return <p className="hint pad-x">Loading plugins…</p>;
-  const accounts = ACCOUNT_PLUGINS.map((id) => plugins.find((p) => p.id === id)).filter((p): p is LoadedPlugin => p != null);
-  if (accounts.length === 0) return <p className="hint pad-x">No plugin with an account is installed.</p>;
-  return (
-    <>
-      <p className="hint settings-note">Sign in and out on each one's own page.</p>
-      <ul className="list">
-        {accounts.map((p) => {
-          const ready = p.status.state === "active";
-          return (
-            <li key={p.id}>
-              <button
-                className="item settings-row"
-                disabled={!ready}
-                onClick={() => nav.push({ kind: "pluginSettings", pluginId: p.id })}
-              >
-                <span className="item-art icon-art">
-                  <PersonIcon />
-                </span>
-                <span className="item-text">
-                  <span className="item-title">{p.name}</span>
-                  <span className={ready ? "hint" : "hint warn"}>
-                    {ready ? (p.id === "community" ? "GitHub sign-in, for publishing and likes" : "Your Last.fm account, for scrobbling") : "Not running. See Plugins"}
-                  </span>
-                </span>
-                <span className="settings-chevron">
-                  <ChevronIcon size={18} />
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </>
   );
 }

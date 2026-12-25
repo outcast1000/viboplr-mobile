@@ -16,6 +16,7 @@ import { QueueScreen } from "./player/QueueScreen";
 import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
+import { AccountPage } from "./settings/Accounts";
 import { RadioPage } from "./liveRadio/RadioPage";
 import { StationPage } from "./liveRadio/StationPage";
 import { BackIcon } from "./ui/icons";
@@ -161,6 +162,8 @@ function PageView({ page }: { page: Page }) {
       return <Settings section={page.section} />;
     case "pluginSettings":
       return <PluginSettingsPage pluginId={page.pluginId} />;
+    case "account":
+      return <AccountPage pluginId={page.pluginId} />;
     case "radio":
       return <RadioPage tab={page.tab} genre={page.genre} similarTo={page.similarTo} />;
     case "station":

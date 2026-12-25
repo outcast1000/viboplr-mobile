@@ -48,6 +48,8 @@ describe("plugin errors", () => {
   });
 });
 
+const abc = ["a", "b", "c"].map((key) => ({ key, pluginId: key === "c" ? "q" : "p" }));
+
 describe("Now Playing lines on failure", () => {
   it("retries a few times, further apart, then stops", () => {
     expect([1, 2, 3].map(retryDelay)).toEqual(RETRY_MS);
@@ -55,16 +57,28 @@ describe("Now Playing lines on failure", () => {
   });
 
   it("shows the answers, and leaves a failed line out without an error", () => {
-    const shown = linesToShow(["a", "b", "c"], { a: { text: "1.2M plays" }, b: { failed: true } }, false);
+    const shown = linesToShow(abc, { a: { text: "1.2M plays" }, b: { failed: true } }, false);
     expect(shown).toEqual([{ kind: "text", text: "1.2M plays" }]);
   });
 
   it("says offline once, not once per line", () => {
-    const shown = linesToShow(["a", "b", "c"], { a: { text: "1.2M plays" }, b: { failed: true } }, true);
+    const shown = linesToShow(abc, { a: { text: "1.2M plays" }, b: { failed: true } }, true);
     expect(shown).toEqual([{ kind: "text", text: "1.2M plays" }, { kind: "offline" }]);
   });
 
   it("says nothing about being offline when every line has its answer", () => {
-    expect(linesToShow(["a"], { a: { text: "x" } }, true)).toEqual([{ kind: "text", text: "x" }]);
+    expect(linesToShow([{ key: "a", pluginId: "p" }], { a: { text: "x" } }, true)).toEqual([{ kind: "text", text: "x" }]);
+  });
+
+  it("an expired sign-in shows one prompt in place of all that plugin's lines", () => {
+    const shown = linesToShow(abc, { a: { text: "1.2M plays" }, c: { text: "liked by 3" } }, false, { p: "Last.fm" });
+    expect(shown).toEqual([{ kind: "signIn", pluginId: "p", label: "Last.fm" }, { kind: "text", text: "liked by 3" }]);
+  });
+
+  it("an expired plugin's missing lines don't count as offline", () => {
+    expect(linesToShow(abc, { c: { text: "x" } }, true, { p: "Last.fm" })).toEqual([
+      { kind: "signIn", pluginId: "p", label: "Last.fm" },
+      { kind: "text", text: "x" },
+    ]);
   });
 });

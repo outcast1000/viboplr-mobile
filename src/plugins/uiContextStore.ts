@@ -53,6 +53,7 @@ export function pageView(top: Page | undefined): { view: string; entity: UiConte
     case "history":
       return { view: "history", entity: null };
     case "settings":
+    case "account":
       return { view: "settings", entity: null };
     case "pluginSettings":
       return { view: "extensions", entity: null };
