@@ -44,6 +44,7 @@ describe("telemetryPath", () => {
     expect(telemetryPath({ kind: "settings" })).toBe("/settings");
     expect(telemetryPath({ kind: "settings", section: "servers" })).toBe("/settings/servers");
     expect(telemetryPath({ kind: "pluginSettings", pluginId: "community" })).toBe("/plugin/community/settings");
+    expect(telemetryPath({ kind: "account", pluginId: "lastfm" })).toBe("/plugin/lastfm/account");
     const station = { kind: "station", station: { name: "Radio Paradise", url: "https://stream.example/rp" } } as unknown as Page;
     expect(telemetryPath(station)).toBe("/station");
     const browse = { kind: "browse", title: "Albums by Björk", entity: "album" } as unknown as Page;

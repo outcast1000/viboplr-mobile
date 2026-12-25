@@ -132,6 +132,8 @@ export function telemetryPath(page: Page | undefined): string {
       return page.section ? `/settings/${page.section}` : "/settings";
     case "pluginSettings":
       return `/plugin/${page.pluginId}/settings`;
+    case "account":
+      return `/plugin/${page.pluginId}/account`;
     case "radio":
       // The tab it opens on; the page itself reports the tab it shows
       // (`trackRadioTab`).
