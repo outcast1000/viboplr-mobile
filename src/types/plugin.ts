@@ -223,6 +223,18 @@ export interface PluginManifestDownloadProvider {
   findsByName?: boolean;
 }
 
+/** A plugin's account on its service (Vibo Mobile, #12; proposed to the
+ *  desktop in outcast1000/vibo#148): the app shows who is signed in, with
+ *  its own Sign in / Sign out buttons that run the plugin's actions. */
+export interface PluginManifestAccount {
+  /** The service's name, as the Accounts page shows it ("Last.fm"). */
+  label: string;
+  /** The plugin's own `ui.onAction` id that starts signing in. */
+  signInAction: string;
+  /** The plugin's own `ui.onAction` id that signs out. */
+  signOutAction: string;
+}
+
 export interface PluginManifestSettingsPanel {
   id: string;
   label: string;
@@ -308,6 +320,8 @@ export interface PluginManifestContributes {
   streamResolvers?: PluginManifestStreamResolver[];
   downloadProviders?: PluginManifestDownloadProvider[];
   settingsPanel?: PluginManifestSettingsPanel;
+  /** The plugin's account on its service — see PluginAccountAPI. */
+  account?: PluginManifestAccount;
   homeShelves?: PluginManifestHomeShelf[];
   searchProviders?: PluginManifestSearchProvider[];
   /** Web searches other plugins and assistants can run — see PluginWebSearchAPI. */
@@ -3108,6 +3122,30 @@ export interface ContinuitySession {
   }[];
 }
 
+export interface AccountUser {
+  /** As the service shows it ("@octocat", "rj"). */
+  name: string;
+  /** https only. */
+  avatarUrl?: string;
+  /** The user's page on the service; https only. */
+  url?: string;
+}
+
+export type AccountStateInput =
+  | { state: "signedIn"; user: AccountUser }
+  | { state: "signedOut" }
+  /** The session is no longer valid (revoked, rejected by the service). */
+  | { state: "expired"; user?: AccountUser; message?: string };
+
+/** Who is signed in to the plugin's service (Vibo Mobile, #12). Needs
+ *  `contributes.account`. Call `set` once the stored session is read at
+ *  activation, and on every change. The host keeps the last state across
+ *  runs, and treats `signedOut` after `signedIn` as expired unless the
+ *  user just ran the declared `signOutAction`. */
+export interface PluginAccountAPI {
+  set(state: AccountStateInput): Promise<void>;
+}
+
 export interface PluginContinuityAPI {
   /** Offer the session another of the user's devices left, for the host's
    *  "Continue from …" card (Vibo Mobile's Home). The host asks when it shows
@@ -3216,6 +3254,8 @@ export interface ViboplrPluginAPI {
   plugins: PluginPluginsAPI;
   /** Hand the host a session another device left to continue (Vibo Mobile). */
   continuity?: PluginContinuityAPI;
+  /** Who is signed in to the plugin's service (Vibo Mobile). */
+  account?: PluginAccountAPI;
   /** Items that follow the user to their other devices. */
   saved?: PluginSavedAPI;
 }

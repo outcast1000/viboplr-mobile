@@ -12,6 +12,7 @@ import { deliverPlays } from "./scrobble";
 import { keepPluginsUpdated } from "./selfUpdate";
 import { navigateToEntity } from "./navigate";
 import { preloadNowPlayingLines } from "../info/NowPlayingLines";
+import { preloadAccounts } from "./accounts";
 import { preloadContinue } from "../home/continue";
 import { startLiveRadio } from "../liveRadio/LiveRadio";
 
@@ -87,6 +88,7 @@ export function PluginHost() {
     let stopRadio: (() => void) | null = null;
     // What the plugins answered last run, read while they start (#12).
     void preloadNowPlayingLines();
+    void preloadAccounts();
     void preloadContinue();
     startPlugins({
       snapshot: () => snap.current,

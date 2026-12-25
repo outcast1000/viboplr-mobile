@@ -240,6 +240,10 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   // Hands the host data (a session another device left); reads nothing.
   "continuity.onFetch": OWN,
 
+  // Who is signed in to the plugin's own service (Vibo Mobile, #12;
+  // proposed to the desktop in outcast1000/vibo#148). Reads nothing.
+  "account.set": OWN,
+
   "imageProviders.onFetch": OWN,
 
   "downloads.reportProgress": OWN,

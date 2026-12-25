@@ -22,6 +22,8 @@ import { saveCueSheet } from "../cues/cueOps";
 import { handlerKey } from "../utils/providerKey";
 import { isDeniedPath, notYet, PLUGIN_ENV_NAMES, unsupported } from "./mobileRules";
 import { events, type PluginEventName } from "./events";
+import { reportAccount } from "./accounts";
+import type { PluginManifestAccount } from "../types/plugin";
 import { invokeInfoFetch, pluginNames } from "./information";
 import { getUiContext } from "./uiContextStore";
 import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
@@ -85,6 +87,8 @@ export interface ApiDeps {
   navigate: (kind: NavigateKind, ref: { name: string; artistName?: string; albumTitle?: string }) => Promise<void>;
   /** A plugin's view (its settings panel): `ui.setViewData`. */
   setViewData: (viewId: string, data: unknown) => void;
+  /** The account its manifest declares (`contributes.account`), for `account.set`. */
+  account?: PluginManifestAccount | null;
 }
 
 /** Header pairs folded like a browser does (desktop utils/pluginFetchHeaders.ts). */
@@ -460,6 +464,9 @@ function implemented(deps: ApiDeps): Record<string, AnyFn> {
     "cues.onChanged": (handler: unknown) => subscribe(pluginId, "cuesChanged", handler),
     "waveforms.onLookup": (handler: unknown) => subscribe(pluginId, "waveformLookup", handler),
     // Home's "Continue from …" card asks it (src/home/continue.ts).
+    // Mobile's own (#12): who is signed in to the plugin's service.
+    "account.set": (state: unknown) => reportAccount(pluginId, deps.account ?? null, state),
+
     "continuity.onFetch": (handler: unknown) => {
       if (typeof handler !== "function") throw new TypeError("continuity.onFetch: the handler must be a function");
       return events.setContinuityFetcher(pluginId, handler as AnyFn);
