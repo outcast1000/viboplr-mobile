@@ -65,8 +65,19 @@ describe("account.set's argument", () => {
   it("refuses what it can't draw, naming the field", () => {
     expect(() => parseAccountState({ state: "on" })).toThrow(/state must be/);
     expect(() => parseAccountState({ state: "signedIn" })).toThrow(/user.name/);
-    expect(() => parseAccountState({ state: "signedIn", user: { name: "a", avatarUrl: "http://x/a.png" } })).toThrow(/user.avatarUrl/);
-    expect(() => parseAccountState({ state: "signedIn", user: { name: "a", url: "javascript:alert(1)" } })).toThrow(/user.url/);
+  });
+});
+
+describe("a picture or page address that isn't https", () => {
+  it("is left out, logged, and the rest of the report stands", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(parseAccountState({ state: "signedIn", user: { name: "rj", avatarUrl: "http://x/a.png", url: RJ.url } }, "lastfm")).toEqual({
+      state: "signedIn",
+      user: RJ,
+    });
+    expect(parseAccountState({ state: "signedIn", user: { name: "a", url: "javascript:alert(1)" } })).toEqual({ state: "signedIn", user: { name: "a" } });
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("[plugin:lastfm] account.set: user.avatarUrl"), "http://x/a.png");
+    err.mockRestore();
   });
 });
 

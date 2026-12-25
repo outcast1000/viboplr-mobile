@@ -3125,9 +3125,9 @@ export interface ContinuitySession {
 export interface AccountUser {
   /** As the service shows it ("@octocat", "rj"). */
   name: string;
-  /** https only. */
+  /** https only; anything else is left out (the user's initial shows). */
   avatarUrl?: string;
-  /** The user's page on the service; https only. */
+  /** The user's page on the service; https only, else left out. */
   url?: string;
 }
 
