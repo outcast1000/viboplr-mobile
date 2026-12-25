@@ -55,6 +55,8 @@ function startTelemetry(): void {
 export function useTelemetry(top: Page | undefined, topId: number | undefined): void {
   useEffect(startTelemetry, []);
   useEffect(() => {
+    // A Radio page reports its own screen: its tab (`trackRadioTab`).
+    if (top?.kind === "radio") return;
     trackScreen(telemetryPath(top), `page:${topId ?? 0}`);
   }, [top, topId]);
 }

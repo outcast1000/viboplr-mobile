@@ -556,7 +556,7 @@ pub fn track_sync_failed(db: &Database, collection_id: i64, error: &str, when: &
         log::error!("telemetry: reading server {collection_id} for its sync error failed: {e}");
         "unknown".into()
     });
-    crate::telemetry::track(
+    crate::telemetry::track_capped(
         db,
         "sync_failed",
         crate::telemetry::props(&[("server_kind", &kind), ("error_kind", crate::error_kind::classify(error)), ("when", when)]),

@@ -698,7 +698,7 @@ fn worker<R: Runtime>(app: AppHandle<R>) {
                 let (still_connected, _) = network(&app);
                 if still_connected {
                     log::error!("downloads: \"{}\" failed: {e}", job.item.title);
-                    crate::telemetry::track(
+                    crate::telemetry::track_capped(
                         &db,
                         "download_failed",
                         crate::telemetry::props(&[("quality", settings.quality.name()), ("error_kind", crate::error_kind::classify(&e))]),

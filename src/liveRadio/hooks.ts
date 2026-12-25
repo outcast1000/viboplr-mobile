@@ -93,7 +93,7 @@ export function usePlayStation() {
   const fail = useFail();
   return useCallback(
     async (s: Station) => {
-      await p.playStations([{ title: s.name, url: s.url, imageUrl: s.image }], 0);
+      if (!(await p.playStations([{ title: s.name, url: s.url, imageUrl: s.image }], 0))) return;
       track("station_played", { source: stationSource() });
       try {
         await radio.played(s);

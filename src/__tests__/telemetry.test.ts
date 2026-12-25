@@ -50,11 +50,10 @@ describe("telemetryPath", () => {
     expect(telemetryPath(browse)).toBe("/browse");
   });
 
-  it("names the Radio page by the tab it shows", async () => {
+  it("names the Radio page by the tab it opens on", async () => {
     const t = await load();
     expect(t.telemetryPath({ kind: "radio" })).toBe("/radio/home");
-    t.trackRadioTab("discover", "r1");
-    expect(t.telemetryPath({ kind: "radio", tab: "home" })).toBe("/radio/discover");
+    expect(t.telemetryPath({ kind: "radio", tab: "discover" })).toBe("/radio/discover");
   });
 });
 
@@ -76,12 +75,18 @@ describe("pageviews", () => {
     expect(pageviews()).toEqual(["/album"]);
   });
 
-  it("a radio tab switch is a view of its own", async () => {
+  it("a radio tab switch is a view of its own, and so is coming back to it", async () => {
     const t = await load();
-    show(t, "/radio/home", "page:1");
-    t.trackRadioTab("onair", "r");
+    t.trackRadioTab("home", "a");
     vi.advanceTimersByTime(t.SCREEN_SETTLE_MS);
-    expect(pageviews()).toEqual(["/radio/home", "/radio/onair"]);
+    t.trackRadioTab("discover", "a");
+    vi.advanceTimersByTime(t.SCREEN_SETTLE_MS);
+    // Another Radio page on Home covers it, then back: A still shows Discover.
+    t.trackRadioTab("home", "b");
+    vi.advanceTimersByTime(t.SCREEN_SETTLE_MS);
+    t.trackRadioTab("discover", "a");
+    vi.advanceTimersByTime(t.SCREEN_SETTLE_MS);
+    expect(pageviews()).toEqual(["/radio/home", "/radio/discover", "/radio/home", "/radio/discover"]);
   });
 });
 

@@ -127,6 +127,8 @@ pub fn run() {
                 log::error!("HTTPS will not work: {e}");
             }
             let app_dir = app.path().app_data_dir()?;
+            // No database before this start: a new install (telemetry).
+            let fresh_install = !app_dir.join("viboplr.db").exists();
             let timer = timing::init_timer();
             let db = timer.time("Database::new", || Database::new(&app_dir)).map_err(|e| {
                 log::error!("opening the database in {} failed: {e}", app_dir.display());
@@ -166,7 +168,7 @@ pub fn run() {
             servers::start_auto_update(app.handle(), &db);
             // Anonymous usage data (#13): what an earlier launch left, then
             // this one's events; off unless the build has a website id.
-            telemetry::note_install(&db);
+            telemetry::note_install(&db, fresh_install);
             telemetry::follow_player(app.handle());
             telemetry::start(db.clone());
             Ok(())

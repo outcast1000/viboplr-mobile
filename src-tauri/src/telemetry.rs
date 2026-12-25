@@ -394,10 +394,12 @@ pub fn props(pairs: &[(&str, &str)]) -> Map<String, Value> {
     pairs.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect()
 }
 
-/// At start: `app_installed` the first time the app runs. The flag is kept
-/// even when the switch is off, so turning it on later doesn't count an
-/// install.
-pub fn note_install(db: &Database) {
+/// At start: `app_installed` the first time the app runs, which is when the
+/// database didn't exist before this start (`fresh`). An app updated from a
+/// version without telemetry has a database but no flag: it is flagged and
+/// not counted. The flag is kept even when the switch is off, so turning it
+/// on later doesn't count an install.
+pub fn note_install(db: &Database, fresh: bool) {
     match db.plugin_storage_get(OWNER, KEY_INSTALLED) {
         Ok(Some(_)) => {}
         Ok(None) => {
@@ -405,15 +407,42 @@ pub fn note_install(db: &Database) {
                 log::error!("telemetry: keeping the install flag failed: {e}");
                 return;
             }
-            track(db, "app_installed", Map::new());
+            if fresh {
+                track(db, "app_installed", Map::new());
+            }
         }
         Err(e) => log::error!("telemetry: reading the install flag failed: {e}"),
     }
 }
 
-/// Repeating failures (a dead server fails every song) are reported at most
-/// this many times a launch, as on the desktop.
+/// Repeating failures (a dead server fails every song or every download) are
+/// reported at most this many times a launch, as on the desktop, so one bad
+/// server can't push everything else out of the queue.
 const CAPPED_EVENT_LIMIT: u32 = 20;
+
+/// Whether one more `name` may be reported this launch (counts it if so).
+fn under_cap(name: &str) -> bool {
+    static SENT: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+    let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+    match sent.iter_mut().find(|(n, _)| n == name) {
+        Some((_, count)) if *count >= CAPPED_EVENT_LIMIT => false,
+        Some((_, count)) => {
+            *count += 1;
+            true
+        }
+        None => {
+            sent.push((name.to_string(), 1));
+            true
+        }
+    }
+}
+
+/// `track` for a failure that can repeat: at most `CAPPED_EVENT_LIMIT` a launch.
+pub fn track_capped(db: &Database, name: &str, props: Map<String, Value>) {
+    if under_cap(name) {
+        track(db, name, props);
+    }
+}
 
 /// Telemetry's `playback_error`, from the player's `error` events (a song that
 /// failed, a station given up on), which the core hears with the webview
@@ -436,17 +465,12 @@ pub fn follow_player<R: Runtime>(app: &AppHandle<R>) {
     });
     let db = app.state::<AppState>().db.clone();
     let spawned = std::thread::Builder::new().name("telemetry-player".into()).spawn(move || {
-        let mut sent = 0;
         for ev in rx {
-            if sent >= CAPPED_EVENT_LIMIT {
-                continue;
-            }
-            sent += 1;
             let live = ev["live"].as_bool() == Some(true);
             // A station's `message` is its name: only the code is read for one.
             let message = if live { None } else { ev["message"].as_str() };
             let kind = crate::error_kind::of_player_error(ev["code"].as_str().unwrap_or(""), message);
-            track(&db, "playback_error", props(&[("kind", if live { "station" } else { "song" }), ("error_kind", kind)]));
+            track_capped(&db, "playback_error", props(&[("kind", if live { "station" } else { "song" }), ("error_kind", kind)]));
         }
     });
     if let Err(e) = spawned {
@@ -814,6 +838,24 @@ mod tests {
         for s in [200, 400, 403, 404, 413] {
             assert!(!status_is_retryable(s), "{s} should not be retried");
         }
+    }
+
+    #[test]
+    fn repeating_failures_are_capped_per_launch_and_per_event() {
+        let name = "test_capped_event";
+        let allowed = (0..CAPPED_EVENT_LIMIT + 10).filter(|_| under_cap(name)).count();
+        assert_eq!(allowed, CAPPED_EVENT_LIMIT as usize);
+        assert!(under_cap("test_capped_other"), "each event has its own allowance");
+    }
+
+    #[test]
+    fn an_update_from_before_telemetry_is_not_an_install() {
+        let (_dir, db) = db();
+        note_install(&db, false);
+        assert_eq!(db.plugin_storage_get(OWNER, KEY_INSTALLED).unwrap().as_deref(), Some("1"));
+        // Flagged: a later fresh-looking start counts nothing either.
+        note_install(&db, true);
+        assert!(read_queue(&db).is_empty());
     }
 
     #[test]

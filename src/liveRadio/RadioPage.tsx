@@ -53,8 +53,13 @@ export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTa
   const [airFrom, setAirFrom] = useState<{ query?: string; n: number }>({ n: 0 });
   const [shown, setShown] = useState<Set<RadioTab>>(() => new Set([initialTab ?? "home"]));
   // Each tab is a screen of its own in the usage data.
+  // The shell leaves the Radio page's screen to it: it reports its tab when
+  // it switches, and again whenever it is uncovered.
   const pageKey = useId();
-  useEffect(() => trackRadioTab(tab, pageKey), [tab, pageKey]);
+  const active = usePageActive();
+  useEffect(() => {
+    if (active) trackRadioTab(tab, pageKey);
+  }, [tab, active, pageKey]);
   const open = (t: RadioTab) => {
     setTab(t);
     setShown((s) => (s.has(t) ? s : new Set([...s, t])));

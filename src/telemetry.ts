@@ -101,12 +101,10 @@ export function trackScreen(path: string, pageKey: string = path): void {
   }, SCREEN_SETTLE_MS);
 }
 
-// The Radio page's open tab (it switches tabs within one page).
-let radioTab: RadioTab = "home";
-
-/** The Radio page switched to `tab`: reported as its own screen. */
+/** A Radio page on screen shows `tab`: each tab is reported as a screen of
+ *  its own. The page reports this itself (the shell doesn't), because only
+ *  it knows the tab it shows. */
 export function trackRadioTab(tab: RadioTab, pageKey: string): void {
-  radioTab = tab;
   trackScreen(`/radio/${tab}`, `${pageKey}:${tab}`);
 }
 
@@ -135,8 +133,9 @@ export function telemetryPath(page: Page | undefined): string {
     case "pluginSettings":
       return `/plugin/${page.pluginId}/settings`;
     case "radio":
-      // The tab it shows now (it reports each switch: `trackRadioTab`).
-      return `/radio/${radioTab}`;
+      // The tab it opens on; the page itself reports the tab it shows
+      // (`trackRadioTab`).
+      return `/radio/${page.tab ?? "home"}`;
   }
 }
 
