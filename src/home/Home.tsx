@@ -308,7 +308,7 @@ function RadioShelf({ seeds, error }: { seeds: Track[] | null; error: string | n
               void startRadio({ title: t.title, artist: t.artist_name }).finally(() => setStarting(null));
             }}
           >
-            <Art trackId={t.id} px={512} className="tile-art round" />
+            <TrackTileArt track={t} className="tile-art round" />
             <span className="tile-title">{starting === t.id ? "Starting…" : t.title}</span>
             <span className="hint tile-sub">{t.artist_name ?? ""}</span>
           </button>
@@ -316,6 +316,12 @@ function RadioShelf({ seeds, error }: { seeds: Track[] | null; error: string | n
       </div>
     </>
   );
+}
+
+/** A tile's picture for a song: its own cover, else its album's, which the
+ *  plugins can find when the server has none (a track's picture can't). */
+function TrackTileArt({ track, className }: { track: Track; className: string }) {
+  return <Art trackId={track.id} albumFallback={track.album_id} px={512} className={className} />;
 }
 
 /** Mix cards: a tap plays the mix from the top. */
@@ -341,7 +347,7 @@ function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?:
           return (
             <button key={`${m.kind}:${m.id}`} className="tile" onClick={() => void playback.play(m.tracks.map((t) => t.id), 0)}>
               <span className="mix-art">
-                <Art trackId={m.tracks[0].id} px={512} className="tile-art" />
+                <TrackTileArt track={m.tracks[0]} className="tile-art" />
                 <span className="mix-name">{m.name}</span>
               </span>
               <span className="hint tile-sub">{artists || trackCountLabel(m.tracks.length)}</span>

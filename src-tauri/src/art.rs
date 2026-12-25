@@ -37,6 +37,10 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// Sizes the UI asks for; anything else is rounded up to one of them, so the
 /// cache holds a few files per track, not one per pixel width.
 const SIZES: [u32; 3] = [128, 512, 1024];
+/// How long "the server has no cover for this track" holds before the server
+/// is asked again, so a cover added on the server later shows up (as long as
+/// the plugins' "no image", `entity_image::NONE_TTL`).
+const NONE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn http() -> Result<&'static reqwest::blocking::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
@@ -126,7 +130,8 @@ fn cache_file(dir: &Path, track_id: i64, px: u32) -> PathBuf {
     dir.join(format!("track-{track_id}-{px}.img"))
 }
 
-/// The marker left when a track has no artwork, so it isn't asked again.
+/// The marker left when a track has no artwork, so it isn't asked again
+/// for `NONE_TTL`.
 fn none_file(dir: &Path, track_id: i64) -> PathBuf {
     dir.join(format!("track-{track_id}.none"))
 }
@@ -146,10 +151,40 @@ fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Optio
         mark_none(&dir, track_id);
         return Ok(None);
     }
-    if none_file(&dir, track_id).exists() {
-        return Ok(None);
+    // An expired marker stays until the server answers: the playback
+    // service's artwork loader reads any marker as "no cover" and must not
+    // wait on one (ArtworkLoader.kt).
+    let none = none_file(&dir, track_id);
+    let none_age = std::fs::metadata(&none).and_then(|m| m.modified()).ok().map(|t| t.elapsed().unwrap_or_default());
+    let expired = match none_age {
+        Some(age) if none_still_holds(age) => return Ok(None),
+        Some(_) => true,
+        None => false,
+    };
+    match fetch_cover(app, &dir, &cached, track_id, px) {
+        Ok(Some(bytes)) => {
+            // The cover is cached before the marker goes, so the loader never sees neither.
+            if expired {
+                if let Err(e) = std::fs::remove_file(&none) {
+                    log::error!("removing the no-cover marker of track {track_id} failed: {e}");
+                }
+            }
+            Ok(Some(bytes))
+        }
+        // A new "none" has rewritten the marker, so it holds another day.
+        Ok(None) => Ok(None),
+        // Couldn't ask: the last answer (none) stands, and the next view asks again.
+        Err(e) if expired => {
+            log::info!("track {track_id}: asking the server again for a cover failed ({e}); still none");
+            Ok(None)
+        }
+        Err(e) => Err(e),
     }
+}
 
+/// Ask the server for a track's cover and cache it; `Ok(None)` (and a fresh
+/// marker) when it has none.
+fn fetch_cover<R: Runtime>(app: &AppHandle<R>, dir: &Path, cached: &Path, track_id: i64, px: u32) -> Result<Option<Vec<u8>>, String> {
     let db = app.state::<AppState>().db.clone();
     let track = db.get_track_by_id(track_id).map_err(|e| format!("track {track_id}: {e}"))?;
     let remote = crate::queue::remote_id(&track)?.to_string();
@@ -196,6 +231,11 @@ fn cover<R: Runtime>(app: &AppHandle<R>, track_id: i64, px: u32) -> Result<Optio
         log::error!("caching cover for track {track_id} failed: {e}");
     }
     Ok(Some(bytes))
+}
+
+/// Whether a no-cover marker this old still holds. Pure — tested.
+fn none_still_holds(age: Duration) -> bool {
+    age < NONE_TTL
 }
 
 fn mark_none(dir: &Path, track_id: i64) {
@@ -265,6 +305,14 @@ pub fn handle<R: Runtime>(app: AppHandle<R>, request: Request<Vec<u8>>, responde
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_no_cover_marker_expires_after_a_day() {
+        use super::{none_still_holds, Duration};
+        assert!(none_still_holds(Duration::from_secs(0)));
+        assert!(none_still_holds(Duration::from_secs(24 * 60 * 60 - 1)));
+        assert!(!none_still_holds(Duration::from_secs(24 * 60 * 60)));
+    }
+
     use super::*;
 
     #[test]

@@ -14,6 +14,7 @@ export function Art({
   className,
   subject = "track",
   previewPx,
+  albumFallback,
 }: {
   trackId: number | null | undefined;
   px: 128 | 512 | 1024;
@@ -21,6 +22,9 @@ export function Art({
   subject?: ArtSubject;
   /** A size already on screen elsewhere, drawn until `px` has loaded. */
   previewPx?: 128 | 512;
+  /** For a track: its album, whose cover (the server's, else a plugin's) is
+   *  drawn when the track's own fails. */
+  albumFallback?: number | null;
 }) {
   const key = trackId == null ? null : `${subject}/${trackId}`;
   const [failed, setFailed] = useState<string | null>(null);
@@ -47,6 +51,9 @@ export function Art({
     void resolveEntityImage(subject, trackId);
   };
 
+  if (subject === "track" && albumFallback != null && (trackId == null || failed === key)) {
+    return <Art trackId={albumFallback} subject="album" px={px} className={className} />;
+  }
   if (trackId == null || failed === key) {
     return (
       <div className={`art placeholder ${className ?? ""}`} aria-hidden="true">
