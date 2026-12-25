@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HistoryPage } from "./history/HistoryPage";
 import { Home } from "./home/Home";
 import { LikedPage } from "./likes/LikedPage";
@@ -74,9 +74,24 @@ function Shell() {
     return () => setPluginNavigator(null);
   }, [nav]);
 
+  // The fixed bar's height (mini player, notices), which .shell leaves free at the end.
+  const shell = useRef<HTMLDivElement>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const measureBottom = useCallback(() => {
+    shell.current?.style.setProperty("--bottom-bar", `${bottom.current?.offsetHeight ?? 0}px`);
+  }, []);
+  useLayoutEffect(() => {
+    if (!bottom.current) return;
+    const observer = new ResizeObserver(measureBottom);
+    observer.observe(bottom.current, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [measureBottom]);
+
   const topEntry = stack[stack.length - 1];
   const top = topEntry?.page;
   useLayoutEffect(() => {
+    // First, or a page left at its end is put back short of it.
+    measureBottom();
     window.scrollTo(0, scrolls.current[stack.length] ?? 0);
   }, [topEntry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What's on screen, for plugins (ui.getContext).
@@ -87,7 +102,7 @@ function Shell() {
 
   return (
     <NavContext.Provider value={nav}>
-      <div className="shell">
+      <div className="shell" ref={shell}>
         {withBack && (
           <div className="topbar">
             <button className="icon ghost" aria-label="Back" onClick={nav.back}>
@@ -107,7 +122,7 @@ function Shell() {
             </PageFrame>
           ))}
         </main>
-        <div className="bottom">
+        <div className="bottom" ref={bottom}>
           <NoticeBar />
           {!fullPlayer && <MiniPlayer onOpen={() => nav.push({ kind: "nowPlaying" })} />}
         </div>

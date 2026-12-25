@@ -186,9 +186,14 @@ button.add {
 .found {
   font-weight: 600;
 }
+/* One screen high with the status bar's strip (body's padding), so a short page
+   doesn't scroll. The room at the end is the bottom bar's real height (App.tsx
+   measures it), so the last row clears the mini player and no more. */
 .shell {
-  min-height: 100vh;
-  padding-bottom: 160px;
+  display: flow-root;
+  box-sizing: border-box;
+  min-height: calc(100vh - env(safe-area-inset-top));
+  padding-bottom: calc(var(--bottom-bar, 0px) + 16px);
 }
 .rows {
   margin: 8px 0;
