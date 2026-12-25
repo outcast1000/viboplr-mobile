@@ -90,6 +90,8 @@ fn sync_server(data_dir: &str, id: i64, secret: &str) -> String {
     match result {
         Ok(_) => String::new(),
         Err(e) => {
+            // Queued only: the app sends it at its next start.
+            crate::servers::track_sync_failed(&db, id, &e, "background");
             if let Err(db_err) = db.update_collection_sync_error(id, &e) {
                 return format!("{e} (and recording it failed: {db_err})");
             }

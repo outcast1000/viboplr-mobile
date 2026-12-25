@@ -140,6 +140,8 @@ pub async fn add_server<R: Runtime>(
     password: String,
 ) -> Result<Collection, String> {
     let db = state.db.clone();
+    let telemetry_db = db.clone();
+    let server_kind = if kind == "subsonic" || kind == "jellyfin" { kind.clone() } else { "other".to_string() };
     let collection = crate::commands::run_blocking(move || {
         let name = name.trim().to_string();
         let username = username.trim().to_string();
@@ -197,9 +199,13 @@ pub async fn add_server<R: Runtime>(
         spawn_sync(app, db, collection.id);
         Ok(collection)
     })
-    .await
-    .map_err(log_err("add_server failed"))?;
-    Ok(collection)
+    .await;
+    let outcome = match &collection {
+        Ok(_) => crate::telemetry::props(&[("server_kind", &server_kind), ("outcome", "added")]),
+        Err(e) => crate::telemetry::props(&[("server_kind", &server_kind), ("outcome", "failed"), ("error_kind", crate::error_kind::classify(e))]),
+    };
+    crate::telemetry::track(&telemetry_db, "server_added", outcome);
+    collection.map_err(log_err("add_server failed"))
 }
 
 /// Every server, with its track counts and whether it is syncing.
@@ -544,6 +550,19 @@ pub async fn update_server_connection<R: Runtime>(
     .map_err(log_err("update_server_connection failed"))
 }
 
+/// Telemetry's `sync_failed`: the server's kind and the error's kind only.
+pub fn track_sync_failed(db: &Database, collection_id: i64, error: &str, when: &str) {
+    let kind = db.get_collection_by_id(collection_id).map(|c| c.kind).unwrap_or_else(|e| {
+        log::error!("telemetry: reading server {collection_id} for its sync error failed: {e}");
+        "unknown".into()
+    });
+    crate::telemetry::track(
+        db,
+        "sync_failed",
+        crate::telemetry::props(&[("server_kind", &kind), ("error_kind", crate::error_kind::classify(error)), ("when", when)]),
+    );
+}
+
 /// Run a server's sync on its own thread, reporting through the desktop's
 /// `sync-progress` / `sync-complete` / `sync-error` events. A second request
 /// while one is running is ignored (logged), not queued.
@@ -564,6 +583,7 @@ fn spawn_sync<R: Runtime>(app: AppHandle<R>, db: Arc<Database>, collection_id: i
             }
             Err(e) => {
                 log::error!("sync failed for server {collection_id}: {e}");
+                track_sync_failed(&db, collection_id, &e, "foreground");
                 if let Err(db_err) = db.update_collection_sync_error(collection_id, &e) {
                     log::error!("recording the sync error for server {collection_id} failed: {db_err}");
                 }
