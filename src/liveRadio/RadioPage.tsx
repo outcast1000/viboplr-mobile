@@ -4,7 +4,8 @@
 // Discover (the directory by name, genre or country) and the songs heard.
 // Mobile's native take on the Live Radio plugin's screen (v0.7.0).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { trackRadioTab } from "../telemetry";
 import { invoke } from "@tauri-apps/api/core";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
@@ -51,6 +52,9 @@ export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTa
   // On air opens filtered from Discover's "Find stations playing …".
   const [airFrom, setAirFrom] = useState<{ query?: string; n: number }>({ n: 0 });
   const [shown, setShown] = useState<Set<RadioTab>>(() => new Set([initialTab ?? "home"]));
+  // Each tab is a screen of its own in the usage data.
+  const pageKey = useId();
+  useEffect(() => trackRadioTab(tab, pageKey), [tab, pageKey]);
   const open = (t: RadioTab) => {
     setTab(t);
     setShown((s) => (s.has(t) ? s : new Set([...s, t])));

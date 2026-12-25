@@ -17,6 +17,7 @@ import { usePageReturns } from "../ui/PageFrame";
 import { ChevronIcon, DownloadIcon, InfoIcon, PersonIcon, PlaybackIcon, PluginIcon, ServerIcon } from "../ui/icons";
 import { PlaybackSettings } from "./PlaybackSettings";
 import { kbpsLabel } from "./StreamQuality";
+import { UsageDataSetting } from "./UsageData";
 
 const TITLES: Record<SettingsSection, string> = {
   servers: "Servers",
@@ -76,7 +77,12 @@ function SettingsSubPage({ section }: { section: SettingsSection }) {
     case "accounts":
       return <AccountsSettings />;
     case "about":
-      return <UpdateSection />;
+      return (
+        <>
+          <UpdateSection />
+          <UsageDataSetting />
+        </>
+      );
   }
 }
 
