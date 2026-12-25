@@ -136,7 +136,52 @@ pub fn drain<R: Runtime>(app: &AppHandle<R>) -> Result<u64, String> {
     file_for_plugins(&db, &plays).map_err(|e| format!("filing {} plays for the plugins failed: {e}", plays.len()))?;
     app.player().remove_journal(&ids)?;
     log::info!("plays: recorded {recorded} counted plays ({already} were already in the history)");
+    track_plays(app, &db, &plays);
     Ok(recorded)
+}
+
+/// A play counted this long ago or less is reported on the network the
+/// phone is on now; an older one (left by a process Android ended) isn't.
+const NETWORK_FRESH_MS: i64 = 5 * 60 * 1000;
+
+/// Telemetry's `track_played`, one per counted play, at the time it counted.
+/// Only the play's kind leaves the app: where it played from, audio or
+/// video, and the network.
+fn track_plays<R: Runtime>(app: &AppHandle<R>, db: &Database, plays: &[JournalPlay]) {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut network: Option<&'static str> = None;
+    for p in plays {
+        let track = p.track_id.and_then(|id| {
+            db.get_track_by_id(id)
+                .inspect_err(|e| log::error!("plays: reading track {id} for telemetry failed: {e}"))
+                .ok()
+        });
+        let media = if track.as_ref().is_some_and(|t| t.media_type == "video") { "video" } else { "audio" };
+        let source = match &track {
+            Some(t) if crate::downloads::local_url(app, &t.path).is_some() => "download",
+            Some(_) => "stream",
+            None => "unknown",
+        };
+        let net = if now_ms - p.counted_at <= NETWORK_FRESH_MS {
+            *network.get_or_insert_with(|| match app.player().network() {
+                Ok(n) if !n.connected => "offline",
+                Ok(n) if n.metered => "mobile",
+                Ok(_) => "wifi",
+                Err(e) => {
+                    log::error!("plays: reading the network for telemetry failed: {e}");
+                    "unknown"
+                }
+            })
+        } else {
+            "unknown"
+        };
+        crate::telemetry::track_at(
+            db,
+            "track_played",
+            crate::telemetry::props(&[("source", source), ("media", media), ("network", net)]),
+            Some(p.counted_at.div_euclid(1000).max(0) as u64),
+        );
+    }
 }
 
 fn drain_logged<R: Runtime>(app: &AppHandle<R>, when: &str) {

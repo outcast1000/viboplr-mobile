@@ -17,6 +17,7 @@ import {
 import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueEntry, QueueView } from "../queue/types";
 import { onAir, type OnAir } from "../utils/liveStream";
+import { notePlayback } from "../telemetry";
 
 /** The playback service's state (`player-event` of type "state"). */
 export interface PlayerState {
@@ -92,7 +93,8 @@ interface Playback {
   showNotice: (n: Notice) => void;
   /** `startMs`: into the start track (continuing where another device paused). */
   play: (trackIds: number[], startIndex: number, startMs?: number) => Promise<void>;
-  playStations: (stations: Station[], startIndex: number) => Promise<void>;
+  /** Resolves to whether the station started (a failure shows a notice). */
+  playStations: (stations: Station[], startIndex: number) => Promise<boolean>;
   playNext: (trackIds: number[]) => Promise<void>;
   addToQueue: (trackIds: number[]) => Promise<void>;
   remove: (keys: string[]) => Promise<void>;
@@ -183,19 +185,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playingIntent = live && !!state && state.playWhenReady && state.status !== "ended";
   const loading = live && !!state && state.status === "buffering" && state.playWhenReady;
 
+  // Usage data: a station started from a screen counts once it plays.
+  const playingNow = live && state?.playing && current && state.mediaId === current.key ? (current.live ? "station" : "song") : null;
+  useEffect(() => notePlayback(playingNow), [playingNow]);
+
   const streamTitle = live && state?.mediaId === current?.key ? (state?.streamTitle ?? null) : null;
   const air = useMemo(() => (current ? onAir(current, streamTitle) : null), [current, streamTitle]);
 
   /** Runs an action; a failure becomes a visible notice (feedback rule). */
-  const run = useCallback(async (what: string, f: () => Promise<unknown>) => {
+  const attempt = useCallback(async (what: string, f: () => Promise<unknown>): Promise<boolean> => {
     setNotice(null);
     try {
       await f();
+      return true;
     } catch (e) {
       console.error(`${what} failed`, e);
       setNotice({ kind: "error", text: String(e) });
+      return false;
     }
   }, []);
+  const run = useCallback(
+    async (what: string, f: () => Promise<unknown>): Promise<void> => {
+      await attempt(what, f);
+    },
+    [attempt],
+  );
 
   const value = useMemo<Playback>(() => {
     const apply = (v: QueueView) => setQueue(v);
@@ -220,7 +234,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             setNotice({ kind: "info", text: `The queue holds ${r.view.entries.length} tracks; ${r.leftOut} were left out.` });
           }
         }),
-      playStations: (stations, start) => run("queue_play_stations", async () => apply(await queuePlayStations(stations, start))),
+      playStations: (stations, start) => attempt("queue_play_stations", async () => apply(await queuePlayStations(stations, start))),
       playNext: (ids) =>
         run("queue_insert", async () => {
           apply(await queueInsert(ids, playNextPosition(currentIndex)));
@@ -243,7 +257,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       control: (action, pos) => run(`player_control ${action}`, () => playerControl(action, pos)),
       setRadioHost: (enabled) => run("player_set_radio_host", () => invoke("player_set_radio_host", { enabled })),
     };
-  }, [state, queue, currentIndex, current, air, positionMs, durationMs, playingIntent, loading, notice, run]);
+  }, [state, queue, currentIndex, current, air, positionMs, durationMs, playingIntent, loading, notice, run, attempt]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

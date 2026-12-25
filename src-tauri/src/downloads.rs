@@ -68,6 +68,16 @@ pub struct Settings {
     pub mobile_data: bool,
 }
 
+impl Quality {
+    /// Its name in telemetry.
+    pub fn name(self) -> &'static str {
+        match self {
+            Quality::Original => "original",
+            Quality::Smaller => "mp3_320",
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings { quality: Quality::Original, mobile_data: false }
@@ -503,6 +513,16 @@ fn clear_partials(dir: &Path) {
     }
 }
 
+/// How many tracks are downloaded (for telemetry's `app_started`).
+pub fn downloaded_count<R: Runtime>(app: &AppHandle<R>) -> usize {
+    let Some(state) = app.try_state::<Downloads>() else { return 0 };
+    let Ok(inner) = state.inner.lock() else {
+        log::error!("downloads: the index is unavailable; counting none");
+        return 0;
+    };
+    inner.index.done.len()
+}
+
 /// The local file of a downloaded track, as a `file://` URL for the player.
 pub fn local_url<R: Runtime>(app: &AppHandle<R>, track_path: &str) -> Option<String> {
     let state = app.try_state::<Downloads>()?;
@@ -678,6 +698,11 @@ fn worker<R: Runtime>(app: AppHandle<R>) {
                 let (still_connected, _) = network(&app);
                 if still_connected {
                     log::error!("downloads: \"{}\" failed: {e}", job.item.title);
+                    crate::telemetry::track_capped(
+                        &db,
+                        "download_failed",
+                        crate::telemetry::props(&[("quality", settings.quality.name()), ("error_kind", crate::error_kind::classify(&e))]),
+                    );
                     inner.index.fail(&job.item.path, e);
                 } else {
                     // The connection went: it is tried again once back.
@@ -887,6 +912,12 @@ pub async fn downloads_add<R: Runtime>(app: AppHandle<R>, track_ids: Vec<i64>) -
         let added = inner.index.enqueue(items);
         save_and_tell(&app, &inner);
         state.wake.notify_all();
+        drop(inner);
+        if added > 0 {
+            let mut p = crate::telemetry::props(&[("quality", read_settings(&db).quality.name())]);
+            p.insert("count".into(), serde_json::Value::from(crate::telemetry::bucket(added as i64)));
+            crate::telemetry::track(&db, "download_started", p);
+        }
         Ok(added)
     })
     .await

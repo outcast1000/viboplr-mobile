@@ -12,6 +12,8 @@ import {
   type UpdateChannel,
   type UpdateStage,
 } from "./rules";
+import { track } from "../telemetry";
+import { classifyErrorKind } from "../utils/errorKind";
 
 export interface UpdateError {
   /** Which step failed: decides whether Retry re-checks or re-installs. */
@@ -142,6 +144,9 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     );
     try {
       const status = await invoke<InstallStatus>("app_update_install");
+      // "installed" is counted at the next start, as the new version (Android
+      // usually ends this process before the answer comes back).
+      if (status !== "installed") track("app_update", { outcome: status === "notAllowed" ? "not_allowed" : "cancelled", channel: loadChannel() });
       setState((s) => ({
         ...s,
         installing: false,
@@ -159,6 +164,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       console.error("installing the update failed", e);
       const detail = errText(e);
+      track("app_update", { outcome: "failed", error_kind: classifyErrorKind(e), channel: loadChannel() });
       // `available` stays, so Retry has something to retry.
       setState((s) => ({
         ...s,

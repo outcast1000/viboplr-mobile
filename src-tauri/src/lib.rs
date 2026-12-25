@@ -15,6 +15,7 @@ pub mod db;
 mod downloader;
 mod downloads;
 pub mod error_chain;
+mod error_kind;
 pub mod image_provider;
 pub mod jellyfin;
 mod history;
@@ -44,6 +45,7 @@ mod servers;
 mod stream_titles;
 pub mod subsonic;
 pub mod sync;
+mod telemetry;
 pub mod timing;
 pub mod user_url;
 mod waveforms;
@@ -125,6 +127,8 @@ pub fn run() {
                 log::error!("HTTPS will not work: {e}");
             }
             let app_dir = app.path().app_data_dir()?;
+            // No database before this start: a new install (telemetry).
+            let fresh_install = !app_dir.join("viboplr.db").exists();
             let timer = timing::init_timer();
             let db = timer.time("Database::new", || Database::new(&app_dir)).map_err(|e| {
                 log::error!("opening the database in {} failed: {e}", app_dir.display());
@@ -162,6 +166,11 @@ pub fn run() {
                 log::error!("downloads won't run: {e}");
             }
             servers::start_auto_update(app.handle(), &db);
+            // Anonymous usage data (#13): what an earlier launch left, then
+            // this one's events; off unless the build has a website id.
+            telemetry::note_install(&db, fresh_install);
+            telemetry::follow_player(app.handle());
+            telemetry::start(db.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -253,6 +262,12 @@ pub fn run() {
             queue::player_show_video,
             queue::player_inline_video,
             plays::plays_drain,
+            telemetry::telemetry_track,
+            telemetry::telemetry_pageview,
+            telemetry::telemetry_set_client,
+            telemetry::telemetry_get_enabled,
+            telemetry::telemetry_set_enabled,
+            telemetry::telemetry_app_started,
             history::history_recent_page,
             history::history_tracks_page,
             history::history_artists_page,

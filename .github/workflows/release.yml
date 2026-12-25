@@ -201,8 +201,13 @@ jobs:
       # scrobble and sign-in fails with "Last.fm API key not available".
       # GENIUS_ACCESS_TOKEN (narration.rs) is optional: without it "Tell me about
       # this song" asks Last.fm only.
+      # VIBO_UMAMI_WEBSITE_ID (telemetry.rs): the Umami website anonymous usage
+      # data goes to, the desktop's app.viboplr.com (public: it ships in the
+      # app, as the website's tracker ships it in HTML). Builds without it
+      # send nothing.
       - name: Build the APK
         env:
+          VIBO_UMAMI_WEBSITE_ID: a06ebc98-c8a8-4262-aea5-a7733ee14b1b
           GENIUS_ACCESS_TOKEN: ${{ secrets.GENIUS_ACCESS_TOKEN }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}

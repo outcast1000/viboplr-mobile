@@ -23,6 +23,7 @@ import { BackIcon } from "./ui/icons";
 import { PageFrame } from "./ui/PageFrame";
 import { UpdateProvider } from "./update/UpdateContext";
 import { UpdateBanner } from "./update/UpdateViews";
+import { useTelemetry } from "./useTelemetry";
 
 /** One root screen, Home (search on top, the library and the shelves), with
  *  pages pushed over it. A covered page stays mounted, hidden (PageFrame), so
@@ -97,6 +98,8 @@ function Shell() {
   }, [topEntry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What's on screen, for plugins (ui.getContext).
   useUiContextFeed(top);
+  // Anonymous usage data: a pageview per screen (#13).
+  useTelemetry(top, topEntry?.id);
   const fullPlayer = top?.kind === "nowPlaying" || top?.kind === "queue";
   // Pages other than search carry a back button; search has its own in the field row.
   const withBack = top && top.kind !== "search" && top.kind !== "nowPlaying";
