@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 import {
   accountRecords,
+  accountsSaved,
   declaredAccount,
   expiredAccounts,
   markSignedOut,
@@ -109,6 +110,7 @@ describe("reporting an account", () => {
 
   it("is kept in the core's storage", async () => {
     await reportAccount("lastfm", DECL, { state: "signedIn", user: RJ });
+    await accountsSaved();
     expect(JSON.parse(store.get("__core__/accounts")!)).toEqual({ lastfm: { label: "Last.fm", status: "signedIn", user: RJ } });
   });
 
@@ -196,5 +198,31 @@ describe("clearing an expired sign-in", () => {
     expect(expiredAccounts(listAccounts([plugin("lastfm", DECL, "failed")], kept, true), true)).toEqual({});
     expect(expiredAccounts(listAccounts([plugin("lastfm")], kept, true), true)).toEqual({});
     expect(expiredAccounts(listAccounts([], kept, false), false)).toEqual({ lastfm: "Last.fm" });
+  });
+});
+
+describe("after Copilot's review", () => {
+  it("a late expired report doesn't undo the user's sign-out", () => {
+    expect(nextRecord({ label: "Last.fm", status: "signedOut" }, "Last.fm", { state: "expired" }, true)).toEqual({ label: "Last.fm", status: "signedOut" });
+  });
+
+  it("a failed sign-out puts the account back, unless the plugin reported since", async () => {
+    await reportAccount("lastfm", DECL, { state: "signedIn", user: RJ });
+    markSignedOut("lastfm").undo();
+    expect(accountRecords().lastfm).toMatchObject({ status: "signedIn", user: RJ });
+
+    const { undo } = markSignedOut("lastfm");
+    await reportAccount("lastfm", DECL, { state: "signedOut" });
+    undo();
+    expect(accountRecords().lastfm.status).toBe("signedOut");
+  });
+
+  it("saves land in order, the last one being the store as it is now", async () => {
+    await reportAccount("a", { ...DECL, label: "A" }, { state: "signedIn", user: RJ });
+    await reportAccount("b", { ...DECL, label: "B" }, { state: "signedIn", user: RJ });
+    markSignedOut("a");
+    await accountsSaved();
+    const saved = JSON.parse(store.get("__core__/accounts")!);
+    expect([saved.a.status, saved.b.status]).toEqual(["signedOut", "signedIn"]);
   });
 });

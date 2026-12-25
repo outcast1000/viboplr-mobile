@@ -127,22 +127,26 @@ export function AccountPage({ pluginId }: { pluginId: string }) {
   const account = accounts.find((a) => a.pluginId === pluginId);
   const [busy, setBusy] = useState(false);
 
-  const run = (actionId: string | undefined, what: string) => {
+  const run = (actionId: string | undefined, what: string, onFail?: () => void) => {
     if (!account || !actionId) return;
     setBusy(true);
     events
       .runAction(pluginId, actionId, {})
       .catch((e) => {
         console.error(`[plugin:${pluginId}] ${what} ("${actionId}") failed`, e);
+        onFail?.();
         playback.showNotice({ kind: "error", text: `${account.label}: ${e instanceof Error ? e.message : String(e)}` });
       })
       .finally(() => setBusy(false));
   };
   /** Signed out from the app: at once, and the plugin is told to forget its
-   *  session (also how an expired sign-in the user doesn't want ends). */
+   *  session (also how an expired sign-in the user doesn't want ends). A
+   *  signed-in account whose sign-out fails is signed in again, so the user
+   *  can retry; an expired one stays dismissed. */
   const signOut = () => {
-    markSignedOut(pluginId);
-    run(account?.declaration?.signOutAction, "sign-out");
+    const wasSignedIn = account?.status === "signedIn";
+    const { undo } = markSignedOut(pluginId);
+    run(account?.declaration?.signOutAction, "sign-out", wasSignedIn ? undo : undefined);
   };
 
   const signedIn = account?.status === "signedIn";

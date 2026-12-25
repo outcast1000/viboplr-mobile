@@ -235,6 +235,8 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   /** Asks the lines whose plugin has registered since this song's asks went
    *  out (set by the song's effect). */
   const askNewRef = useRef<() => void>(() => {});
+  /** Asks one plugin's lines again (its sign-in came back; set by the song's effect). */
+  const askPluginRef = useRef<(pluginId: string) => void>(() => {});
 
   useEffect(() => {
     const first: Record<string, LineState> = {};
@@ -312,6 +314,10 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
     askNewRef.current = () => {
       if (live && read) askStale();
     };
+    askPluginRef.current = (pluginId) => {
+      if (!live) return;
+      for (const line of on) if (line.pluginId === pluginId) ask(line, 0);
+    };
     // Back online: ask again whatever has no answer yet.
     const again = () => {
       for (const line of on) {
@@ -330,6 +336,16 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
 
   // A plugin registered its lines: ask those, and only those.
   useEffect(() => askNewRef.current(), [liveKey]);
+
+  // A sign-in that came back: its plugin's lines may have stopped retrying
+  // while it was expired, so ask them again.
+  const expiredKey = Object.keys(expired).sort().join(",");
+  const expiredBefore = useRef(expiredKey);
+  useEffect(() => {
+    const now = new Set(expiredKey ? expiredKey.split(",") : []);
+    for (const id of expiredBefore.current ? expiredBefore.current.split(",") : []) if (!now.has(id)) askPluginRef.current(id);
+    expiredBefore.current = expiredKey;
+  }, [expiredKey]);
 
   if (!track || on.length === 0) return null;
   const shown = linesToShow(on, states, !online, expired);

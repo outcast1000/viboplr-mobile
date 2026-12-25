@@ -88,6 +88,9 @@ export function nextRecord(prev: AccountRecord | undefined, label: string, repor
     case "signedIn":
       return { label, status: "signedIn", user: report.user };
     case "expired": {
+      // The user signed out just now: a late "session invalid" from the
+      // plugin doesn't bring the warning back.
+      if (userSignedOut && prev?.status === "signedOut") return { label, status: "signedOut" };
       const user = report.user ?? prev?.user;
       return { label, status: "expired", ...(user ? { user } : {}), ...(report.message ? { message: report.message } : {}) };
     }
@@ -108,10 +111,25 @@ function publish() {
   for (const fn of listeners) fn();
 }
 
+/** Writes one after another, each the store as it is when its turn comes:
+ *  the core runs each command on its own thread, so an older snapshot could
+ *  otherwise land after a newer one. */
+let saving: Promise<void> = Promise.resolve();
+let dirty = false;
 function save() {
-  invoke("plugin_storage_set", { pluginId: OWNER, key: KEY, value: JSON.stringify(records) }).catch((e) =>
-    console.error("saving the plugins' accounts failed", e),
-  );
+  if (dirty) return;
+  dirty = true;
+  saving = saving.then(() => {
+    dirty = false;
+    return invoke<void>("plugin_storage_set", { pluginId: OWNER, key: KEY, value: JSON.stringify(records) }).catch((e) =>
+      console.error("saving the plugins' accounts failed", e),
+    );
+  });
+}
+
+/** For tests: resolves once every write asked for so far has landed. */
+export function accountsSaved(): Promise<void> {
+  return saving;
 }
 
 function isRecord(v: unknown): v is AccountRecord {
@@ -175,13 +193,25 @@ export function setDeclaration(pluginId: string, account: PluginManifestAccount 
 /** The user signs out of an account from the app: it is signed out at once,
  *  whatever the plugin reports next (an expired sign-in the user doesn't
  *  want back ends here too). */
-export function markSignedOut(pluginId: string) {
+export function markSignedOut(pluginId: string): { undo: () => void } {
   signOuts.set(pluginId, Date.now());
   const prev = records[pluginId];
-  if (!prev || prev.status === "signedOut") return;
-  records = { ...records, [pluginId]: { label: prev.label, status: "signedOut" } };
+  if (!prev || prev.status === "signedOut") return { undo: () => {} };
+  const mine: AccountRecord = { label: prev.label, status: "signedOut" };
+  records = { ...records, [pluginId]: mine };
   save();
   publish();
+  return {
+    // The plugin's sign-out failed: back to what it was, unless the plugin
+    // has reported since.
+    undo: () => {
+      signOuts.delete(pluginId);
+      if (records[pluginId] !== mine) return;
+      records = { ...records, [pluginId]: prev };
+      save();
+      publish();
+    },
+  };
 }
 
 /** The plugins whose sign-in expired, to their label: among the accounts
