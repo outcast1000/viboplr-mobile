@@ -120,7 +120,7 @@ export function LiveRadioShelf() {
       )}
       <div className="shelf">
         {stations.map((s) => (
-          <button key={s.id} className="tile" onClick={() => void play(s)} {...longPress(() => void menu(s))}>
+          <button key={s.id} className="tile" onClick={() => void play(s)} {...longPress((el) => void menu(s, {}, el))}>
             <StationArt src={s.image} className="tile-art" />
             <span className="tile-title">{s.name}</span>
             <span className="hint tile-sub">{subtitle(s, onAir(s), now)}</span>

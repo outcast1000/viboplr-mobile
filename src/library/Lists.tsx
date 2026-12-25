@@ -157,7 +157,7 @@ export function TrackRows({
           <button
             className={t.id === current ? "item current" : "item"}
             onClick={() => void play(tracks, i)}
-            {...longPress(() => void menus.track(menuTrack(t)))}
+            {...longPress((el) => void menus.track(menuTrack(t), el))}
           >
             {numbered ? (
               <span className="num">{t.track_number ?? ""}</span>
@@ -182,7 +182,7 @@ export function TrackRows({
               </span>
             </span>
           </button>
-          <button className="icon ghost" aria-label={`More for ${t.title}`} onClick={() => void menus.track(menuTrack(t))}>
+          <button className="icon ghost" aria-label={`More for ${t.title}`} onClick={(e) => void menus.track(menuTrack(t), e.currentTarget)}>
             <MoreIcon size={20} />
           </button>
         </li>
@@ -206,7 +206,7 @@ export function AlbumRows({ albums }: { albums: Album[] }) {
     <ul className="list">
       {albums.map((a) => (
         <li key={a.id}>
-          <button className="item" onClick={() => nav.push({ kind: "album", album: a })} {...longPress(() => void menus.album(a))}>
+          <button className="item" onClick={() => nav.push({ kind: "album", album: a })} {...longPress((el) => void menus.album(a, el))}>
             <Art trackId={a.id} subject="album" px={128} className="item-art" />
             <span className="item-text">
               <span className="item-title">{a.title}</span>
@@ -230,7 +230,7 @@ export function ArtistRows({ artists }: { artists: Artist[] }) {
     <ul className="list">
       {artists.map((a) => (
         <li key={a.id}>
-          <button className="item" onClick={() => nav.push({ kind: "artist", artist: a })} {...longPress(() => void menus.artist(a))}>
+          <button className="item" onClick={() => nav.push({ kind: "artist", artist: a })} {...longPress((el) => void menus.artist(a, el))}>
             <Art trackId={a.id} subject="artist" px={128} className="item-art round" />
             <span className="item-text">
               <span className="item-title">{a.name}</span>
@@ -268,7 +268,7 @@ export function AlbumShelf({ albums }: { albums: Album[] }) {
   return (
     <div className="shelf">
       {albums.map((a) => (
-        <button key={a.id} className="tile" onClick={() => nav.push({ kind: "album", album: a })} {...longPress(() => void menus.album(a))}>
+        <button key={a.id} className="tile" onClick={() => nav.push({ kind: "album", album: a })} {...longPress((el) => void menus.album(a, el))}>
           <Art trackId={a.id} subject="album" px={512} className="tile-art" />
           <span className="tile-title">{a.title}</span>
           <span className="hint tile-sub">{a.artist_name ?? ""}</span>
@@ -445,7 +445,7 @@ export function ArtistView({ artist }: { artist: Artist }) {
           <TitleLine entity={artistEntity(artist)} />
         </div>
         <div className="hero-actions">
-          <button className="icon secondary" aria-label={`More for ${artist.name}`} onClick={() => void menus.artist(artist)}>
+          <button className="icon secondary" aria-label={`More for ${artist.name}`} onClick={(e) => void menus.artist(artist, e.currentTarget)}>
             <MoreIcon size={20} />
           </button>
         </div>

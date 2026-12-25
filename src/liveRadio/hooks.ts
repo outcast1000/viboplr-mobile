@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { onSavedApplied } from "../plugins/api";
-import { showMenu } from "../ui/menu";
+import { showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
 import { radio, sameStation, stationOfEntry, type Mine, type OnAirSong, type Station } from "./api";
 
@@ -193,24 +193,25 @@ export function onHeard(fn: () => void): () => void {
 }
 
 /** A station's long-press sheet: play, star or unstar, what it played, more
- *  like this, and its details. `isFavorite` is read from the core when not given. */
+ *  like this, and its details. Whether it is a favorite is read from the core
+ *  first; `anchor` (the pressed element) shows a spinner if that is slow. */
 export function useStationMenu() {
   const nav = useNav();
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
   const fail = useFail();
   return useCallback(
-    async (s: Station, opts: { playing?: boolean } = {}) => {
-      let favorite = false;
-      let station = s;
-      try {
-        const known = await radio.stationAt(s.url, s.name, s.image);
-        favorite = known.favorite;
-        // Known by its address: the copy with the directory's details.
-        if (s.uuid == null) station = known.station;
-      } catch (e) {
-        console.error(`reading whether "${s.name}" is a favorite failed`, e);
-      }
+    async (s: Station, opts: { playing?: boolean } = {}, anchor?: Element | null) => {
+      const { favorite, station } = await waitOn(anchor, async () => {
+        try {
+          const known = await radio.stationAt(s.url, s.name, s.image);
+          // Known by its address: the copy with the directory's details.
+          return { favorite: known.favorite, station: s.uuid == null ? known.station : s };
+        } catch (e) {
+          console.error(`reading whether "${s.name}" is a favorite failed`, e);
+          return { favorite: false, station: s };
+        }
+      });
       const items = [
         ...(opts.playing ? [] : [{ id: "play", label: "Play" }]),
         { id: "favorite", label: favorite ? "Remove from favorites" : "Add to favorites" },

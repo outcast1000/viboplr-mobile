@@ -20,17 +20,20 @@ export function SkeletonRows({ count = 8, art = "square" }: { count?: number; ar
   );
 }
 
-/** A Home shelf's tiles: art and two lines each. */
-export function SkeletonShelf({ count = 4, round = false }: { count?: number; round?: boolean }) {
+/** A Home shelf's tiles: art and two lines each, or one for a mix tile
+ *  (`mix`: its name is on the art, so only the line under it). */
+export function SkeletonShelf({ count = 4, round = false, mix = false }: { count?: number; round?: boolean; mix?: boolean }) {
   return (
     <div className="shelf" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }, (_, i) => (
         <span key={i} className="tile skel-tile">
           <span className={round ? "skel tile-art round" : "skel tile-art"} />
           {/* Lines of real text with a bar over them, so they're exactly as tall as the titles coming. */}
-          <span className="tile-title">
-            <span className="skel skel-bar" style={{ width: "80%" }}>{"\u00a0"}</span>
-          </span>
+          {!mix && (
+            <span className="tile-title">
+              <span className="skel skel-bar" style={{ width: "80%" }}>{"\u00a0"}</span>
+            </span>
+          )}
           <span className="hint tile-sub">
             <span className="skel skel-bar" style={{ width: "55%" }}>{"\u00a0"}</span>
           </span>

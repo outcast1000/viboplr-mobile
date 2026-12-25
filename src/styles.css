@@ -718,6 +718,22 @@ body::before {
 .tile-title {
   font-weight: 500;
 }
+/* A Home shelf that loaded empty: a note over a tile row's height (#9). */
+.shelf-empty {
+  position: relative;
+}
+.shelf-empty-note {
+  position: absolute;
+  inset: 0 16px 4px;
+  margin: 0;
+  padding: 16px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  line-height: 1.45;
+  border-radius: 12px;
+  background: var(--surface);
+}
 
 /* Home: Continue from another device */
 .continue-card {
@@ -1638,34 +1654,91 @@ button.library-jump .accent {
   overflow-wrap: anywhere;
 }
 
-/* Touch feedback, as Android's pressed state: filled buttons darken, the
-   rest (rows, tiles, ghost buttons) take a light wash while held. */
-button {
-  transition: filter 0.15s ease, background-color 0.15s ease;
+/* Touch feedback, as Android's: a ripple from the finger (src/ui/ripple.ts)
+   on anything pressable. With reduced motion there is no ripple, and the
+   pressed state is drawn instead: filled buttons darken, the rest (rows,
+   tiles, ghost buttons) take a light wash while held. */
+.ripple-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
 }
-button:active:not(:disabled) {
-  filter: brightness(0.85);
-  transition: none;
+.tile > .ripple-clip {
+  border-radius: 10px;
 }
-.item:active:not(:disabled),
-.pv-rowbtn:active:not(:disabled),
-.top-open:active,
-.continue-main:active:not(:disabled),
-button.ghost:active:not(:disabled),
-button.link:active:not(:disabled),
-button.library-jump:active,
-button.secondary:active:not(:disabled),
-.chip:active,
-.seg:active,
-.continue-close:active {
-  filter: none;
-  background-color: rgba(255, 255, 255, 0.08);
+.ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  transform: scale(0);
+  animation: ripple-grow 0.35s cubic-bezier(0.2, 0, 0, 1) forwards;
 }
-.tile:active:not(:disabled) {
-  filter: none;
+.ripple-clip.out {
+  opacity: 0;
+  transition: opacity 0.25s ease;
 }
-.tile:active:not(:disabled) .tile-art {
-  filter: brightness(0.75);
+@keyframes ripple-grow {
+  to {
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: filter 0.15s ease, background-color 0.15s ease;
+  }
+  button:active:not(:disabled) {
+    filter: brightness(0.85);
+    transition: none;
+  }
+  .item:active:not(:disabled),
+  .pv-rowbtn:active:not(:disabled),
+  .top-open:active,
+  .continue-main:active:not(:disabled),
+  button.ghost:active:not(:disabled),
+  button.link:active:not(:disabled),
+  button.library-jump:active,
+  button.secondary:active:not(:disabled),
+  .chip:active,
+  .seg:active,
+  .continue-close:active {
+    filter: none;
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+  .tile:active:not(:disabled) {
+    filter: none;
+  }
+  .tile:active:not(:disabled) .tile-art {
+    filter: brightness(0.75);
+  }
+}
+
+/* A menu gathering what it shows for over 500 ms: a spinner over the item
+   pressed, until the sheet opens (src/ui/menu.ts waitOn). */
+[data-menu-wait] {
+  pointer-events: none;
+}
+[data-menu-wait] > :not(.ripple-clip) {
+  opacity: 0.4;
+}
+[data-menu-wait]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.25);
+  border-top-color: var(--accent);
+  animation: menu-wait-spin 0.8s linear infinite;
+}
+@keyframes menu-wait-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Screen changes, as Android's: a page pushed slides in from the right (Now
@@ -1752,6 +1825,8 @@ button.secondary:active:not(:disabled),
   display: flex;
   align-items: center;
   min-height: 32px;
+  /* .field-note's top margin, which the totals line has. */
+  margin-top: 8px;
   padding: 0 16px;
 }
 .library-jump-skel .skel-line {
