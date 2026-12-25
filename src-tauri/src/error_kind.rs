@@ -8,6 +8,13 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+/// Every kind `classify` and `of_player_error` can answer (telemetry sends
+/// nothing else).
+pub const KINDS: &[&str] = &[
+    "network", "timeout", "not_found", "permission", "auth", "rate_limit", "server", "format", "disk_full", "cancelled", "dependency",
+    "parse", "unknown",
+];
+
 /// Ordered most-specific first: the first matching pattern wins. Same order
 /// and words as errorKind.ts.
 const PATTERNS: &[(&str, &str)] = &[
@@ -16,8 +23,8 @@ const PATTERNS: &[(&str, &str)] = &[
     ("auth", r"\b(401|403|unauthor(ized|ised)|forbidden|invalid (api ?key|token|credentials)|authentication failed|login required)\b"),
     ("disk_full", r"\b(enospc|no space left|disk (is )?full|insufficient (disk )?space|out of space)\b"),
     ("permission", r"\b(eacces|eperm|permission denied|access is denied|operation not permitted|read-?only file ?system)\b"),
-    ("timeout", r"\b(etimedout|timed? ?out|timeout|deadline exceeded)\b"),
     ("server", r"\b(5\d{2}|internal server error|bad gateway|service unavailable|gateway timeout)\b"),
+    ("timeout", r"\b(etimedout|timed? ?out|timeout|deadline exceeded)\b"),
     ("not_found", r"\b(404|enoent|not found|no such file|does not exist|missing file|unavailable|removed by)\b"),
     ("format", r"\b(unsupported|not supported|no decoder|codec|demux|decode (error|failed)|malformed (stream|media)|src not supported|media_err_src_not_supported|no playable source)\b"),
     ("parse", r"\b(json|unexpected token|syntax ?error|failed to parse|invalid (response|json|xml))\b"),
@@ -96,8 +103,9 @@ mod tests {
     }
 
     #[test]
-    fn every_pattern_compiles() {
+    fn every_pattern_compiles_to_a_listed_kind() {
         assert_eq!(patterns().len(), PATTERNS.len());
+        assert!(PATTERNS.iter().all(|(kind, _)| KINDS.contains(kind)));
     }
 
     #[test]

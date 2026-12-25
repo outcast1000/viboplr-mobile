@@ -148,6 +148,11 @@ export function stationStarting(source: string = stationSource()): void {
   pendingStation = { source };
 }
 
+/** The station never reached the player (the play failed): nothing to count. */
+export function stationFailed(): void {
+  pendingStation = null;
+}
+
 /** What the player plays now: a station, a song, or nothing. A station that
  *  plays after `stationStarting` is reported once; a song in between drops it
  *  (that station never played). */

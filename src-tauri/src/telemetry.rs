@@ -62,7 +62,6 @@ const MAX_PATH: usize = 120;
 /// Kept small: it is stored, and read and written on every event.
 const MAX_QUEUED: usize = 100;
 const MAX_USER_AGENT: usize = 400;
-const MAX_PROP_VALUE: usize = 64;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// The core's own row in plugin storage.
@@ -264,23 +263,49 @@ fn sanitize_path(path: Option<&str>) -> String {
     out
 }
 
-/// Props fit to send: a short enum-like string or a number per key, anything
-/// else dropped. Callers send only fixed values and counts; this bounds what a
-/// stray webview caller could put there.
+/// Every value a counted prop can take (`bucket`'s labels).
+const BUCKETS: &[&str] = &["0", "1-99", "100-999", "1k-10k", "10k-50k", "50k+"];
+
+/// The props an event may carry, each with every value it can take, or
+/// `None` for a plain number. Anything else (another key, a value off its
+/// list, text where a number goes) is dropped, so no name, title, address or
+/// message can leave the app, whoever calls. A new prop is added here first.
+fn allowed_values(key: &str) -> Option<Option<&'static [&'static str]>> {
+    let values: &'static [&'static str] = match key {
+        "source" => &[
+            "stream", "download", "unknown", "home", "search", "radio_home", "radio_onair", "radio_discover", "radio_heard",
+            "station", "now_playing", "other",
+        ],
+        "media" => &["audio", "video"],
+        "network" => &["wifi", "mobile", "offline", "unknown"],
+        "kind" => &["song", "station"],
+        "error_kind" => crate::error_kind::KINDS,
+        "server_kind" => &["subsonic", "jellyfin", "other", "unknown"],
+        "server_kinds" => &["none", "subsonic", "jellyfin", "jellyfin+subsonic"],
+        "outcome" => &["added", "failed", "installed", "cancelled", "not_allowed"],
+        "when" => &["foreground", "background"],
+        "quality" => &["original", "mp3_320"],
+        "channel" => &["stable", "beta"],
+        "where" => &["window", "promise"],
+        "count" | "tracks_bucket" | "downloads_bucket" => BUCKETS,
+        "servers" | "plugins_enabled" => return Some(None),
+        _ => return None,
+    };
+    Some(Some(values))
+}
+
+/// Props fit to send: only those `allowed_values` lists, with a listed value
+/// (or a number where a count goes). Callers send only these; this holds a
+/// stray webview caller to them too.
 fn sanitize_props(props: Option<Map<String, Value>>) -> Option<Map<String, Value>> {
     let props = props?;
-    let ok_key = |k: &str| !k.is_empty() && k.len() <= 32 && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    let ok_value = |s: &str| s.len() <= MAX_PROP_VALUE && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+' | '/'));
     Some(
         props
             .into_iter()
-            .filter(|(k, v)| {
-                ok_key(k)
-                    && match v {
-                        Value::String(s) => ok_value(s),
-                        Value::Number(_) | Value::Bool(_) => true,
-                        _ => false,
-                    }
+            .filter(|(k, v)| match (allowed_values(k), v) {
+                (Some(Some(values)), Value::String(s)) => values.contains(&s.as_str()),
+                (Some(None), Value::Number(n)) => n.as_u64().is_some_and(|n| n <= 10_000),
+                _ => false,
             })
             .collect(),
     )
@@ -809,16 +834,19 @@ mod tests {
 
     #[test]
     fn props_carry_only_enums_and_counts() {
-        let mut p = props(&[("source", "stream"), ("error_kind", "not_found"), ("bucket", "1k-10k")]);
+        let mut p = props(&[("source", "stream"), ("error_kind", "not_found"), ("count", "1k-10k")]);
         p.insert("servers".into(), Value::from(2));
-        p.insert("title".into(), Value::String("Hey Jude".into()));
+        p.insert("title".into(), Value::String("Imagine".into()));
         p.insert("message".into(), Value::String("couldn't reach https://music.example.com".into()));
         p.insert("nested".into(), serde_json::json!({ "a": 1 }));
         p.insert("Bad Key".into(), Value::String("x".into()));
+        // A known key with a value off its list, or text where a number goes.
+        p.insert("server_kind".into(), Value::String("music.example.com".into()));
+        p.insert("plugins_enabled".into(), Value::String("Imagine".into()));
         let out = sanitize_props(Some(p)).unwrap();
         let mut keys: Vec<&str> = out.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["bucket", "error_kind", "servers", "source"]);
+        assert_eq!(keys, ["count", "error_kind", "servers", "source"]);
     }
 
     #[test]
@@ -915,6 +943,19 @@ mod tests {
         kept = with_client_facts(kept, Some(&client));
         assert_eq!(kept["payload"]["screen"], "1x1");
         assert!(kept["payload"].get("data").is_none());
+    }
+
+    #[test]
+    fn every_value_the_app_sends_is_on_its_list() {
+        for b in BUCKETS {
+            assert!(sanitize_props(Some(props(&[("count", b)]))).unwrap().contains_key("count"));
+        }
+        for n in [0, 1, 99, 100, 999, 1000, 12_000, 80_000] {
+            assert!(BUCKETS.contains(&bucket(n)));
+        }
+        for k in crate::error_kind::KINDS {
+            assert!(!sanitize_props(Some(props(&[("error_kind", k)]))).unwrap().is_empty());
+        }
     }
 
     #[test]

@@ -106,6 +106,11 @@ describe("events", () => {
     t.notePlayback("station");
     t.notePlayback("station");
     expect(sent("telemetry_track").map((p) => p.props)).toEqual([{ source: "radio_discover" }]);
+    // One whose play failed isn't counted.
+    t.stationStarting("search");
+    t.stationFailed();
+    t.notePlayback("station");
+    expect(sent("telemetry_track")).toHaveLength(1);
     // One that never played (a song came first) isn't counted.
     t.stationStarting("home");
     t.notePlayback("song");

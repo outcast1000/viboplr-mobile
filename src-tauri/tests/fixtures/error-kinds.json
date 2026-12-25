@@ -8,6 +8,7 @@
   ["operation timed out", "timeout"],
   ["HTTP status client error (404 Not Found) for url", "not_found"],
   ["HTTP status server error (502 Bad Gateway)", "server"],
+  ["HTTP status server error (504 Gateway Timeout)", "server"],
   ["HTTP status server error (503 Service Unavailable)", "server"],
   ["Album unavailable on this server", "not_found"],
   ["Source error: unsupported codec", "format"],
