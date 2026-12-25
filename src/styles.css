@@ -1825,6 +1825,8 @@ button.library-jump .accent {
   display: flex;
   align-items: center;
   min-height: 32px;
+  /* .field-note's top margin, which the totals line has. */
+  margin-top: 8px;
   padding: 0 16px;
 }
 .library-jump-skel .skel-line {

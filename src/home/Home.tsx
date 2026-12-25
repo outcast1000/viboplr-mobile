@@ -178,7 +178,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
       </>
     );
   }
-  if (!lists) return <ShelfPlaceholder title="Your lists" subtitle={LISTS_SUB} />;
+  if (!lists) return <ShelfPlaceholder title="Your lists" subtitle={LISTS_SUB} mix />;
   // The desktop's cards (useHome.ts YOUR_LISTS), named as there; the subtitle
   // is the track count, as on the desktop.
   const tiles: { key: string; title: string; tracks: Track[]; icon: ReactNode; color: string }[] = [
@@ -195,7 +195,7 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
     return (
       <>
         <ShelfHead title="Your lists" subtitle={LISTS_SUB} />
-        {failed || <EmptyShelf note={EMPTY_NOTES.lists} />}
+        {failed || <EmptyShelf note={EMPTY_NOTES.lists} mix />}
       </>
     );
   }
@@ -235,13 +235,13 @@ export const EMPTY_NOTES = {
 
 /** A shelf that loaded empty: a note in a box as tall as its tiles, so the
  *  shelves under it stay where they were drawn (#9). */
-function EmptyShelf({ note }: { note: string }) {
+function EmptyShelf({ note, mix = false }: { note: string; mix?: boolean }) {
   return (
     <div className="shelf shelf-empty">
       {/* An invisible tile gives the box a tile row's exact height. */}
       <span className="tile" aria-hidden="true" style={{ visibility: "hidden" }}>
         <span className="tile-art" />
-        <span className="tile-title">{"\u00a0"}</span>
+        {!mix && <span className="tile-title">{"\u00a0"}</span>}
         <span className="hint tile-sub">{"\u00a0"}</span>
       </span>
       <p className="hint shelf-empty-note">{note}</p>
@@ -251,11 +251,11 @@ function EmptyShelf({ note }: { note: string }) {
 
 /** A shelf still loading: its heading and tiles' worth of placeholders, so
  *  it lands in place (#9). */
-function ShelfPlaceholder({ title, subtitle, round = false }: { title: string; subtitle?: string; round?: boolean }) {
+function ShelfPlaceholder({ title, subtitle, round = false, mix = false }: { title: string; subtitle?: string; round?: boolean; mix?: boolean }) {
   return (
     <>
       <ShelfHead title={title} subtitle={subtitle} />
-      <SkeletonShelf round={round} />
+      <SkeletonShelf round={round} mix={mix} />
     </>
   );
 }
@@ -270,9 +270,15 @@ function HomeSkeleton() {
       </div>
       {[0, 1].map((i) => (
         <div key={i} aria-hidden="true">
+          {/* A heading and subtitle of real text under a bar, so they are exactly as tall as the shelf heads coming. */}
           <div className="section-head">
-            <span className="section-title skel skel-line" style={{ width: "40%", height: 18 }} />
+            <h2 className="section-title" style={{ flex: 1 }}>
+              <span className="skel skel-bar" style={{ width: "40%" }}>{"\u00a0"}</span>
+            </h2>
           </div>
+          <p className="hint shelf-sub">
+            <span className="skel skel-bar" style={{ width: "60%" }}>{"\u00a0"}</span>
+          </p>
           <SkeletonShelf />
         </div>
       ))}
@@ -386,12 +392,12 @@ function MixShelf({
     );
   }
   const shown = (mixes ?? []).filter((m) => m.tracks.length > 0);
-  if (!mixes) return <ShelfPlaceholder title={title} subtitle={subtitle} />;
+  if (!mixes) return <ShelfPlaceholder title={title} subtitle={subtitle} mix />;
   if (shown.length === 0) {
     return (
       <>
         <ShelfHead title={title} subtitle={subtitle} />
-        <EmptyShelf note={empty} />
+        <EmptyShelf note={empty} mix />
       </>
     );
   }
