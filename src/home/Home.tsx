@@ -43,7 +43,8 @@ const LIBRARY_ID = "home-library";
  *  for you, Your lists, Discover by decade, Forgotten favorites; then
  *  Recently added), and last Your library (browse, Liked songs, History,
  *  Downloads). With no server: Live radio, then the offer to add one. A shelf
- *  with nothing to show is left out; one that fails says so on its own shelf.
+ *  that turns out empty keeps its place with a note of the tiles' height (#9);
+ *  one that fails says so on its own shelf.
  *
  *  Nothing moves as Home fills in (#9): it draws once the plugins' kept
  *  answers and the library's totals are in, and each library shelf still
@@ -127,24 +128,27 @@ export function Home() {
           <ContinueCard initial={keptContinue() ?? null} />
           <LiveRadioShelf />
           <RadioShelf seeds={seeds.data} error={seeds.error} />
-          <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} />
+          <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} empty={EMPTY_NOTES.madeForYou} />
           <ListsShelf lists={lists.data} error={lists.error} />
           <MixShelf
             title="Discover by decade"
             subtitle="A mix for each decade in your library"
             mixes={mixes.data ? decades(mixes.data) : null}
             error={mixes.error}
+            empty={EMPTY_NOTES.decades}
           />
           <MixShelf
             title="Forgotten favorites"
             subtitle="Old favorites you haven’t played in a while"
             mixes={forgotten.data?.map((m, i) => ({ id: i, name: forgottenMixName(m.tag), kind: "forgotten", tracks: m.tracks })) ?? null}
             error={forgotten.error}
+            empty={EMPTY_NOTES.forgotten}
           />
-          {(newest.error || !newest.data || albums.length > 0) && <ShelfHead title="Recently added" subtitle="Albums new to your library" />}
+          <ShelfHead title="Recently added" subtitle="Albums new to your library" />
           {!newest.data && !newest.error && <SkeletonShelf />}
           {newest.error && <p className="error pad">Couldn't load recently added albums: {newest.error}</p>}
           {albums.length > 0 && <AlbumShelf albums={albums} />}
+          {newest.data && albums.length === 0 && <EmptyShelf note={EMPTY_NOTES.recent} />}
           <ShelfHead id={LIBRARY_ID} title="Your library" subtitle="Browse everything, and what you liked, played and downloaded" />
           <LibraryItems />
         </>
@@ -188,12 +192,12 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
   const shown = tiles.filter((t) => t.tracks.length > 0);
   const failed = lists.failed.length > 0 && <p className="error pad">Couldn't load {lists.failed.join(", ")}.</p>;
   if (shown.length === 0) {
-    return failed ? (
+    return (
       <>
         <ShelfHead title="Your lists" subtitle={LISTS_SUB} />
-        {failed}
+        {failed || <EmptyShelf note={EMPTY_NOTES.lists} />}
       </>
-    ) : null;
+    );
   }
   return (
     <>
@@ -218,6 +222,32 @@ function ListsShelf({ lists, error }: { lists: YourLists | null; error: string |
 
 const RADIO_TITLE = "Stations from your library";
 const RADIO_SUB = "Endless radio spun from songs you’ll like";
+
+/** What a Home shelf says when it turns out empty, in place of its tiles. */
+export const EMPTY_NOTES = {
+  radio: "Stations start from songs in your library. Once it has synced, they show here.",
+  madeForYou: "Mixes come from what you play. Play some music and they show here.",
+  lists: "Lists come from your plays and likes. Play or like some songs and they show here.",
+  decades: "No decade has enough songs for a mix yet.",
+  forgotten: "Nothing forgotten yet: favorites show here once you haven’t played them in a while.",
+  recent: "No albums were added recently.",
+} as const;
+
+/** A shelf that loaded empty: a note in a box as tall as its tiles, so the
+ *  shelves under it stay where they were drawn (#9). */
+function EmptyShelf({ note }: { note: string }) {
+  return (
+    <div className="shelf shelf-empty">
+      {/* An invisible tile gives the box a tile row's exact height. */}
+      <span className="tile" aria-hidden="true" style={{ visibility: "hidden" }}>
+        <span className="tile-art" />
+        <span className="tile-title">{"\u00a0"}</span>
+        <span className="hint tile-sub">{"\u00a0"}</span>
+      </span>
+      <p className="hint shelf-empty-note">{note}</p>
+    </div>
+  );
+}
 
 /** A shelf still loading: its heading and tiles' worth of placeholders, so
  *  it lands in place (#9). */
@@ -292,7 +322,14 @@ function RadioShelf({ seeds, error }: { seeds: Track[] | null; error: string | n
   const startRadio = useRadio();
   const [starting, setStarting] = useState<number | null>(null);
   if (!error && !seeds) return <ShelfPlaceholder title={RADIO_TITLE} subtitle={RADIO_SUB} round />;
-  if (!error && seeds!.length === 0) return null;
+  if (!error && seeds!.length === 0) {
+    return (
+      <>
+        <ShelfHead title={RADIO_TITLE} subtitle={RADIO_SUB} />
+        <EmptyShelf note={EMPTY_NOTES.radio} />
+      </>
+    );
+  }
   return (
     <>
       <ShelfHead title={RADIO_TITLE} subtitle={RADIO_SUB} />
@@ -325,7 +362,20 @@ function TrackTileArt({ track, className }: { track: Track; className: string })
 }
 
 /** Mix cards: a tap plays the mix from the top. */
-function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?: string; mixes: HomeMix[] | null; error: string | null }) {
+function MixShelf({
+  title,
+  subtitle,
+  mixes,
+  error,
+  empty,
+}: {
+  title: string;
+  subtitle?: string;
+  mixes: HomeMix[] | null;
+  error: string | null;
+  /** The note when there is no mix to show. */
+  empty: string;
+}) {
   const playback = usePlayback();
   if (error) {
     return (
@@ -337,7 +387,14 @@ function MixShelf({ title, subtitle, mixes, error }: { title: string; subtitle?:
   }
   const shown = (mixes ?? []).filter((m) => m.tracks.length > 0);
   if (!mixes) return <ShelfPlaceholder title={title} subtitle={subtitle} />;
-  if (shown.length === 0) return null;
+  if (shown.length === 0) {
+    return (
+      <>
+        <ShelfHead title={title} subtitle={subtitle} />
+        <EmptyShelf note={empty} />
+      </>
+    );
+  }
   return (
     <>
       <ShelfHead title={title} subtitle={subtitle} />

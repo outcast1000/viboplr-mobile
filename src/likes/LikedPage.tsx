@@ -71,7 +71,7 @@ export function LikedPage() {
                 className={r.track_id != null && r.track_id === current ? "item current" : "item"}
                 disabled={r.track_id == null}
                 onClick={() => void play(r)}
-                {...longPress(() => void menus.track(song))}
+                {...longPress((el) => void menus.track(song, el))}
               >
                 <Art trackId={r.track_id} px={128} className="item-art" />
                 <span className="item-text">
@@ -83,7 +83,7 @@ export function LikedPage() {
                   </span>
                 </span>
               </button>
-              <button className="icon ghost" aria-label={`More for ${r.name}`} onClick={() => void menus.track(song)}>
+              <button className="icon ghost" aria-label={`More for ${r.name}`} onClick={(e) => void menus.track(song, e.currentTarget)}>
                 <MoreIcon size={20} />
               </button>
             </li>

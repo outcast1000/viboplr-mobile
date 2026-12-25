@@ -35,7 +35,7 @@ export function StationRows({
             <button
               className={isPlaying ? "item current" : "item"}
               onClick={() => void play(s)}
-              {...longPress(() => void menu(s, { playing: isPlaying && playingIntent }))}
+              {...longPress((el) => void menu(s, { playing: isPlaying && playingIntent }, el))}
             >
               <StationArt src={s.image} className="item-art" />
               <span className="item-text">

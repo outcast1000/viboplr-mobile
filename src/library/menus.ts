@@ -11,7 +11,7 @@ import {
 } from "../likes/api";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
-import { showMenu } from "../ui/menu";
+import { showMenu, waitOn } from "../ui/menu";
 import { events } from "../plugins/events";
 import { pluginMenuItems, type PluginMenuEntry } from "../plugins/host";
 import { useRadio } from "../radio/radio";
@@ -50,21 +50,25 @@ export function useMenus() {
     return true;
   };
 
-  async function track(t: MenuTrack) {
-    let liked: LikeState = 0;
-    try {
-      liked = await trackLikeState(t);
-    } catch (e) {
-      console.error(`reading the like of "${t.title}" for its menu failed`, e);
-    }
-    let download: TrackDownload | undefined;
-    if (t.trackId != null) {
-      try {
-        download = (await downloadStates([t.trackId])).get(t.trackId);
-      } catch (e) {
-        console.error(`reading the download state of "${t.title}" for its menu failed`, e);
-      }
-    }
+  /** `anchor`: the pressed element, which shows a spinner if the reads
+   *  before the sheet take a while (`waitOn`). */
+  async function track(t: MenuTrack, anchor?: Element | null) {
+    const [liked, download] = await waitOn(anchor, () =>
+      Promise.all([
+        trackLikeState(t).catch((e): LikeState => {
+          console.error(`reading the like of "${t.title}" for its menu failed`, e);
+          return 0;
+        }),
+        t.trackId == null
+          ? Promise.resolve(undefined)
+          : downloadStates([t.trackId])
+              .then((m) => m.get(t.trackId!))
+              .catch((e): TrackDownload | undefined => {
+                console.error(`reading the download state of "${t.title}" for its menu failed`, e);
+                return undefined;
+              }),
+      ]),
+    );
     const plugins = pluginMenuItems("track");
     let choice: string | null;
     try {
@@ -127,21 +131,24 @@ export function useMenus() {
     }
   }
 
-  async function album(a: Album) {
+  async function album(a: Album, anchor?: Element | null) {
     const plugins = pluginMenuItems("album");
     const ref: EntityRef = { kind: "album", name: a.title, artist: a.artist_name };
-    const liked = await readEntityLike(ref);
-    let ids: number[] | null = null;
-    let offline: ReturnType<typeof albumDownloadState> = "none";
-    let unfinished: number[] = [];
-    try {
-      ids = (await albumTracks(a.id)).map((t) => t.id);
-      const states = await downloadStates(ids);
-      offline = albumDownloadState(ids, states);
-      unfinished = unfinishedIds(ids, states);
-    } catch (e) {
-      console.error(`reading the tracks of "${a.title}" for its menu failed`, e);
-    }
+    const [liked, { ids, offline, unfinished }] = await waitOn(anchor, () =>
+      Promise.all([
+        readEntityLike(ref),
+        (async (): Promise<{ ids: number[] | null; offline: ReturnType<typeof albumDownloadState>; unfinished: number[] }> => {
+          try {
+            const trackIds = (await albumTracks(a.id)).map((t) => t.id);
+            const states = await downloadStates(trackIds);
+            return { ids: trackIds, offline: albumDownloadState(trackIds, states), unfinished: unfinishedIds(trackIds, states) };
+          } catch (e) {
+            console.error(`reading the tracks of "${a.title}" for its menu failed`, e);
+            return { ids: null, offline: "none", unfinished: [] };
+          }
+        })(),
+      ]),
+    );
     let choice: string | null;
     try {
       choice = await showMenu(a.title, [a.artist_name, a.year].filter(Boolean).join(" · ") || null, [
@@ -202,10 +209,10 @@ export function useMenus() {
     }
   }
 
-  async function artist(a: Artist) {
+  async function artist(a: Artist, anchor?: Element | null) {
     const plugins = pluginMenuItems("artist");
     const ref: EntityRef = { kind: "artist", name: a.name };
-    const liked = await readEntityLike(ref);
+    const liked = await waitOn(anchor, () => readEntityLike(ref));
     let choice: string | null;
     try {
       choice = await showMenu(a.name, null, [

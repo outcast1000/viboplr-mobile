@@ -175,14 +175,17 @@ function TrackHistory({
               className={playable && r.display_track_id === current ? "item current" : "item"}
               disabled={!playable}
               onClick={() => void play(i)}
-              {...longPress(() =>
-                void menus.track({
-                  trackId: r.display_track_id,
-                  title: r.display_title,
-                  artist: r.display_artist,
-                  album: r.display_album,
-                  durationSecs: r.display_duration_secs,
-                }),
+              {...longPress((el) =>
+                void menus.track(
+                  {
+                    trackId: r.display_track_id,
+                    title: r.display_title,
+                    artist: r.display_artist,
+                    album: r.display_album,
+                    durationSecs: r.display_duration_secs,
+                  },
+                  el,
+                ),
               )}
             >
               {ranked && <span className="num">{(r as HistoryMostPlayed).rank}</span>}
