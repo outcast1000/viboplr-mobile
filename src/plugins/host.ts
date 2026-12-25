@@ -14,6 +14,7 @@ import { buildMobileApi, type HostSnapshot, type NavigateKind } from "./api";
 import { events } from "./events";
 import { syncInfoTypes } from "./information";
 import { forMobile, type MobileManifest, type PluginManifest } from "./mobileRules";
+import { declaredAccount, setDeclaration } from "./accounts";
 
 interface ListedPlugin {
   id: string;
@@ -133,6 +134,8 @@ async function start(p: ListedPlugin, opts: HostOptions): Promise<LoadedPlugin> 
     console.info(`[plugin:${p.id}] not available on mobile:`, [...rules.deniedContributes, ...rules.deniedPermissions].join(", "));
   }
   const permissions = p.manifest.permissions ?? [];
+  const account = declaredAccount(p.id, rules.manifest);
+  setDeclaration(p.id, account);
   const t0 = performance.now();
   try {
     const control = await startWorkerPlugin({
@@ -148,6 +151,7 @@ async function start(p: ListedPlugin, opts: HostOptions): Promise<LoadedPlugin> 
           loaded.map((l) => ({ id: l.id, name: l.name, version: l.version, enabled: l.status.state === "active" })),
         navigate: opts.navigate,
         setViewData: (viewId, data) => setView(p.id, viewId, data),
+        account,
         runAction: (actionId) => {
           events.runAction(p.id, actionId, {}).catch((e) => {
             console.error(`[plugin:${p.id}] action "${actionId}" failed`, e);

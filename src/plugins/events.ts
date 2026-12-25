@@ -36,6 +36,7 @@ interface PluginHandlers {
 }
 
 const plugins = new Map<string, PluginHandlers>();
+const actionObservers = new Set<(pluginId: string, actionId: string) => void>();
 const scrobbleReportListeners = new Set<(pluginId: string, report: unknown) => void>();
 
 function of(pluginId: string): PluginHandlers {
@@ -116,7 +117,16 @@ export const events = {
   async runAction(pluginId: string, actionId: string, payload: unknown): Promise<void> {
     const fn = plugins.get(pluginId)?.actions.get(actionId);
     if (!fn) throw new Error(`the plugin has no "${actionId}" action`);
+    // Before the handler: what it reports while it runs is its answer.
+    for (const observe of actionObservers) observe(pluginId, actionId);
     await fn(payload);
+  },
+  /** Be told of every plugin action run (accounts.ts: a sign-out is the user's). */
+  observeActions(fn: (pluginId: string, actionId: string) => void): () => void {
+    actionObservers.add(fn);
+    return () => {
+      actionObservers.delete(fn);
+    };
   },
   /** Run a plugin's `contextMenu.onAction` handler (a long-press item). */
   async runMenuAction(pluginId: string, actionId: string, target: unknown): Promise<void> {

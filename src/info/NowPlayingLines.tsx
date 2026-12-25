@@ -9,6 +9,9 @@ import { getAnswers, isFresh, putAnswer } from "../plugins/answers";
 import { events } from "../plugins/events";
 import { onPluginsChanged, pluginsHaveStarted, pluginsStarted } from "../plugins/host";
 import { recordPluginError } from "../plugins/pluginErrors";
+import { expiredAccounts } from "../plugins/accounts";
+import { useAccounts } from "../settings/Accounts";
+import { useNav } from "../nav";
 
 const STORE_KEY = "vibo.nowPlayingLines";
 
@@ -145,19 +148,32 @@ export function retryDelay(attempts: number): number | null {
   return RETRY_MS[attempts - 1] ?? null;
 }
 
+/** One entry of the lines area. */
+export type ShownLine = { kind: "text"; text: string } | { kind: "offline" } | { kind: "signIn"; pluginId: string; label: string };
+
 /** What the lines area shows: each answered line in order, and, when the
  *  phone is offline and some line has no answer, one line that says so in
  *  place of an error per line. A line that failed otherwise shows nothing
- *  (the plugin's list in Settings has the error). Pure — tested. */
+ *  (the plugin's list in Settings has the error). A plugin whose sign-in
+ *  expired (`expired`: plugin id to its account's label) shows one "Sign in
+ *  again" line in place of all its lines (#12). Pure — tested. */
 export function linesToShow(
-  keys: string[],
+  lines: Pick<NowPlayingLine, "key" | "pluginId">[],
   states: Record<string, { text: string } | { failed: true } | undefined>,
   offline: boolean,
-): ({ kind: "text"; text: string } | { kind: "offline" })[] {
-  const out: ({ kind: "text"; text: string } | { kind: "offline" })[] = [];
+  expired: Record<string, string> = {},
+): ShownLine[] {
+  const out: ShownLine[] = [];
+  const prompted = new Set<string>();
   let missing = false;
-  for (const k of keys) {
-    const st = states[k];
+  for (const line of lines) {
+    const label = expired[line.pluginId];
+    if (label != null) {
+      if (!prompted.has(line.pluginId)) out.push({ kind: "signIn", pluginId: line.pluginId, label });
+      prompted.add(line.pluginId);
+      continue;
+    }
+    const st = states[line.key];
     if (st && "text" in st) out.push({ kind: "text", text: st.text });
     else missing = true;
   }
@@ -211,11 +227,16 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   const statesRef = useRef(states);
   statesRef.current = states;
   const online = useOnline();
+  const accounts = useAccounts();
+  const expired = expiredAccounts(accounts.accounts, accounts.started);
+  const nav = useNav();
   const songKey = track ? `${String(track.artist_name ?? "")}\u0000${String(track.title ?? "")}` : "";
   const onKey = on.map((l) => l.key).join(",");
   /** Asks the lines whose plugin has registered since this song's asks went
    *  out (set by the song's effect). */
   const askNewRef = useRef<() => void>(() => {});
+  /** Asks one plugin's lines again (its sign-in came back; set by the song's effect). */
+  const askPluginRef = useRef<(pluginId: string) => void>(() => {});
 
   useEffect(() => {
     const first: Record<string, LineState> = {};
@@ -293,6 +314,10 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
     askNewRef.current = () => {
       if (live && read) askStale();
     };
+    askPluginRef.current = (pluginId) => {
+      if (!live) return;
+      for (const line of on) if (line.pluginId === pluginId) ask(line, 0);
+    };
     // Back online: ask again whatever has no answer yet.
     const again = () => {
       for (const line of on) {
@@ -312,12 +337,18 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   // A plugin registered its lines: ask those, and only those.
   useEffect(() => askNewRef.current(), [liveKey]);
 
+  // A sign-in that came back: its plugin's lines may have stopped retrying
+  // while it was expired, so ask them again.
+  const expiredKey = Object.keys(expired).sort().join(",");
+  const expiredBefore = useRef(expiredKey);
+  useEffect(() => {
+    const now = new Set(expiredKey ? expiredKey.split(",") : []);
+    for (const id of expiredBefore.current ? expiredBefore.current.split(",") : []) if (!now.has(id)) askPluginRef.current(id);
+    expiredBefore.current = expiredKey;
+  }, [expiredKey]);
+
   if (!track || on.length === 0) return null;
-  const shown = linesToShow(
-    on.map((l) => l.key),
-    states,
-    !online,
-  );
+  const shown = linesToShow(on, states, !online, expired);
   // Room for every line switched on, answered or not: the answers take a
   // second or so, and the controls below must not jump when they land.
   return (
@@ -327,6 +358,10 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
           <p key={i} className="hint">
             {s.text}
           </p>
+        ) : s.kind === "signIn" ? (
+          <button key={i} className="hint np-sign-in" onClick={() => nav.push({ kind: "account", pluginId: s.pluginId })}>
+            Sign in to {s.label} again
+          </button>
         ) : (
           <p key={i} className="hint">
             You're offline. These come back with the connection.

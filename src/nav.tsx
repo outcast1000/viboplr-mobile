@@ -18,6 +18,8 @@ export type Page =
   /** Settings: its index, or one area's sub-page. */
   | { kind: "settings"; section?: SettingsSection }
   | { kind: "pluginSettings"; pluginId: string }
+  /** One plugin's account (Settings > Accounts, #12). */
+  | { kind: "account"; pluginId: string }
   /** Live radio (src/liveRadio/): its Home, On air, Discover (a genre, or
    *  stations like one, when given) and the songs heard. */
   | { kind: "radio"; tab?: RadioTab; genre?: string; similarTo?: Station }
