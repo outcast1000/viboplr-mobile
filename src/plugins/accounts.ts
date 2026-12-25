@@ -154,10 +154,43 @@ events.observeActions((pluginId, actionId) => {
   if (declarations.get(pluginId)?.signOutAction === actionId) signOuts.set(pluginId, Date.now());
 });
 
-/** The host tells which plugins declare an account (as they load). */
+/** The host tells which plugins declare an account (as they load). A plugin
+ *  that loads without one (an update dropped it) has its kept account
+ *  forgotten: nothing could clear it any more. */
 export function setDeclaration(pluginId: string, account: PluginManifestAccount | null) {
-  if (account) declarations.set(pluginId, account);
-  else declarations.delete(pluginId);
+  if (account) {
+    declarations.set(pluginId, account);
+    return;
+  }
+  declarations.delete(pluginId);
+  void preloadAccounts().then(() => {
+    if (!records[pluginId]) return;
+    const { [pluginId]: _gone, ...rest } = records;
+    records = rest;
+    save();
+    publish();
+  });
+}
+
+/** The user signs out of an account from the app: it is signed out at once,
+ *  whatever the plugin reports next (an expired sign-in the user doesn't
+ *  want back ends here too). */
+export function markSignedOut(pluginId: string) {
+  signOuts.set(pluginId, Date.now());
+  const prev = records[pluginId];
+  if (!prev || prev.status === "signedOut") return;
+  records = { ...records, [pluginId]: { label: prev.label, status: "signedOut" } };
+  save();
+  publish();
+}
+
+/** The plugins whose sign-in expired, to their label: among the accounts
+ *  listed, only those whose plugin runs (its prompt can be acted on), or,
+ *  while the plugins start, last run's. Pure — tested. */
+export function expiredAccounts(accounts: Account[], started: boolean): Record<string, string> {
+  return Object.fromEntries(
+    accounts.filter((a) => a.status === "expired" && (a.running || !started)).map((a) => [a.pluginId, a.label]),
+  );
 }
 
 export function accountRecords(): Record<string, AccountRecord> {

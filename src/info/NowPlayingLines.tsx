@@ -9,7 +9,8 @@ import { getAnswers, isFresh, putAnswer } from "../plugins/answers";
 import { events } from "../plugins/events";
 import { onPluginsChanged, pluginsHaveStarted, pluginsStarted } from "../plugins/host";
 import { recordPluginError } from "../plugins/pluginErrors";
-import { accountRecords, onAccountsChanged } from "../plugins/accounts";
+import { expiredAccounts } from "../plugins/accounts";
+import { useAccounts } from "../settings/Accounts";
 import { useNav } from "../nav";
 
 const STORE_KEY = "vibo.nowPlayingLines";
@@ -180,15 +181,6 @@ export function linesToShow(
   return out;
 }
 
-/** The plugins whose sign-in expired, to their account's label. */
-function useExpiredAccounts(): Record<string, string> {
-  const read = () =>
-    Object.fromEntries(Object.entries(accountRecords()).filter(([, r]) => r.status === "expired").map(([id, r]) => [id, r.label]));
-  const [expired, setExpired] = useState(read);
-  useEffect(() => onAccountsChanged(() => setExpired(read())), []);
-  return expired;
-}
-
 /** A kept answer younger than this is drawn and not asked again. */
 export const LINE_FRESH_MS = 10 * 60_000;
 
@@ -235,7 +227,8 @@ export function NowPlayingLines({ track }: { track: Record<string, unknown> | nu
   const statesRef = useRef(states);
   statesRef.current = states;
   const online = useOnline();
-  const expired = useExpiredAccounts();
+  const accounts = useAccounts();
+  const expired = expiredAccounts(accounts.accounts, accounts.started);
   const nav = useNav();
   const songKey = track ? `${String(track.artist_name ?? "")}\u0000${String(track.title ?? "")}` : "";
   const onKey = on.map((l) => l.key).join(",");

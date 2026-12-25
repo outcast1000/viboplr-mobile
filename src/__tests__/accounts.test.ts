@@ -14,6 +14,8 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 import {
   accountRecords,
   declaredAccount,
+  expiredAccounts,
+  markSignedOut,
   listAccounts,
   nextRecord,
   parseAccountState,
@@ -166,5 +168,33 @@ describe("Settings' lines on accounts", () => {
     expect(accountStateLine(a("signedIn"))).toBe("Signed in as rj");
     expect(accountStateLine(a("expired"))).toMatch(/expired.*Sign in again/);
     expect(accountStateLine(a("signedOut"))).toBe("Signed out");
+  });
+});
+
+describe("clearing an expired sign-in", () => {
+  it("the user signs out from the app: signed out at once, and the plugin's next report doesn't bring it back", async () => {
+    await reportAccount("lastfm", DECL, { state: "signedIn", user: RJ });
+    await reportAccount("lastfm", DECL, { state: "signedOut" });
+    expect(accountRecords().lastfm.status).toBe("expired");
+    markSignedOut("lastfm");
+    expect(accountRecords().lastfm.status).toBe("signedOut");
+    await reportAccount("lastfm", DECL, { state: "signedOut" });
+    expect(accountRecords().lastfm.status).toBe("signedOut");
+  });
+
+  it("a plugin that loads without an account any more has its kept one forgotten", async () => {
+    await reportAccount("lastfm", DECL, { state: "expired" });
+    setDeclaration("lastfm", null);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(accountRecords().lastfm).toBeUndefined();
+  });
+
+  it("prompts only for a plugin that runs, or, while the plugins start, last run's", () => {
+    const kept = { lastfm: { label: "Last.fm", status: "expired" as const } };
+    expect(expiredAccounts(listAccounts([plugin("lastfm", DECL)], kept, true), true)).toEqual({ lastfm: "Last.fm" });
+    expect(expiredAccounts(listAccounts([plugin("lastfm", DECL, "failed")], kept, true), true)).toEqual({});
+    expect(expiredAccounts(listAccounts([plugin("lastfm")], kept, true), true)).toEqual({});
+    expect(expiredAccounts(listAccounts([], kept, false), false)).toEqual({ lastfm: "Last.fm" });
   });
 });

@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useNav } from "../nav";
-import { accountRecords, listAccounts, onAccountsChanged, type Account } from "../plugins/accounts";
+import { accountRecords, expiredAccounts, listAccounts, markSignedOut, onAccountsChanged, type Account } from "../plugins/accounts";
 import { events } from "../plugins/events";
 import { onPluginsChanged, pluginsHaveStarted, pluginsStarted, type LoadedPlugin } from "../plugins/host";
 import { PluginPanel } from "../plugins/PluginSettingsPage";
@@ -34,8 +34,8 @@ export function useAccounts(): { accounts: Account[]; started: boolean } {
 
 /** The Settings index's line on the accounts. Pure — tested. */
 export function accountsSummary(accounts: Account[], started: boolean): { text: string; warn: boolean } {
-  const expired = accounts.filter((a) => a.status === "expired");
-  if (expired.length > 0) return { text: `Sign in again: ${expired.map((a) => a.label).join(", ")}`, warn: true };
+  const expired = Object.values(expiredAccounts(accounts, started));
+  if (expired.length > 0) return { text: `Sign in again: ${expired.join(", ")}`, warn: true };
   if (accounts.length === 0) return { text: started ? "No plugin has an account yet" : " ", warn: false };
   return {
     text: accounts.map((a) => (a.status === "signedIn" && a.user ? `${a.label}: ${a.user.name}` : `${a.label}: signed out`)).join(" · "),
@@ -138,8 +138,15 @@ export function AccountPage({ pluginId }: { pluginId: string }) {
       })
       .finally(() => setBusy(false));
   };
+  /** Signed out from the app: at once, and the plugin is told to forget its
+   *  session (also how an expired sign-in the user doesn't want ends). */
+  const signOut = () => {
+    markSignedOut(pluginId);
+    run(account?.declaration?.signOutAction, "sign-out");
+  };
 
   const signedIn = account?.status === "signedIn";
+  const expired = account?.status === "expired";
   const canAct = !!account?.declaration && account.running && !busy;
   return (
     <section>
@@ -161,11 +168,19 @@ export function AccountPage({ pluginId }: { pluginId: string }) {
             <button
               className={signedIn ? "secondary account-action" : "account-action"}
               disabled={!canAct}
-              onClick={() => (signedIn ? run(account?.declaration?.signOutAction, "sign-out") : run(account?.declaration?.signInAction, "sign-in"))}
+              onClick={() => (signedIn ? signOut() : run(account?.declaration?.signInAction, "sign-in"))}
             >
               {signedIn ? "Sign out" : "Sign in"}
             </button>
           </div>
+          {expired && (
+            <div className="actions pad-x">
+              <span className="hint">Not using {account.label} any more?</span>
+              <button className="secondary" disabled={!canAct} onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          )}
           {account?.status === "expired" && account.message && <p className="hint warn pad-x">{account.message}</p>}
           <div className="pad-x account-panel">
             <PluginPanel pluginId={pluginId} />
