@@ -5,10 +5,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { MENU_WAIT_MS, waitOn } from "../ui/menu";
 import { PRESSABLE, pressableFrom, rippleRadius } from "../ui/ripple";
 
-/** A class list that records what was added and removed. */
+/** An element stand-in that records the attributes set and removed. */
 function anchor() {
-  const classes = new Set<string>();
-  return { classes, classList: { add: (c: string) => void classes.add(c), remove: (c: string) => void classes.delete(c) } };
+  const attrs = new Set<string>();
+  return { attrs, setAttribute: (n: string) => void attrs.add(n), removeAttribute: (n: string) => void attrs.delete(n) };
 }
 
 describe("waitOn: a spinner on the pressed item while a menu gathers (#9)", () => {
@@ -20,17 +20,17 @@ describe("waitOn: a spinner on the pressed item while a menu gathers (#9)", () =
     const p = waitOn(a, () => new Promise<number>((r) => setTimeout(() => r(7), MENU_WAIT_MS - 1)));
     await vi.advanceTimersByTimeAsync(MENU_WAIT_MS - 1);
     await expect(p).resolves.toBe(7);
-    expect(a.classes.has("menu-wait")).toBe(false);
+    expect(a.attrs.has("data-menu-wait")).toBe(false);
   });
 
   it("shows the spinner past 500 ms and takes it away when the reads end", async () => {
     const a = anchor();
     const p = waitOn(a, () => new Promise<string>((r) => setTimeout(() => r("done"), 2000)));
     await vi.advanceTimersByTimeAsync(MENU_WAIT_MS);
-    expect(a.classes.has("menu-wait")).toBe(true);
+    expect(a.attrs.has("data-menu-wait")).toBe(true);
     await vi.advanceTimersByTimeAsync(1500);
     await expect(p).resolves.toBe("done");
-    expect(a.classes.has("menu-wait")).toBe(false);
+    expect(a.attrs.has("data-menu-wait")).toBe(false);
   });
 
   it("takes the spinner away when the reads fail, and passes the failure on", async () => {
@@ -39,7 +39,7 @@ describe("waitOn: a spinner on the pressed item while a menu gathers (#9)", () =
     const settled = expect(p).rejects.toThrow("offline");
     await vi.advanceTimersByTimeAsync(900);
     await settled;
-    expect(a.classes.has("menu-wait")).toBe(false);
+    expect(a.attrs.has("data-menu-wait")).toBe(false);
   });
 
   it("just waits without an anchor", async () => {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { positionForOverlay } from "./ripple";
 
 export interface MenuItem {
   id: string;
@@ -17,22 +18,22 @@ export function showMenu(title: string, subtitle: string | null, items: MenuItem
  *  spinner (CLAUDE.md feedback rule: over 500 ms shows feedback). */
 export const MENU_WAIT_MS = 500;
 
-/** What `waitOn` marks: an element's class list (an `Element` in the app). */
+/** What `waitOn` marks (an `Element` in the app). A data attribute, not a
+ *  class: React rewrites a className it owns, which would drop the spinner. */
 export interface WaitAnchor {
-  classList: { add(c: string): void; remove(c: string): void };
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
 }
 
 /** Marks `anchor` as waiting; the spinner is drawn over it, so a host that
- *  isn't positioned gets `ripple-host` (position: relative), as for a ripple. */
+ *  isn't positioned gets a positioned box, as for a ripple. */
 function markWaiting(anchor: WaitAnchor) {
-  if (typeof Element !== "undefined" && anchor instanceof Element && getComputedStyle(anchor).position === "static") {
-    anchor.classList.add("ripple-host");
-  }
-  anchor.classList.add("menu-wait");
+  if (typeof Element !== "undefined" && anchor instanceof Element) positionForOverlay(anchor);
+  anchor.setAttribute("data-menu-wait", "");
 }
 
 /** Runs what a menu reads before it opens (like and download states, an
- *  album's tracks). Past `MENU_WAIT_MS` the pressed element gets `menu-wait`,
+ *  album's tracks). Past `MENU_WAIT_MS` the pressed element gets `data-menu-wait`,
  *  a spinner over it, until the reads end: the sheet then opens complete,
  *  never filling in after it is shown (#9). Without an anchor it only waits. */
 export async function waitOn<T>(anchor: WaitAnchor | null | undefined, gather: () => Promise<T>, delayMs = MENU_WAIT_MS): Promise<T> {
@@ -42,7 +43,7 @@ export async function waitOn<T>(anchor: WaitAnchor | null | undefined, gather: (
     return await gather();
   } finally {
     clearTimeout(timer);
-    anchor.classList.remove("menu-wait");
+    anchor.removeAttribute("data-menu-wait");
   }
 }
 

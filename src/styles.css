@@ -1658,9 +1658,6 @@ button.library-jump .accent {
    on anything pressable. With reduced motion there is no ripple, and the
    pressed state is drawn instead: filled buttons darken, the rest (rows,
    tiles, ghost buttons) take a light wash while held. */
-.ripple-host {
-  position: relative;
-}
 .ripple-clip {
   position: absolute;
   inset: 0;
@@ -1719,13 +1716,13 @@ button.library-jump .accent {
 
 /* A menu gathering what it shows for over 500 ms: a spinner over the item
    pressed, until the sheet opens (src/ui/menu.ts waitOn). */
-.menu-wait {
+[data-menu-wait] {
   pointer-events: none;
 }
-.menu-wait > :not(.ripple-clip) {
+[data-menu-wait] > :not(.ripple-clip) {
   opacity: 0.4;
 }
-.menu-wait::after {
+[data-menu-wait]::after {
   content: "";
   position: absolute;
   top: 50%;

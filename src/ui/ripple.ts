@@ -33,6 +33,13 @@ export function rippleRadius(w: number, h: number, x: number, y: number): number
   return Math.ceil(Math.hypot(dx, dy));
 }
 
+/** Gives a static `el` a positioned box (inline `position: relative`), so
+ *  an overlay with `inset: 0` covers it and nothing else. Shared with the
+ *  menu spinner (`waitOn`). */
+export function positionForOverlay(el: Element, view: (Window & typeof globalThis) | null = el.ownerDocument?.defaultView ?? null) {
+  if (view && el instanceof view.HTMLElement && view.getComputedStyle(el).position === "static") el.style.position = "relative";
+}
+
 /** Starts drawing ripples on `doc`; the returned function stops it. Called
  *  once, when the app starts. */
 export function installRipple(doc: Document = document): () => void {
@@ -49,7 +56,9 @@ export function installRipple(doc: Document = document): () => void {
     const r = rippleRadius(box.width, box.height, x, y);
     // The circle sits in a clip of the host's size and corners, so the host
     // itself only needs a positioned box; its own overflow is never touched.
-    if (view && view.getComputedStyle(host).position === "static") host.classList.add("ripple-host");
+    // Set inline, not as a class: React rewrites a className it owns when the
+    // press changes it ("seg" to "seg on"), and the clip would then cover the page.
+    positionForOverlay(host, view);
     const clip = doc.createElement("span");
     clip.className = "ripple-clip";
     clip.setAttribute("aria-hidden", "true");
@@ -114,13 +123,21 @@ export function installRipple(doc: Document = document): () => void {
     release();
   };
 
+  // A long press opens the native sheet, which takes the touch: the webview
+  // may never see the finger lift, so the ripple fades as the sheet opens.
+  const onLongPress = () => onCancel();
+
   doc.addEventListener("pointerdown", onDown, { passive: true, capture: true });
   doc.addEventListener("pointerup", onUp, { passive: true, capture: true });
   doc.addEventListener("pointercancel", onCancel, { passive: true, capture: true });
+  doc.addEventListener("contextmenu", onLongPress, { passive: true, capture: true });
+  view?.addEventListener("blur", onCancel);
   return () => {
     doc.removeEventListener("pointerdown", onDown, { capture: true });
     doc.removeEventListener("pointerup", onUp, { capture: true });
     doc.removeEventListener("pointercancel", onCancel, { capture: true });
+    doc.removeEventListener("contextmenu", onLongPress, { capture: true });
+    view?.removeEventListener("blur", onCancel);
     cancelPending();
     release();
   };
