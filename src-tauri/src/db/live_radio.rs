@@ -160,16 +160,19 @@ impl Database {
 
     /// Keep a song a station played at the time it started, which may be
     /// before the newest one's (its verdict came later), unless the song just
-    /// before or after it is the same (a reconnect, a restart). Returns it as
-    /// kept (its `at` moved on when another song has it), or None when it was
-    /// a repeat.
+    /// before or after it is the same (a reconnect, a restart): folded, since
+    /// the radio service may spell it other than the station did. Returns it
+    /// as kept (its `at` moved on when another song has it), or None when it
+    /// was a repeat.
     pub fn live_radio_heard_add(&self, song: &HeardSong) -> SqlResult<Option<HeardSong>> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         for beside in ["at <= ?1 ORDER BY at DESC", "at > ?1 ORDER BY at"] {
             let repeat: Option<bool> = tx
                 .query_row(
-                    &format!("SELECT title = ?2 AND artist = ?3 AND station = ?4 FROM live_radio_heard WHERE {beside} LIMIT 1"),
+                    &format!("SELECT strip_diacritics(unicode_lower(title)) = strip_diacritics(unicode_lower(?2))
+                             AND strip_diacritics(unicode_lower(artist)) = strip_diacritics(unicode_lower(?3)) AND station = ?4
+                         FROM live_radio_heard WHERE {beside} LIMIT 1"),
                     params![song.at, song.title, song.artist, song.station],
                     |r| r.get(0),
                 )
@@ -237,6 +240,12 @@ impl Database {
         rows.collect()
     }
 
+    /// When the newest song heard was kept (unix ms), or 0 when none is.
+    pub fn live_radio_heard_newest(&self) -> SqlResult<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COALESCE(MAX(at), 0) FROM live_radio_heard", [], |r| r.get(0))
+    }
+
     pub fn live_radio_heard_count(&self) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM live_radio_heard", [], |r| r.get(0))
@@ -296,6 +305,7 @@ mod tests {
         // Known late: it goes where it was heard, and a repeat there is one too.
         assert_eq!(db.live_radio_heard_add(&song(900, "Two")).unwrap().unwrap().at, 900);
         assert!(db.live_radio_heard_add(&song(950, "One")).unwrap().is_none());
+        assert!(db.live_radio_heard_add(&song(1500, "ÓNE")).unwrap().is_none());
         // Another song has the time: moved just past it, so ids stay unique.
         assert_eq!(db.live_radio_heard_add(&song(1000, "Three")).unwrap().unwrap().at, 1001);
         let titles: Vec<_> = db.live_radio_heard(10, None, None).unwrap().into_iter().map(|s| s.title).collect();

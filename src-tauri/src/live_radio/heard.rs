@@ -49,14 +49,37 @@ pub fn song_of(heard: &HeardTitle) -> Option<HeardSong> {
 /// player's list each time it is read) and not always in order: a title waits
 /// for its verdict while the next one may not. The player's list lives as long
 /// as this process, and so does this.
-#[derive(Default)]
-pub struct Dealt(BTreeSet<i64>);
+pub struct Dealt {
+    done: BTreeSet<i64>,
+    /// The newest song kept before this process, once read.
+    before: Option<i64>,
+    /// Added to the times not past `before`.
+    shift: i64,
+}
+
+impl Dealt {
+    const fn new() -> Dealt {
+        Dealt { done: BTreeSet::new(), before: None, shift: 0 }
+    }
+
+    /// Where a title heard `at` goes in the list. That is its own time, unless
+    /// the phone's clock was set back since the last start: below the songs of
+    /// that start it would look old, and be the first to go from a full list.
+    fn place(&mut self, at: i64) -> i64 {
+        let before = self.before.unwrap_or(0);
+        if at > before {
+            return at;
+        }
+        self.shift = self.shift.max(before + 1 - at);
+        at + self.shift
+    }
+}
 
 /// More than the player keeps (`LiveNow.KEEP`, 200): one forgotten here can't
 /// come again.
 const MAX_DEALT: usize = 1000;
 
-static DEALT: Mutex<Dealt> = Mutex::new(Dealt(BTreeSet::new()));
+static DEALT: Mutex<Dealt> = Mutex::new(Dealt::new());
 
 /// Keep the songs among `titles` that weren't dealt with yet. A title still
 /// waiting for its verdict is left for when it has one, and one that couldn't
@@ -64,12 +87,22 @@ static DEALT: Mutex<Dealt> = Mutex::new(Dealt(BTreeSet::new()));
 pub fn keep(db: &Database, dealt: &Mutex<Dealt>, titles: &[HeardTitle]) -> bool {
     // Held throughout: an event and a catch-up may bring the same title at once.
     let mut dealt = dealt.lock().unwrap();
+    if dealt.before.is_none() {
+        match db.live_radio_heard_newest() {
+            Ok(at) => dealt.before = Some(at),
+            Err(e) => {
+                log::error!("live radio: reading the newest song heard failed: {e}");
+                return false;
+            }
+        }
+    }
     let mut kept = false;
     for t in titles {
-        if t.verdict == Verdict::Waiting || dealt.0.contains(&t.at) {
+        if t.verdict == Verdict::Waiting || dealt.done.contains(&t.at) {
             continue;
         }
-        if let Some(song) = song_of(t) {
+        if let Some(mut song) = song_of(t) {
+            song.at = dealt.place(t.at);
             match db.live_radio_heard_add(&song) {
                 Ok(added) => kept |= added.is_some(),
                 Err(e) => {
@@ -78,9 +111,9 @@ pub fn keep(db: &Database, dealt: &Mutex<Dealt>, titles: &[HeardTitle]) -> bool 
                 }
             }
         }
-        dealt.0.insert(t.at);
-        while dealt.0.len() > MAX_DEALT {
-            dealt.0.pop_first();
+        dealt.done.insert(t.at);
+        while dealt.done.len() > MAX_DEALT {
+            dealt.done.pop_first();
         }
     }
     kept
@@ -197,7 +230,7 @@ mod tests {
     #[test]
     fn a_title_waits_for_its_verdict_then_enters_once_with_the_time_it_started() {
         let db = Database::new_in_memory().unwrap();
-        let dealt = Mutex::default();
+        let dealt = Mutex::new(Dealt::new());
         // The first still waits; the one after it wasn't asked about.
         let second = heard(20, "B - Two", Verdict::Local);
         assert!(keep(&db, &dealt, &[heard(10, "A - One", Verdict::Waiting), second.clone()]));
@@ -213,9 +246,22 @@ mod tests {
     }
 
     #[test]
+    fn after_the_clock_was_set_back_new_songs_still_go_first() {
+        let db = Database::new_in_memory().unwrap();
+        keep(&db, &Mutex::new(Dealt::new()), &[heard(5000, "A - Ahead", Verdict::Local)]);
+        // The app starts again, with the clock right.
+        let dealt = Mutex::new(Dealt::new());
+        keep(&db, &dealt, &[heard(100, "B - One", Verdict::Local), heard(130, "B - Two", Verdict::Local)]);
+        assert_eq!(kept(&db), [(5031, "Two".to_string()), (5001, "One".to_string()), (5000, "Ahead".to_string())]);
+        // Past it, a song has its own time again.
+        keep(&db, &dealt, &[heard(9000, "B - Three", Verdict::Local)]);
+        assert_eq!(kept(&db)[0], (9000, "Three".to_string()));
+    }
+
+    #[test]
     fn the_backlog_doesnt_bring_back_what_isnt_a_song_or_was_cleared() {
         let db = Database::new_in_memory().unwrap();
-        let dealt = Mutex::default();
+        let dealt = Mutex::new(Dealt::new());
         let titles = [heard(10, "Best Hits - All Day", Verdict::NotSong), heard(20, "A - One", Verdict::Local)];
         assert!(keep(&db, &dealt, &titles));
         db.live_radio_heard_clear().unwrap();
