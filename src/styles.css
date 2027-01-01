@@ -67,6 +67,7 @@ textarea,
 .update-notes,
 .update-detail,
 .station-url,
+.station-note,
 .plugin-error-list .error {
   -webkit-user-select: text;
   user-select: text;
@@ -138,7 +139,8 @@ label {
   margin: 12px 0;
   font-size: 14px;
 }
-input {
+input,
+.modal textarea {
   font-size: 16px;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -424,6 +426,27 @@ button.icon.big {
   font-size: 20px;
   touch-action: none;
   user-select: none;
+}
+
+/* Arranging the radio's favorites: the handle stands where the star was. Rows
+   glide only while one is held, so letting go shows them at rest. */
+.arranging {
+  position: relative;
+  background: var(--bg);
+}
+.arranging.moving {
+  transition: transform 0.15s ease;
+}
+.arranging.dragging {
+  z-index: 1;
+  transition: none;
+  box-shadow: 0 4px 12px color-mix(in srgb, currentColor 20%, transparent);
+}
+.arranging .handle {
+  flex: none;
+  width: 44px;
+  padding: 12px 0;
+  text-align: center;
 }
 
 /* Layout */
@@ -1536,6 +1559,11 @@ button.watch {
 .station-hero-art svg {
   width: 48px;
   height: 48px;
+}
+.station-hero .station-note {
+  margin: 8px 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 /* One line, whatever the song: the buttons below never move. */
 .on-air-line {

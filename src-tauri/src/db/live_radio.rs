@@ -89,38 +89,55 @@ impl Database {
     }
 
     /// A favorite's refreshed value (`saved_items`), written only if it still
-    /// holds `expected`: a refresh read it before asking the directory, and
-    /// the user (or a sync) may have changed or removed it since. Checked and
-    /// written under the one connection, so nothing comes between. Stamped as
-    /// `saved_write` does. None when it changed meanwhile, or nothing would.
+    /// holds `expected`. None when it changed meanwhile, or nothing would.
     pub fn live_radio_favorite_refresh(&self, key: &str, expected: &str, value: &str, now_ms: i64) -> Result<Option<crate::db::saved_items::SyncedSavedItem>, String> {
+        let written = self.live_radio_favorites_write(&[(key.to_string(), expected.to_string(), value.to_string())], now_ms)?;
+        Ok(written.and_then(|w| w.into_iter().next()))
+    }
+
+    /// Favorites' new values (`(key, expected, value)`), written only if each
+    /// still holds `expected`: they were worked out from what was read before
+    /// (a refresh asks the directory in between), and the user or a sync may
+    /// have changed or removed one since. All or none, checked and written in
+    /// one transaction, so nothing comes between. Stamped as `saved_write`
+    /// does. None when one changed meanwhile; a value already there is left out.
+    pub fn live_radio_favorites_write(&self, items: &[(String, String, String)], now_ms: i64) -> Result<Option<Vec<crate::db::saved_items::SyncedSavedItem>>, String> {
         let owner = crate::live_radio::OWNER;
         let collection = crate::live_radio::FAVORITES;
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let have: Option<(Option<String>, i64)> = conn
-            .query_row(
-                "SELECT value, changed_at FROM plugin_saved_items WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
-                params![owner, collection, key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut written = Vec::new();
+        for (key, expected, value) in items {
+            let have: Option<(Option<String>, i64)> = tx
+                .query_row(
+                    "SELECT value, changed_at FROM plugin_saved_items WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+                    params![owner, collection, key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((Some(before), at)) = have else { return Ok(None) };
+            if before != *expected {
+                return Ok(None);
+            }
+            if before == *value {
+                continue;
+            }
+            let changed_at = now_ms.max(at + 1);
+            tx.execute(
+                "UPDATE plugin_saved_items SET value = ?4, changed_at = ?5 WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+                params![owner, collection, key, value, changed_at],
             )
-            .optional()
             .map_err(|e| e.to_string())?;
-        let Some((Some(before), at)) = have else { return Ok(None) };
-        if before != expected || before == value {
-            return Ok(None);
+            written.push(crate::db::saved_items::SyncedSavedItem {
+                collection: format!("{owner}/{collection}"),
+                key: key.clone(),
+                value: Some(value.clone()),
+                changed_at,
+            });
         }
-        let changed_at = now_ms.max(at + 1);
-        conn.execute(
-            "UPDATE plugin_saved_items SET value = ?4, changed_at = ?5 WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
-            params![owner, collection, key, value, changed_at],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(Some(crate::db::saved_items::SyncedSavedItem {
-            collection: format!("{owner}/{collection}"),
-            key: key.to_string(),
-            value: Some(value.to_string()),
-            changed_at,
-        }))
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Some(written))
     }
 
     /// The old plugin's recent stations (`(id, url, JSON)`, newest first),

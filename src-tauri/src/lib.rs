@@ -231,6 +231,8 @@ pub fn run() {
             live_radio::commands::live_radio_mine,
             live_radio::commands::live_radio_refresh,
             live_radio::commands::live_radio_set_favorite,
+            live_radio::commands::live_radio_move_favorite,
+            live_radio::commands::live_radio_edit_favorite,
             live_radio::commands::live_radio_station_at,
             live_radio::commands::live_radio_played,
             live_radio::commands::live_radio_add,

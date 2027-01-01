@@ -50,7 +50,7 @@ describe("currentIndexOf", () => {
   });
 });
 
-import { dropIndex } from "../player/QueueScreen";
+import { dropIndex, movedRow } from "../ui/rowDrag";
 
 describe("dropIndex", () => {
   it("moves a row by whole row heights, rounded", () => {
@@ -61,6 +61,10 @@ describe("dropIndex", () => {
   it("stays inside the queue", () => {
     expect(dropIndex(0, -500, 50, 6)).toBe(0);
     expect(dropIndex(5, 500, 50, 6)).toBe(5);
+  });
+  it("is where the row then is", () => {
+    expect(movedRow(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(movedRow(["a", "b", "c", "d"], 3, 1)).toEqual(["a", "d", "b", "c"]);
   });
 });
 

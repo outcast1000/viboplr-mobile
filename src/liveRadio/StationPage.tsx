@@ -6,6 +6,7 @@ import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { SkeletonRows } from "../ui/Skeleton";
 import { capitalized, describe, formatSong, formatWhen, radio, sameStation, type History, type OnAirSong, type Station } from "./api";
+import { editFavorite } from "./EditFavorite";
 import { onRadioChanges, useOnAir, usePlayingStation, usePlayStation, useSetFavorite } from "./hooks";
 import { HeardTab, usePlaySong, useSongMenu } from "./RadioPage";
 
@@ -33,8 +34,9 @@ export function StationPage({ station: given, played }: { station: Station; play
         .then((k) => {
           if (!live) return;
           setFav(k.favorite);
-          // Known by its address only: the user's copy has more to say.
-          if (given.uuid == null) setStation(k.station);
+          // A favorite has the user's name and note; known by its address
+          // only, the user's copy has more to say.
+          if (k.favorite || given.uuid == null) setStation(k.station);
         })
         .catch((e) => console.error(`reading the station "${given.name}" failed`, e));
     void read();
@@ -57,6 +59,7 @@ export function StationPage({ station: given, played }: { station: Station; play
         <StationArt src={station.image} className="station-hero-art" />
         <h1>{station.name}</h1>
         <p className="hint">{describe(station, now)}</p>
+        {favorite !== false && station.note && <p className="station-note">{station.note}</p>}
         <p className="hint on-air-line">{onAir ? `On air: ${formatSong(onAir)}` : "\u00a0"}</p>
         <div className="actions start">
           <button onClick={() => void play(station)} disabled={isPlaying}>
@@ -69,6 +72,10 @@ export function StationPage({ station: given, played }: { station: Station; play
             onClick={() => void setFavorite(station, !favorite).then((done) => done && setFav(!favorite))}
           >
             <StarIcon size={18} filled={favorite === true} /> {favorite ? "Favorite" : "Add to favorites"}
+          </button>
+          {/* Always there, so starring or reading the favorite moves nothing. */}
+          <button className="secondary" disabled={!favorite} onClick={() => editFavorite(station)}>
+            Edit name and note…
           </button>
           {station.tags.length > 0 && (
             <button className="secondary" onClick={() => nav.push({ kind: "radio", tab: "discover", similarTo: station })}>

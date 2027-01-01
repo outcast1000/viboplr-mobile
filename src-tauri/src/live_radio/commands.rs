@@ -15,7 +15,7 @@ use crate::AppState;
 use super::directory::{self, Country, Filters, SearchPage};
 use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
-use super::{migrate, playlist, store, trim, Station};
+use super::{favorites, migrate, playlist, store, trim, Station};
 
 /// The webview hands these to the sync providers (`saved.sync.onLocalChange`),
 /// as it does a plugin's own `saved.put`.
@@ -158,6 +158,51 @@ pub async fn live_radio_set_favorite<R: Runtime>(app: AppHandle<R>, state: State
     .await
 }
 
+/// Move a favorite to the place `to` (from 0) in the user's order.
+#[tauri::command]
+pub async fn live_radio_move_favorite<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, to: usize) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_move_favorite", move || {
+        announce(&app, favorites::move_to(&db, &id, to)?);
+        Ok(())
+    })
+    .await
+}
+
+/// Change a favorite's name and note; what is left out stays. An empty name
+/// gives back the directory's, asked for at once. Returns why that name
+/// couldn't be had yet, to tell the user.
+#[tauri::command]
+pub async fn live_radio_edit_favorite<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    id: String,
+    name: Option<String>,
+    note: Option<String>,
+) -> Result<Option<String>, String> {
+    let db = state.db.clone();
+    blocking("live_radio_edit_favorite", move || {
+        let edited = favorites::edit(&db, &id, name.as_deref(), note.as_deref())?;
+        announce(&app, edited.changes);
+        let Some(uuid) = edited.listed_name_of else { return Ok(None) };
+        match store::refresh(&db, true) {
+            Ok(r) => {
+                let (fresh, changes) = r.map(|r| (r.fresh, r.changes)).unwrap_or_default();
+                let listed = fresh.contains_key(&uuid);
+                remember_today(&fresh.into_values().collect::<Vec<_>>());
+                announce(&app, changes);
+                Ok((!listed).then(|| "The station directory doesn't list this station any more, so it keeps the name it had.".to_string()))
+            }
+            // The edit is kept; the next refresh that works brings the name.
+            Err(e) => {
+                log::error!("live radio: asking the directory for the name of {uuid} failed: {e}");
+                Ok(Some("Couldn't reach the station directory. Its name for this station comes back once it can be reached.".to_string()))
+            }
+        }
+    })
+    .await
+}
+
 /// A station the app plays (a queue entry, Now Playing) as live radio knows
 /// it: a favorite or recent one at that address, else one made from it.
 #[derive(Debug, Clone, Serialize)]
@@ -211,7 +256,8 @@ pub async fn live_radio_add<R: Runtime>(app: AppHandle<R>, state: State<'_, AppS
             "Couldn't read a stream address from that playlist file. Try the station's direct stream address.".to_string()
         })?;
         announce(&app, store::set_favorite(&db, &station, true)?);
-        Ok(station)
+        // One that was a favorite already keeps the name it has there.
+        Ok(store::favorites(&db)?.into_iter().find(|f| f.same(&station)).unwrap_or(station))
     })
     .await
 }
@@ -356,8 +402,9 @@ pub async fn live_radio_shelf<R: Runtime>(app: AppHandle<R>, state: State<'_, Ap
     .await
 }
 
-/// Search's stations: the user's own matching ones first (a station added by
-/// its address is in no directory), then the directory's by name.
+/// Search's stations: the user's own matching ones first, by name, then by
+/// their note (a station added by its address is in no directory), then the
+/// directory's by name.
 #[tauri::command]
 pub async fn live_radio_find(state: State<'_, AppState>, query: String, limit: usize) -> Result<Vec<Station>, String> {
     let db = state.db.clone();
@@ -367,7 +414,7 @@ pub async fn live_radio_find(state: State<'_, AppState>, query: String, limit: u
         let own: Vec<Station> = if needle.is_empty() {
             Vec::new()
         } else {
-            m.favorites.into_iter().chain(m.recents).filter(|s| s.name.to_lowercase().contains(&needle)).collect()
+            favorites::matching(m.favorites.into_iter().chain(m.recents).collect(), &needle)
         };
         let f = Filters { query: trim(&query), order: "clickcount".into(), ..Filters::default() };
         let listed = match directory::get(&directory::search_path(&f, 0, limit.max(10) as u32)) {

@@ -5,7 +5,8 @@
 //! Live radio: internet stations from the Radio Browser directory
 //! (`directory`), what they play now from the Viboplr Radio service
 //! (`on_air`), suggestions from the library's genres (`suggest`), the user's
-//! favorites, recent stations and songs heard (`store`), the one-time move
+//! favorites, recent stations and songs heard (`store`), the favorites' order,
+//! names and notes (`favorites`), the one-time move
 //! from the plugin's storage (`migrate`), and the songs heard recorded from
 //! the player's own events (`heard`), so they are kept with the screen off.
 //!
@@ -16,6 +17,7 @@
 pub mod commands;
 pub mod directory;
 pub mod heard;
+pub mod favorites;
 pub mod migrate;
 pub mod on_air;
 pub mod playlist;
@@ -75,9 +77,16 @@ pub struct Station {
     /// The name is the one the user typed: a refresh keeps it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub own_name: bool,
-    /// When it was starred (unix ms): the favorites' order.
+    /// When it was starred (unix ms): its place among the favorites, until
+    /// the user moves it (`rank`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<i64>,
+    /// A favorite's place once the user moved it (`favorites::position`).
+    #[serde(default, deserialize_with = "number_or_none", skip_serializing_if = "Option::is_none")]
+    pub rank: Option<f64>,
+    /// The user's note on a favorite (`favorites::clean_note`).
+    #[serde(default, deserialize_with = "text_or_none", skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Addresses a directory refresh replaced, which a queue entry may still play.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub former_urls: Vec<String>,
@@ -98,6 +107,53 @@ pub struct Station {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+/// Another device's `rank` that isn't a number counts as none, as in the
+/// plugin, rather than making the whole favorite unreadable.
+fn number_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(Value::deserialize(d)?.as_f64())
+}
+
+fn text_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().map(String::from))
+}
+
+/// A number as JavaScript writes it: `1024`, `0.00001`, `1e-7`, where serde
+/// writes `1024.0` and `1e-5`.
+pub fn js_number(n: f64) -> String {
+    if n == 0.0 || !n.is_finite() {
+        return if n == 0.0 { "0" } else { "null" }.to_string();
+    }
+    // Rust's shortest digits that read back the same, as JavaScript's.
+    let sci = format!("{:e}", n.abs());
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits = mantissa.replace('.', "");
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    // Where the point goes, counted from the first digit.
+    let point = exponent + 1;
+    let len = digits.len() as i32;
+    let body = if (len..=21).contains(&point) {
+        format!("{digits}{}", "0".repeat((point - len) as usize))
+    } else if (1..=21).contains(&point) {
+        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+    } else if (-5..=0).contains(&point) {
+        format!("0.{}{digits}", "0".repeat(-point as usize))
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        let rest = if len > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+        format!("{}{rest}e{sign}{}", &digits[..1], exponent.abs())
+    };
+    if n < 0.0 { format!("-{body}") } else { body }
+}
+
+/// Compact JSON with its fractions as JavaScript writes them.
+struct JsFormatter;
+
+impl serde_json::ser::Formatter for JsFormatter {
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, value: f64) -> std::io::Result<()> {
+        writer.write_all(js_number(value).as_bytes())
+    }
 }
 
 /// Whitespace runs as one space, trimmed (the plugin's `trim`).
@@ -217,13 +273,18 @@ impl Station {
     }
 
     /// A favorite as a saved item's value: what `kept` keeps, its keys in one
-    /// order (the plugin's `savedValue`), so an unchanged station is never
-    /// written, and sent to the other devices, again.
+    /// order and its numbers as JavaScript writes them (the plugin's
+    /// `savedValue`, as the desktop stores it), so an unchanged station is
+    /// never written, and sent to the other devices, again.
     pub fn saved_value(&self) -> String {
         let value = serde_json::to_value(self.kept()).unwrap_or(Value::Null);
         let sorted: std::collections::BTreeMap<String, Value> =
             value.as_object().map(|m| m.clone().into_iter().collect()).unwrap_or_default();
-        serde_json::to_string(&sorted).unwrap_or_default()
+        let mut out = Vec::new();
+        if let Err(e) = sorted.serialize(&mut serde_json::Serializer::with_formatter(&mut out, JsFormatter)) {
+            log::error!("live radio: writing the favorite {} as JSON failed: {e}", self.id);
+        }
+        String::from_utf8(out).unwrap_or_default()
     }
 
     /// A playable station read back from JSON, or None.
@@ -307,5 +368,46 @@ mod tests {
         let read = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","votes":3}"#).unwrap();
         assert!(read.saved_value().contains(r#""votes":3"#));
         assert!(Station::from_json(r#"{"id":"a","name":"A","url":"nope"}"#).is_none());
+    }
+
+    #[test]
+    fn a_favorites_numbers_are_written_as_javascript_writes_them() {
+        // Each as `JSON.stringify` gives it.
+        for (n, js) in [
+            (1024.0, "1024"),
+            (0.0, "0"),
+            (-0.0, "0"),
+            (-1024.0, "-1024"),
+            (1_796_119_200_000.5, "1796119200000.5"),
+            (1536.25, "1536.25"),
+            (0.5, "0.5"),
+            (0.00001, "0.00001"),
+            (1024.0 / (1u64 << 30) as f64, "9.5367431640625e-7"),
+            (1e-7, "1e-7"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (1.5e21, "1.5e+21"),
+            (0.1 + 0.2, "0.30000000000000004"),
+        ] {
+            assert_eq!(js_number(n), js);
+        }
+    }
+
+    #[test]
+    fn a_favorite_the_desktop_wrote_is_written_back_the_same() {
+        for rank in ["1024", "1536.5", "-1024", "0.00001", "9.5367431640625e-7", "1796119200000.0002", "256.00000000000006", "0.30000000000000004"] {
+            let desktop = format!(
+                r#"{{"addedAt":5,"bitrate":128,"codec":"MP3","country":null,"homepage":null,"id":"u","image":null,"name":"X","note":"a\nb — \"c\"","ownName":true,"rank":{rank},"tags":["jazz"],"url":"https://x","uuid":"u","votes":0.5}}"#
+            );
+            let s = Station::from_json(&desktop).unwrap();
+            assert_eq!(s.note.as_deref(), Some("a\nb — \"c\""));
+            assert!(!s.extra.contains_key("rank"));
+            assert_eq!(s.saved_value(), desktop);
+        }
+        // Never moved, no note: neither is written.
+        assert!(!Station::at("https://x", None, None).saved_value().contains("rank"));
+        // A rank or note of another kind is none, and the station is still read.
+        let odd = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","rank":"first","note":7}"#).unwrap();
+        assert_eq!((odd.rank, odd.note), (None, None));
     }
 }
