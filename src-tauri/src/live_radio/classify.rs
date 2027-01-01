@@ -9,10 +9,12 @@
 //! works with the screen off and with no activity, and keeps the verdict
 //! beside the title (`LiveNow`, `LiveStation.kt`).
 //!
-//! **What is sent:** the title, the station's directory id and the name it has
-//! in the directory. Never a name the user typed (`own_name`), and nothing at
-//! all for a station without a directory id: its name and address may be
-//! private.
+//! **What is sent:** the title, the station's directory id and, when one of the
+//! directory's own answers is in memory (`commands::listed_name`), the name it
+//! gave there. Never the name on the user's copy of the station: they may have
+//! typed it, and `own_name` doesn't tell (a name they cleared stays until the
+//! directory is reached, here or on another device). Nothing at all for a
+//! station without a directory id: its name and address may be private.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -74,17 +76,15 @@ fn verdict_of(answer: &Value) -> Verdict {
     }
 }
 
-/// The question, or None for a station without a directory id: everything
-/// that leaves the phone is in this path.
-fn classify_path(station: &Station, title: &str) -> Option<String> {
-    let uuid = station.uuid.as_deref().filter(|u| !u.trim().is_empty())?;
+/// The question; everything that leaves the phone is in this path. `listed`
+/// is the directory's name for the station.
+fn classify_path(uuid: &str, listed: Option<String>, title: &str) -> String {
     let title: String = title.chars().take(TITLE_CHARS).collect();
     let mut path = format!("/json/classify?title={}&uuid={}", urlencoding::encode(&title), urlencoding::encode(uuid));
-    let name = trim(&station.name);
-    if !station.own_name && !name.is_empty() {
+    if let Some(name) = listed.map(|n| trim(&n)).filter(|n| !n.is_empty()) {
         path.push_str(&format!("&name={}", urlencoding::encode(&name)));
     }
-    Some(path)
+    path
 }
 
 /// What was asked and answered, and when asking is allowed again.
@@ -140,6 +140,7 @@ fn classify_with(
     asked: &Mutex<Asked>,
     clock: &dyn Fn() -> i64,
     settle: &dyn Fn(),
+    listed: &dyn Fn(&str) -> Option<String>,
     get: &dyn Fn(&str) -> Result<Value, Failure>,
 ) -> Verdict {
     let title = trim(title);
@@ -154,12 +155,11 @@ fn classify_with(
         settle();
         find()
     });
-    let Some((station, path)) = station.and_then(|s| classify_path(&s, &title).map(|p| (s, p))) else { return Verdict::Local };
-    let uuid = station.uuid.unwrap_or_default();
+    let Some(uuid) = station.and_then(|s| s.uuid).filter(|u| !u.trim().is_empty()) else { return Verdict::Local };
     if let Some(v) = asked.lock().unwrap().known_or_ask(&uuid, &title, clock()) {
         return v;
     }
-    let answer = get(&path);
+    let answer = get(&classify_path(&uuid, listed(&uuid), &title));
     let mut asked = asked.lock().unwrap();
     match answer {
         Ok(a) => {
@@ -177,7 +177,7 @@ fn classify_with(
 
 fn classify(db: &Database, title: &str, url: &str) -> Verdict {
     static ASKED: LazyLock<Mutex<Asked>> = LazyLock::new(Mutex::default);
-    classify_with(db, title, url, &ASKED, &now_ms, &|| std::thread::sleep(SETTLE), &super::on_air::get)
+    classify_with(db, title, url, &ASKED, &now_ms, &|| std::thread::sleep(SETTLE), &super::commands::listed_name, &super::on_air::get)
 }
 
 /// `TitleVerdictCore.classify` (the player plugin): the verdict as JSON. Also
@@ -235,6 +235,8 @@ mod tests {
         db: Database,
         asked: Mutex<Asked>,
         now: Cell<i64>,
+        /// The directory's name for the station, when it is in memory.
+        listed: Option<&'static str>,
         sent: RefCell<Vec<String>>,
     }
 
@@ -244,12 +246,12 @@ mod tests {
             for s in stations {
                 store::set_favorite(&db, s, true).unwrap();
             }
-            Rig { db, asked: Mutex::default(), now: Cell::new(1_000_000_000), sent: RefCell::default() }
+            Rig { db, asked: Mutex::default(), now: Cell::new(1_000_000_000), listed: None, sent: RefCell::default() }
         }
 
         fn say(&self, title: &str, url: &str, answer: Result<Value, Failure>) -> Verdict {
             let answer = RefCell::new(Some(answer));
-            classify_with(&self.db, title, url, &self.asked, &|| self.now.get(), &|| {}, &|path| {
+            classify_with(&self.db, title, url, &self.asked, &|| self.now.get(), &|| {}, &|_| self.listed.map(String::from), &|path| {
                 self.sent.borrow_mut().push(path.to_string());
                 answer.borrow_mut().take().expect("asked twice")
             })
@@ -278,14 +280,36 @@ mod tests {
 
     #[test]
     fn only_the_title_the_directory_id_and_its_name_are_sent() {
-        let r = Rig::new(&[listed()]);
+        let r = Rig { listed: Some("Jazz & Blues"), ..Rig::new(&[listed()]) };
         assert_eq!(r.say(" Air  -  Run ", "https://s.example/1", is_song("Air", "Run")), song("Air", "Run"));
         assert_eq!(*r.sent.borrow(), [format!("/json/classify?title=Air%20-%20Run&uuid={UUID}&name=Jazz%20%26%20Blues")]);
     }
 
     #[test]
     fn a_name_the_user_typed_is_never_sent() {
+        let typed = Station { name: "My secret jazz".into(), own_name: true, ..listed() };
+        let r = Rig::new(std::slice::from_ref(&typed));
+        r.say("Air - Run", "https://s.example/1", is_song("Air", "Run"));
+        assert_eq!(*r.sent.borrow(), [format!("/json/classify?title=Air%20-%20Run&uuid={UUID}")]);
+        // The directory's own name is sent all the same.
+        let r = Rig { listed: Some("Jazz & Blues"), ..Rig::new(&[typed]) };
+        r.say("Air - Run", "https://s.example/1", is_song("Air", "Run"));
+        assert_eq!(*r.sent.borrow(), [format!("/json/classify?title=Air%20-%20Run&uuid={UUID}&name=Jazz%20%26%20Blues")]);
+    }
+
+    #[test]
+    fn a_typed_name_that_was_cleared_is_not_sent_before_a_refresh_replaces_it() {
         let r = Rig::new(&[Station { name: "My secret jazz".into(), own_name: true, ..listed() }]);
+        super::super::favorites::edit(&r.db, UUID, Some(""), None).unwrap();
+        let left = &store::favorites(&r.db).unwrap()[0];
+        assert_eq!((left.name.as_str(), left.own_name), ("My secret jazz", false));
+        r.say("Air - Run", "https://s.example/1", is_song("Air", "Run"));
+        assert_eq!(*r.sent.borrow(), [format!("/json/classify?title=Air%20-%20Run&uuid={UUID}")]);
+    }
+
+    #[test]
+    fn with_no_directory_answer_in_memory_only_the_title_and_the_id_are_sent() {
+        let r = Rig::new(&[listed()]);
         r.say("Air - Run", "https://s.example/1", is_song("Air", "Run"));
         assert_eq!(*r.sent.borrow(), [format!("/json/classify?title=Air%20-%20Run&uuid={UUID}")]);
     }
@@ -307,7 +331,7 @@ mod tests {
         assert_eq!(r.say("Air - Run", "https://old.example", is_song("Air", "Run")), song("Air", "Run"));
         // Among the recent ones only once the wait is over.
         let r = Rig::new(&[]);
-        let got = classify_with(&r.db, "A - B", "https://s.example/1", &r.asked, &|| 0, &|| store::played(&r.db, &listed()).unwrap(), &|_| is_song("A", "B"));
+        let got = classify_with(&r.db, "A - B", "https://s.example/1", &r.asked, &|| 0, &|| store::played(&r.db, &listed()).unwrap(), &|_| None, &|_| is_song("A", "B"));
         assert_eq!(got, song("A", "B"));
     }
 
