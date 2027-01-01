@@ -248,6 +248,17 @@ class StationDataSource(
 /** A server answered a transcode with no audio (Subsonic's error document). */
 class TranscodeRefusedException(type: String) : IOException("the transcode answered $type, not audio")
 
+/** The Rust core's `stream_titles.rs`: a garbled title repaired (a local
+ *  codepage or UTF-8 read as Latin-1, `&#920;`). Quick, and asks nothing of
+ *  the network: fine on the main thread. */
+object StreamTitleCore {
+    init {
+        System.loadLibrary("viboplr_mobile_lib")
+    }
+
+    @JvmStatic external fun repair(raw: String): String
+}
+
 /** A title a station sent. */
 data class HeardTitle(val at: Long, val station: String, val title: String)
 
@@ -293,6 +304,15 @@ object LiveNow {
     }
 
     fun heard(): List<HeardTitle> = synchronized(heard) { heard.toList() }
+
+    /** The title repaired ([StreamTitleCore]), or as it came when that fails:
+     *  a title is never lost. A missing library is an Error, not an Exception. */
+    fun repaired(raw: String): String = try {
+        StreamTitleCore.repair(raw)
+    } catch (e: Throwable) {
+        Log.e("ViboPlayer", "repairing a station's title failed, using it as it came", e)
+        raw
+    }
 
     /** One line, or null when there is nothing to read in it ("-"). */
     fun cleanTitle(raw: String): String? =
