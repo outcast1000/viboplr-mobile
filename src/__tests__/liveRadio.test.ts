@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
-import { cleanStreamTitle, onAir, parseStreamSong } from "../utils/liveStream";
+import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
 
@@ -33,6 +33,23 @@ describe("stream titles", () => {
     expect(onAir(entry({}), "The Morning Show")).toEqual({ title: "The Morning Show", subtitle: "Example FM", song: null });
     expect(onAir(entry({}), null)).toEqual({ title: "Example FM", subtitle: "Live radio", song: null });
     expect(onAir(entry({ live: false, title: "Run", artist: "Air", album: "Talkie" }), null)).toMatchObject({ subtitle: "Air · Talkie", song: { title: "Run" } });
+  });
+
+  it("the radio service's word on a title goes before its looks", () => {
+    const slogan = "Best Hits - All Day";
+    expect(onAir(entry({}), slogan, { kind: "not-song" })).toEqual({ title: slogan, subtitle: "Example FM", song: null });
+    // A song in a shape the app can't read.
+    expect(onAir(entry({}), "Air ~ Run", { kind: "song", artist: "Air", title: "Run" })).toEqual({
+      title: "Run", subtitle: "Air · Example FM", song: { title: "Run", artist: "Air", album: null, durationSecs: null },
+    });
+    // Until the answer, and without one, as before.
+    for (const kind of ["waiting", "local"] as const) {
+      expect(onAir(entry({}), slogan, { kind })).toEqual(onAir(entry({}), slogan));
+      expect(onAir(entry({}), slogan, { kind }).song).toMatchObject({ artist: "Best Hits" });
+    }
+    // Plugins are told the same.
+    expect(readStreamTitle(slogan, "Example FM", { kind: "not-song" })).toEqual({ text: slogan, song: null });
+    expect(readStreamTitle("Example FM", "Example FM", { kind: "not-song" })).toEqual({ text: null, song: null });
   });
 });
 

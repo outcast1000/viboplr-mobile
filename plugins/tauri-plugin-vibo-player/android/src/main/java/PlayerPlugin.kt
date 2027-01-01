@@ -170,6 +170,37 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         main.post { send(ev) }
     }
 
+    /** A station's title is known to be a song or not: for the core's songs
+     *  heard, and for what Now Playing shows. */
+    private val verdictListener: (HeardTitle) -> Unit = { heard ->
+        val ev = jsOf(heard)
+        ev.put("type", "heard")
+        main.post {
+            send(ev)
+            controller?.let { send(stateOf(it)) }
+        }
+    }
+
+    private fun jsOf(verdict: TitleVerdict): JSObject {
+        val o = JSObject()
+        o.put("kind", verdict.kind)
+        if (verdict is TitleVerdict.Song) {
+            o.put("artist", verdict.artist)
+            o.put("title", verdict.title)
+        }
+        return o
+    }
+
+    private fun jsOf(heard: HeardTitle): JSObject {
+        val o = JSObject()
+        o.put("at", heard.at)
+        o.put("station", heard.station)
+        o.put("url", heard.url)
+        o.put("title", heard.title)
+        o.put("verdict", jsOf(heard.verdict))
+        return o
+    }
+
     /** "Tell me about this song" started, ended or failed. */
     private val narrationListener = object : Narration.Listener {
         override fun onNarration() {
@@ -193,6 +224,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         Narration.init(activity)
         Narration.addListener(narrationListener)
         LiveNow.onFailure(stationListener)
+        LiveNow.onVerdict(verdictListener)
         PlayJournal.init(activity)
         PlayJournal.addListener(journalListener)
         PlayReporter.init(activity)
@@ -304,7 +336,9 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         if (LiveStations.isLive(item)) {
             o.put("live", true)
             o.put("durationMs", null)
-            o.put("streamTitle", LiveNow.title?.takeIf { LiveNow.mediaId == item?.mediaId })
+            val air = LiveNow.now?.takeIf { LiveNow.mediaId == item?.mediaId }
+            o.put("streamTitle", air?.title)
+            o.put("streamVerdict", air?.let { jsOf(it.verdict) })
         }
         o.put("at", System.currentTimeMillis())
         return o
@@ -714,13 +748,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
             val o = stateOf(c)
             // What stations played, for a webview that was paused meanwhile.
             val heard = app.tauri.plugin.JSArray()
-            LiveNow.heard().forEach {
-                val h = JSObject()
-                h.put("at", it.at)
-                h.put("station", it.station)
-                h.put("title", it.title)
-                heard.put(h)
-            }
+            LiveNow.heard().forEach { heard.put(jsOf(it)) }
             o.put("heard", heard)
             invoke.resolve(o)
         }
@@ -729,6 +757,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     override fun onDestroy() {
         PlayJournal.removeListener(journalListener)
         LiveNow.offFailure(stationListener)
+        LiveNow.offVerdict(verdictListener)
         Narration.removeListener(narrationListener)
         // The service keeps playing; only this activity's connection goes.
         main.post {

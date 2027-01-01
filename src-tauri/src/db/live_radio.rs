@@ -158,27 +158,29 @@ impl Database {
         Ok(n > 0)
     }
 
-    /// Keep a song a station played, unless it is the one the list starts
-    /// with (a reconnect, a restart). Returns it as kept (its `at` moved past
-    /// the newest one's when not newer), or None when it was a repeat.
+    /// Keep a song a station played at the time it started, which may be
+    /// before the newest one's (its verdict came later), unless the song just
+    /// before or after it is the same (a reconnect, a restart). Returns it as
+    /// kept (its `at` moved on when another song has it), or None when it was
+    /// a repeat.
     pub fn live_radio_heard_add(&self, song: &HeardSong) -> SqlResult<Option<HeardSong>> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let last: Option<(i64, String, String, String)> = tx
-            .query_row(
-                "SELECT at, title, artist, station FROM live_radio_heard ORDER BY at DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let mut kept = song.clone();
-        if let Some((at, title, artist, station)) = last {
-            if title == song.title && artist == song.artist && station == song.station {
+        for beside in ["at <= ?1 ORDER BY at DESC", "at > ?1 ORDER BY at"] {
+            let repeat: Option<bool> = tx
+                .query_row(
+                    &format!("SELECT title = ?2 AND artist = ?3 AND station = ?4 FROM live_radio_heard WHERE {beside} LIMIT 1"),
+                    params![song.at, song.title, song.artist, song.station],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if repeat == Some(true) {
                 return Ok(None);
             }
-            if at >= kept.at {
-                kept.at = at + 1;
-            }
+        }
+        let mut kept = song.clone();
+        while tx.query_row("SELECT EXISTS (SELECT 1 FROM live_radio_heard WHERE at = ?1)", [kept.at], |r| r.get(0))? {
+            kept.at += 1;
         }
         tx.execute(
             "INSERT INTO live_radio_heard (at, title, artist, station, station_url) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -235,12 +237,6 @@ impl Database {
         rows.collect()
     }
 
-    /// When the newest song heard was kept (unix ms), or 0 when none is.
-    pub fn live_radio_heard_newest(&self) -> SqlResult<i64> {
-        let conn = self.conn.lock().unwrap();
-        conn.query_row("SELECT COALESCE(MAX(at), 0) FROM live_radio_heard", [], |r| r.get(0))
-    }
-
     pub fn live_radio_heard_count(&self) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM live_radio_heard", [], |r| r.get(0))
@@ -293,15 +289,17 @@ mod tests {
     }
 
     #[test]
-    fn a_song_the_list_starts_with_is_not_kept_twice() {
+    fn a_song_is_kept_once_in_its_place() {
         let db = Database::new_in_memory().unwrap();
         assert!(db.live_radio_heard_add(&song(1000, "One")).unwrap().is_some());
         assert!(db.live_radio_heard_add(&song(2000, "One")).unwrap().is_none());
-        // Not newer than the newest: moved just past it, so ids stay unique.
-        let kept = db.live_radio_heard_add(&song(900, "Two")).unwrap().unwrap();
-        assert_eq!(kept.at, 1001);
+        // Known late: it goes where it was heard, and a repeat there is one too.
+        assert_eq!(db.live_radio_heard_add(&song(900, "Two")).unwrap().unwrap().at, 900);
+        assert!(db.live_radio_heard_add(&song(950, "One")).unwrap().is_none());
+        // Another song has the time: moved just past it, so ids stay unique.
+        assert_eq!(db.live_radio_heard_add(&song(1000, "Three")).unwrap().unwrap().at, 1001);
         let titles: Vec<_> = db.live_radio_heard(10, None, None).unwrap().into_iter().map(|s| s.title).collect();
-        assert_eq!(titles, ["Two", "One"]);
+        assert_eq!(titles, ["Three", "One", "Two"]);
     }
 
     #[test]

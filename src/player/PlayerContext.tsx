@@ -16,7 +16,7 @@ import {
 } from "../queue/api";
 import { currentIndexOf, nextMode, playNextPosition, shuffledOrder } from "../queue/rules";
 import type { QueueEntry, QueueView } from "../queue/types";
-import { onAir, type OnAir } from "../utils/liveStream";
+import { onAir, type OnAir, type TitleVerdict } from "../utils/liveStream";
 import { notePlayback } from "../telemetry";
 
 /** The playback service's state (`player-event` of type "state"). */
@@ -41,9 +41,11 @@ export interface PlayerState {
   narration?: "off" | "looking-up" | "speaking";
   /** It does so by itself for each song. */
   radioHost?: boolean;
-  /** The item is a live station; `streamTitle` is what it says is on the air. */
+  /** The item is a live station; `streamTitle` is what it says is on the air,
+   *  and `streamVerdict` whether that is a song. */
   live?: boolean;
   streamTitle?: string | null;
+  streamVerdict?: TitleVerdict | null;
   /** Only in `player_state`: the latest titles stations sent, oldest first. */
   heard?: HeardTitle[];
   /** Wall-clock ms when the service read `positionMs`. */
@@ -55,6 +57,7 @@ export interface HeardTitle {
   at: number;
   station: string;
   title: string;
+  verdict?: TitleVerdict;
 }
 
 interface PlayerError {
@@ -135,6 +138,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       | (PlayerError & { type: "error" })
       | { type: "warning"; message: string; mediaId: string | null }
       | { type: "played" }
+      | (HeardTitle & { type: "heard" })
     >("player-event", (e) => {
       if (e.payload.type === "state") {
         setState(e.payload);
@@ -190,7 +194,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => notePlayback(playingNow), [playingNow]);
 
   const streamTitle = live && state?.mediaId === current?.key ? (state?.streamTitle ?? null) : null;
-  const air = useMemo(() => (current ? onAir(current, streamTitle) : null), [current, streamTitle]);
+  // By its text: each state brings a new object, and what is on the air only
+  // changes when this does.
+  const verdict = streamTitle != null && state?.streamVerdict ? JSON.stringify(state.streamVerdict) : null;
+  const air = useMemo(
+    () => (current ? onAir(current, streamTitle, verdict ? (JSON.parse(verdict) as TitleVerdict) : null) : null),
+    [current, streamTitle, verdict],
+  );
 
   /** Runs an action; a failure becomes a visible notice (feedback rule). */
   const attempt = useCallback(async (what: string, f: () => Promise<unknown>): Promise<boolean> => {

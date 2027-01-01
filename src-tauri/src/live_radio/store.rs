@@ -48,13 +48,17 @@ pub fn known(db: &Database, station: &Station) -> Result<Station, String> {
     if station.uuid.is_some() {
         return Ok(station.clone());
     }
-    let mine = favorites(db)?.into_iter().chain(recents(db)?).find(|s| s.same(station));
-    Ok(match mine {
+    Ok(match mine_at(db, station)? {
         // A name the user just typed wins over the one kept.
         Some(m) if station.own_name => Station { name: station.name.clone(), own_name: true, matched: station.matched.clone(), ..m },
         Some(m) => Station { matched: station.matched.clone(), ..m },
         None => station.clone(),
     })
+}
+
+/// The user's own copy of a station: the favorite or recent one that is the same.
+pub fn mine_at(db: &Database, station: &Station) -> Result<Option<Station>, String> {
+    Ok(favorites(db)?.into_iter().chain(recents(db)?).find(|s| s.same(station)))
 }
 
 /// Star or unstar a station. Starring it again keeps its place. Returns the

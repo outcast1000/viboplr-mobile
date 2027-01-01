@@ -49,15 +49,79 @@ class LiveStationTest {
     @Test
     fun titlesAreCleanedKeptOnceAndHaveTheirOwnTimes() {
         LiveNow.begin("e1")
-        assertTrue(LiveNow.setTitle("FM", "  A  -  B ", 1_000))
+        assertTrue(LiveNow.setTitle("FM", "http://fm", "  A  -  B ", 1_000_000))
         assertEquals("A - B", LiveNow.title)
-        assertFalse(LiveNow.setTitle("FM", "A - B", 2_000))
-        assertTrue(LiveNow.setTitle("FM", "C - D", 1_000))
-        assertTrue(LiveNow.setTitle("FM", " - ", 3_000))
+        assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", 2_000_000))
+        assertTrue(LiveNow.setTitle("FM", "http://fm", "C - D", 1_000_000))
+        assertTrue(LiveNow.setTitle("FM", "http://fm", " - ", 3_000_000))
         assertNull(LiveNow.title)
-        assertEquals(listOf(HeardTitle(1_000, "FM", "A - B"), HeardTitle(1_001, "FM", "C - D")), LiveNow.heard())
+        assertEquals(
+            listOf(HeardTitle(1_000_000, "FM", "http://fm", "A - B"), HeardTitle(1_000_001, "FM", "http://fm", "C - D")),
+            LiveNow.heard().takeLast(2),
+        )
         LiveNow.begin("e1")
         LiveNow.begin(null)
         assertNull(LiveNow.mediaId)
+    }
+
+    @Test
+    fun aVerdictGoesToItsTitleOnceAndNeverChangesWhatIsOnTheAir() {
+        val told = mutableListOf<HeardTitle>()
+        val listener: (HeardTitle) -> Unit = { told.add(it) }
+        LiveNow.onVerdict(listener)
+        try {
+            LiveNow.begin("v1")
+            LiveNow.setTitle("FM", "http://fm", "Best Hits - All Day", 50_000)
+            val slogan = LiveNow.now!!
+            assertEquals(TitleVerdict.Waiting, slogan.verdict)
+            LiveNow.settle(slogan.at, TitleVerdict.NotSong)
+            assertEquals(TitleVerdict.NotSong, LiveNow.now?.verdict)
+            // The wait ran out after the answer came: the answer stands.
+            LiveNow.settle(slogan.at, TitleVerdict.Local)
+            assertEquals(TitleVerdict.NotSong, LiveNow.now?.verdict)
+
+            // The next title is on the air by the time the answer comes.
+            LiveNow.setTitle("FM", "http://fm", "Air ~ Run", 60_000)
+            val late = LiveNow.now!!
+            LiveNow.setTitle("FM", "http://fm", "C - D", 61_000)
+            LiveNow.settle(late.at, TitleVerdict.Song("Air", "Run"))
+            assertEquals("C - D", LiveNow.now?.title)
+            assertEquals(TitleVerdict.Waiting, LiveNow.now?.verdict)
+            assertEquals(
+                listOf(TitleVerdict.NotSong, TitleVerdict.Song("Air", "Run"), TitleVerdict.Waiting),
+                LiveNow.heard().takeLast(3).map { it.verdict },
+            )
+            assertEquals(listOf(slogan.at to TitleVerdict.NotSong, late.at to TitleVerdict.Song("Air", "Run")), told.map { it.at to it.verdict })
+
+            // The same station plays on: nothing starts over. Another one does.
+            LiveNow.begin("v1")
+            assertEquals("C - D", LiveNow.now?.title)
+            LiveNow.begin("v2")
+            assertNull(LiveNow.now)
+        } finally {
+            LiveNow.offVerdict(listener)
+            LiveNow.begin(null)
+        }
+    }
+
+    @Test
+    fun anAnswerThatCantBeUsedLeavesItToTheTitlesLooks() {
+        assertEquals(TitleVerdict.Song("Air", "Run"), TitleVerdict.of("song", "Air", "Run"))
+        assertEquals(TitleVerdict.NotSong, TitleVerdict.of("not-song", "", ""))
+        assertEquals(TitleVerdict.Local, TitleVerdict.of("local", "", ""))
+        assertEquals(TitleVerdict.Local, TitleVerdict.of("song", "", "Run"))
+        assertEquals(TitleVerdict.Local, TitleVerdict.of("waiting", "", ""))
+    }
+
+    @Test
+    fun theNarratorIsGivenTheSongTheServiceNamed() {
+        val p = Playing("Air ~ Run", "", "", "FM", true, null)
+        val song = p.copy(verdict = TitleVerdict.Song("Air", "Run"))
+        assertEquals(listOf("Run", "Air", ""), song.known().let { listOf(it.title, it.artist, it.station) })
+        // No title for a station: "doesn't say which song this is".
+        assertEquals(listOf("", "FM"), p.copy(verdict = TitleVerdict.NotSong).known().let { listOf(it.title, it.station) })
+        assertEquals(p, p.known())
+        // The verdict coming in makes no other song of it.
+        assertEquals(p.key, song.key)
     }
 }

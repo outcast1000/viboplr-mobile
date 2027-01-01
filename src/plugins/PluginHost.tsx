@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { onOpenUrl, getCurrent } from "@tauri-apps/plugin-deep-link";
 import { usePlayback, type HeardTitle } from "../player/PlayerContext";
-import { cleanStreamTitle, parseStreamSong } from "../utils/liveStream";
+import { readStreamTitle } from "../utils/liveStream";
 import type { HostSnapshot } from "./api";
 import { events } from "./events";
 import { invoke } from "@tauri-apps/api/core";
@@ -36,7 +36,9 @@ const HEARD_KEY = "vibo.liveRadio.heardUntil";
 /** `playback.onStreamTitle`: what stations said since the last time, oldest
  *  first. With the screen off the webview is paused and the service keeps the
  *  titles; `at` is when each was heard (mobile's own field). One call at a
- *  time, and a title counts as given only once it was. */
+ *  time, and a title counts as given only once it was. A title still waiting
+ *  for the radio service's word on it holds back the ones after it (about ten
+ *  seconds at most): plugins get them in order, each once, with the final song. */
 let delivering: Promise<void> = Promise.resolve();
 function deliverStreamTitles(heard: HeardTitle[]): Promise<void> {
   const next = delivering.then(() => deliverNow(heard));
@@ -51,11 +53,12 @@ async function deliverNow(heard: HeardTitle[]) {
   for (const h of fresh) {
     // Nobody listens while the plugins restart: these wait for them.
     if (events.listeners("streamTitle").length === 0) return;
-    const text = cleanStreamTitle(h.title, h.station, []);
+    if (h.verdict?.kind === "waiting") return;
+    const { text, song } = readStreamTitle(h.title, h.station, h.verdict);
     if (text) await events.emit("streamTitle", {
       station: { title: h.station, artist_name: null, album_title: null, duration_secs: null, is_live: true },
       text,
-      song: parseStreamSong(text, h.station),
+      song,
       at: h.at,
     });
     localStorage.setItem(HEARD_KEY, String(h.at));
@@ -182,16 +185,20 @@ export function PluginHost() {
     };
   }, []);
 
-  // A station named another song, or the app came back from the background: ask
-  // the service for the titles it kept (player_state carries them).
+  // The app came back from the background: player_state carries the titles the
+  // service kept. And when the verdict on a station's title is in: ask for them.
   const { state } = p;
   useEffect(() => {
-    if (state?.heard) {
-      deliverStreamTitles(state.heard).catch((e) => console.error("handing stream titles to the plugins failed", e));
-    } else if (state?.live && state.streamTitle) {
-      catchUpStreamTitles();
-    }
-  }, [state?.heard, state?.live, state?.streamTitle]);
+    if (state?.heard) deliverStreamTitles(state.heard).catch((e) => console.error("handing stream titles to the plugins failed", e));
+  }, [state?.heard]);
+  useEffect(() => {
+    const off = listen<{ type: string }>("player-event", (e) => {
+      if (e.payload.type === "heard") catchUpStreamTitles();
+    });
+    return () => {
+      off.then((f) => f()).catch((e) => console.error("unlisten player-event failed", e));
+    };
+  }, []);
   // And when the plugins (re)start: what was named meanwhile.
   useEffect(() => {
     let wasUp = false;

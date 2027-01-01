@@ -4,7 +4,7 @@
 // assistant tools (mobile has no assistant) and its desktop dialog switch.
 //! Live radio: internet stations from the Radio Browser directory
 //! (`directory`), what they play now from the Viboplr Radio service
-//! (`on_air`), suggestions from the library's genres (`suggest`), the user's
+//! (`on_air`), whether a stream title is a song (`classify`), suggestions from the library's genres (`suggest`), the user's
 //! favorites, recent stations and songs heard (`store`), the one-time move
 //! from the plugin's storage (`migrate`), and the songs heard recorded from
 //! the player's own events (`heard`), so they are kept with the screen off.
@@ -13,6 +13,9 @@
 //! Formatting what a row says (listeners, "Offline since", times) is the
 //! webview's: it knows the phone's clock and language.
 
+// Only the playback service asks: Android's own way in.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod classify;
 pub mod commands;
 pub mod directory;
 pub mod heard;

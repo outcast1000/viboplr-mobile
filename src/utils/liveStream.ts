@@ -93,6 +93,20 @@ export function parseStreamSong(title: string | null, stationName?: string | nul
   return { artistName, title: song };
 }
 
+/** What a stream title is: the radio service's word, which the playback
+ *  service asks for (the core's `live_radio/classify.rs`). `waiting` (being
+ *  asked) and `local` (not asked, or no answer) leave it to the title's looks.
+ *  Mobile's own. */
+export type TitleVerdict = { kind: "waiting" | "local" | "not-song" } | { kind: "song"; artist: string; title: string };
+
+/** A station's title as it is shown (null: it says nothing), and the song it
+ *  names, for everything on this side. Mobile's own. */
+export function readStreamTitle(raw: string, station: string, verdict?: TitleVerdict | null): { text: string | null; song: StreamSong | null } {
+  const text = cleanStreamTitle(raw, station, []);
+  if (verdict?.kind === "song") return { text: text ?? raw, song: { artistName: verdict.artist, title: verdict.title } };
+  return { text, song: verdict?.kind === "not-song" ? null : parseStreamSong(text, station) };
+}
+
 /** What to show and look up for the entry that plays. Mobile's own. */
 export interface OnAir {
   title: string;
@@ -103,7 +117,7 @@ export interface OnAir {
   song: { title: string; artist: string | null; album: string | null; durationSecs: number | null } | null;
 }
 
-export function onAir(entry: QueueEntry, streamTitle: string | null | undefined): OnAir {
+export function onAir(entry: QueueEntry, streamTitle: string | null | undefined, verdict?: TitleVerdict | null): OnAir {
   if (!entry.live) {
     return {
       title: entry.title,
@@ -111,8 +125,7 @@ export function onAir(entry: QueueEntry, streamTitle: string | null | undefined)
       song: { title: entry.title, artist: entry.artist, album: entry.album, durationSecs: entry.durationSecs },
     };
   }
-  const text = cleanStreamTitle(streamTitle ?? "", entry.title, []);
-  const song = parseStreamSong(text, entry.title);
+  const { text, song } = readStreamTitle(streamTitle ?? "", entry.title, verdict);
   if (song) {
     return {
       title: song.title,
