@@ -11,6 +11,7 @@ import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { longPress, showMenu } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
+import { movedRow, useRowDrag } from "../ui/rowDrag";
 import { SkeletonRows, SkeletonText } from "../ui/Skeleton";
 import {
   AIR_SORTS,
@@ -129,6 +130,11 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
     [queued, mine],
   );
   const [adding, setAdding] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const canArrange = (mine?.favorites.length ?? 0) > 1;
+  useEffect(() => {
+    if (mine && !canArrange) setArranging(false);
+  }, [mine, canArrange]);
   const [suggest, setSuggest] = useState<{ s: Suggestions | null; error: string | null; loading: boolean }>({ s: null, error: null, loading: true });
 
   const loadSuggestions = useCallback((force: boolean) => {
@@ -183,9 +189,16 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
       )}
       <div className="section-head">
         <h2 className="section-title">Favorites</h2>
-        <button className="link" onClick={() => setAdding(true)}>
-          Add a station…
-        </button>
+        <span>
+          {(!mine || canArrange) && (
+            <button className="link" disabled={!mine} aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
+              {arranging ? "Done" : "Arrange"}
+            </button>
+          )}
+          <button className="link" onClick={() => setAdding(true)}>
+            Add a station…
+          </button>
+        </span>
       </div>
       {error && <p className="error pad">Your stations couldn't be read: {error}</p>}
       {!mine && !error && <SkeletonRows count={3} />}
@@ -195,7 +208,13 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
           <button onClick={onDiscover}>Discover stations</button>
         </div>
       )}
-      {mine && mine.favorites.length > 0 && <StationRows stations={mine.favorites} favorites={favorites} onAir={onAir} playing={playing} />}
+      {mine &&
+        mine.favorites.length > 0 &&
+        (arranging && canArrange ? (
+          <ArrangeFavorites favorites={mine.favorites} onAir={onAir} playing={playing} />
+        ) : (
+          <StationRows stations={mine.favorites} favorites={favorites} onAir={onAir} playing={playing} />
+        ))}
       {mine && mine.recents.length > 0 && (
         <>
           <div className="section-head">
@@ -250,6 +269,34 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
       {adding && <AddStation onClose={() => setAdding(false)} />}
     </>
   );
+}
+
+/** The favorites with handles to drag them by. A row stays where it was let
+ *  go while the core keeps the move; the moves go to it one at a time. */
+function ArrangeFavorites({ favorites, onAir, playing }: { favorites: Station[]; onAir: (s: Station) => OnAirSong | null; playing?: Station | null }) {
+  const fail = useFail();
+  const [list, setList] = useState(favorites);
+  const moves = useRef({ waiting: 0, last: Promise.resolve() });
+  const drag = useRowDrag(list.length, (from, to) => {
+    const station = list[from];
+    const next = movedRow(list, from, to);
+    setList(next);
+    const m = moves.current;
+    m.waiting++;
+    m.last = m.last
+      .then(() => radio.moveFavorite(station.id, next[to - 1]?.id ?? null))
+      .catch((e) => fail(`Moving "${station.name}"`, e))
+      .then(() => {
+        m.waiting--;
+        // Read back as kept, which also undoes a move that failed.
+        if (m.waiting === 0) radioChanged();
+      });
+  });
+  const held = drag.from != null;
+  useEffect(() => {
+    if (!held && moves.current.waiting === 0) setList(favorites);
+  }, [favorites, held]);
+  return <StationRows stations={list} favorites={favorites} onAir={onAir} playing={playing} drag={drag} />;
 }
 
 /** "Add a station": a stream address or a .pls / .m3u file, and a name.

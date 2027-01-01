@@ -8,6 +8,7 @@ import { usePlayback } from "../player/PlayerContext";
 import { onSavedApplied } from "../plugins/api";
 import { showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
+import { editFavorite } from "./EditFavorite";
 import { radio, sameStation, stationOfEntry, type Mine, type OnAirSong, type Station } from "./api";
 import { stationFailed, stationStarting } from "../telemetry";
 
@@ -199,8 +200,8 @@ export function onHeard(fn: () => void): () => void {
   };
 }
 
-/** A station's long-press sheet: play, star or unstar, what it played, more
- *  like this, and its details. Whether it is a favorite is read from the core
+/** A station's long-press sheet: play, star or unstar, a favorite's name and
+ *  note, what it played, more like this, and its details. Whether it is a favorite is read from the core
  *  first; `anchor` (the pressed element) shows a spinner if that is slow. */
 export function useStationMenu() {
   const nav = useNav();
@@ -211,9 +212,10 @@ export function useStationMenu() {
     async (s: Station, opts: { playing?: boolean } = {}, anchor?: Element | null) => {
       const { favorite, station } = await waitOn(anchor, async () => {
         try {
-          const known = await radio.stationAt(s.url, s.name, s.image);
-          // Known by its address: the copy with the directory's details.
-          return { favorite: known.favorite, station: s.uuid == null ? known.station : s };
+          const known = await radio.stationAt(s);
+          // A favorite: the user's copy, with their name and note. Known by
+          // its address: the copy with the directory's details.
+          return { favorite: known.favorite, station: known.favorite || s.uuid == null ? known.station : s };
         } catch (e) {
           console.error(`reading whether "${s.name}" is a favorite failed`, e);
           return { favorite: false, station: s };
@@ -222,6 +224,7 @@ export function useStationMenu() {
       const items = [
         ...(opts.playing ? [] : [{ id: "play", label: "Play" }]),
         { id: "favorite", label: favorite ? "Remove from favorites" : "Add to favorites" },
+        ...(favorite ? [{ id: "edit", label: "Edit name and note…" }] : []),
         { id: "played", label: "What it played" },
         ...(station.tags?.length ? [{ id: "similar", label: "More like this" }] : []),
         { id: "info", label: "Station info" },
@@ -235,6 +238,7 @@ export function useStationMenu() {
       }
       if (choice === "play") await play(station);
       else if (choice === "favorite") await setFavorite(station, !favorite);
+      else if (choice === "edit") editFavorite(station);
       else if (choice === "similar") nav.push({ kind: "radio", tab: "discover", similarTo: station });
       else if (choice === "played") nav.push({ kind: "station", station, played: true });
       else if (choice === "info") nav.push({ kind: "station", station });
@@ -254,7 +258,7 @@ export function useStationFavorite(s: Station | null): { favorite: boolean | nul
     let live = true;
     const read = () =>
       radio
-        .stationAt(s.url, s.name, s.image)
+        .stationAt(s)
         .then((k) => live && setState({ url: s.url, favorite: k.favorite, known: k.station }))
         .catch((e) => console.error(`reading whether "${s.name}" is a favorite failed`, e));
     void read();

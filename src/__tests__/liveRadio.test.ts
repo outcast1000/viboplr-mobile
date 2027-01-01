@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
+import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -87,6 +87,17 @@ describe("what a station's row says", () => {
     expect([now - 30000, now - 3 * 3600000, now - 26 * 3600000, now - 4 * 86400000].map((t) => formatAgo(t, now))).toEqual([
       "just now", "3 h ago", "yesterday", "4 days ago",
     ]);
+  });
+
+  it("has the user's note, on one line, after what it plays", () => {
+    expect(noteLine("Jazz mornings\n\nads at :30")).toBe("Jazz mornings \u2014 ads at :30");
+    expect(noteLine(undefined)).toBe("");
+    const onAirSong = { artist: "Air", title: "Run", at: now };
+    expect(subtitle(fip, onAirSong, now, "Best\nbefore 10")).toMatch(/^On air: Air \u2013 Run · Best \u2014 before 10 · France/);
+    expect(subtitle(fip, null, now, "Best")).toMatch(/^Best · France/);
+    const own: Station = { id: "x", uuid: null, name: "Mine", url: "https://x", image: null, country: null, tags: [], codec: null, bitrate: null };
+    expect(subtitle(own, null, now, "Best")).toBe("Best");
+    expect(subtitle(own, null, now)).toBe("Your station");
   });
 
   it("tells when a song was heard", () => {

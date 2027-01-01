@@ -29,6 +29,10 @@ export interface Station {
   bitrate: number | null;
   ownName?: boolean;
   addedAt?: number;
+  /** A favorite's place once the user moved it; the core sorts by it. */
+  rank?: number;
+  /** The user's note on a favorite: lines of text. */
+  note?: string;
   formerUrls?: string[];
   listenersToday?: number;
   offline?: boolean;
@@ -129,8 +133,14 @@ export const radio = {
   mine: () => invoke<Mine>("live_radio_mine"),
   refresh: (force: boolean) => invoke<Mine>("live_radio_refresh", { force }),
   setFavorite: (station: Station, on: boolean) => invoke<Mine>("live_radio_set_favorite", { station, on }),
-  stationAt: (url: string, name: string | null, image: string | null) =>
-    invoke<{ station: Station; favorite: boolean }>("live_radio_station_at", { url, name, image }),
+  /** Move a favorite to just after the favorite `after`, or to the top. */
+  moveFavorite: (id: string, after: string | null) => invoke<void>("live_radio_move_favorite", { id, after }),
+  /** A favorite's name and note; null leaves one as it is. An empty name gives
+   *  back the directory's; answers why that couldn't be had yet, if so. */
+  editFavorite: (id: string, name: string | null, note: string | null) => invoke<string | null>("live_radio_edit_favorite", { id, name, note }),
+  /** The user's copy of a station (a favorite, else a recent one), if any. */
+  stationAt: (s: Station) =>
+    invoke<{ station: Station; favorite: boolean }>("live_radio_station_at", { id: s.id, url: s.url, name: s.name, image: s.image }),
   played: (station: Station) => invoke<void>("live_radio_played", { station }),
   add: (url: string, name: string | null) => invoke<Station>("live_radio_add", { url, name }),
   search: (filters: Filters, offset: number, similarId: string | null) =>
@@ -251,13 +261,16 @@ export function describeMatch(m: SongMatch, now: number): string {
   return m.plays > 1 ? `${text} (${m.plays} times this week)` : text;
 }
 
+/** A note on one line, for a row. */
+export const noteLine = (note: string | null | undefined) => (note ?? "").replace(/\s*\n+\s*/g, " \u2014 ");
+
 /** A row's subtitle: what it plays first (the song a search found, else
- *  what is on air), then what `describe` says. */
-export function subtitle(s: Station, onAir: OnAirSong | null, now: number): string {
+ *  what is on air), then the user's note on it, then what `describe` says. */
+export function subtitle(s: Station, onAir: OnAirSong | null, now: number, note?: string | null): string {
   const lead = s.match ? describeMatch(s.match, now) : onAir ? `On air: ${formatSong(onAir)}` : null;
+  const own = [lead, noteLine(note)].filter(Boolean);
   const rest = describe(s, now);
-  if (!lead) return rest;
-  return rest === "Your station" ? lead : `${lead} \u00b7 ${rest}`;
+  return (own.length && rest === "Your station" ? own : [...own, rest]).join(" \u00b7 ");
 }
 
 /** Every address a station is known by. */

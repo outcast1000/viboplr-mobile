@@ -246,6 +246,7 @@ pub fn stations_playing(kind: &str, query: &str) -> Result<Vec<Station>, Failure
     }
     let uuids: Vec<String> = found.iter().map(|f| f.uuid.clone()).collect();
     let listed: HashMap<String, Station> = directory::by_uuids(&uuids)
+        .map(super::dedupe)
         .map_err(|message| Failure { busy: false, missing: false, message })?
         .into_iter()
         .filter_map(|s| Some((s.uuid.clone()?, s)))
