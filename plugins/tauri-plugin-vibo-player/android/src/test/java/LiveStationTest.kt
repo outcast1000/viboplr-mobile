@@ -39,6 +39,13 @@ class LiveStationTest {
         assertEquals(5_000L, r.failed(145_000))
     }
 
+    /** There is no core library here, as when it can't be loaded on a phone. */
+    @Test
+    fun aTitleThatCantBeRepairedIsKeptAsItCame() {
+        // The first call fails to load the library, the next finds its class unusable.
+        repeat(2) { assertEquals("X - Áèçíá", LiveNow.repaired("X - Áèçíá")) }
+    }
+
     @Test
     fun titlesAreCleanedKeptOnceAndHaveTheirOwnTimes() {
         LiveNow.begin("e1")
