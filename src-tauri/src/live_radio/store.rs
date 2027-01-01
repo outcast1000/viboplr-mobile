@@ -36,6 +36,12 @@ pub(super) fn favorites_read(db: &Database) -> Result<Vec<(Station, String)>, St
     Ok(sort(out, |(s, _)| s))
 }
 
+/// The copy of `station` in `list`: the one with its id, else the first at
+/// one of its addresses (two copies of one stream may both be there).
+pub fn find<'a>(list: &'a [Station], station: &Station) -> Option<&'a Station> {
+    list.iter().find(|s| s.id == station.id).or_else(|| list.iter().find(|s| s.same(station)))
+}
+
 pub fn is_favorite(favorites: &[Station], station: &Station) -> bool {
     favorites.iter().any(|f| f.same(station))
 }
@@ -81,6 +87,13 @@ pub fn set_favorite(db: &Database, station: &Station, on: bool) -> Result<Vec<Sy
             None => Station { added_at: stamp, rank: None, note: None, ..station.kept() },
         }
     });
+    if !on {
+        for g in &gone {
+            if let Err(e) = name_recent(db, g) {
+                log::error!("live radio: giving the recent station {} its last name failed: {e}", g.url);
+            }
+        }
+    }
     let mut changes = Vec::new();
     for g in gone.iter().filter(|g| added.as_ref().is_none_or(|a| a.id != g.id)) {
         changes.extend(db.saved_write(OWNER, FAVORITES, &g.id, None, now)?);
@@ -89,6 +102,18 @@ pub fn set_favorite(db: &Database, station: &Station, on: bool) -> Result<Vec<Sy
         changes.extend(db.saved_write(OWNER, FAVORITES, &a.id, Some(&a.saved_value()), now)?);
     }
     Ok(changes)
+}
+
+/// A favorite's name as it was last goes to the recent station it was played
+/// as, whose copy is from then: unstarred, that copy is what shows.
+fn name_recent(db: &Database, favorite: &Station) -> Result<(), String> {
+    for before in db.live_radio_recents().map_err(|e| e.to_string())? {
+        let Some(recent) = Station::from_json(&before).filter(|r| r.same(favorite)) else { continue };
+        let next = Station { name: favorite.name.clone(), own_name: favorite.own_name, ..recent };
+        let json = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        db.live_radio_recent_update(&next.id, &before, &next.url, &json).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The recent stations, newest first.
@@ -295,6 +320,31 @@ mod tests {
         let favs = favorites(&db).unwrap();
         assert_eq!(favs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!((favs[1].rank, favs[1].note.as_deref(), favs[1].added_at), (None, None, Some(far.floor() as i64 + 1)));
+    }
+
+    #[test]
+    fn an_unstarred_station_has_its_last_name_among_the_recent_ones() {
+        let db = Database::new_in_memory().unwrap();
+        let mine = Station { own_name: true, name: "Mine".into(), ..station("a", "https://a") };
+        set_favorite(&db, &mine, true).unwrap();
+        played(&db, &mine).unwrap();
+        // The name was given back since.
+        db.saved_write(OWNER, FAVORITES, "a", Some(&station("a", "https://a").saved_value()), now_ms()).unwrap();
+        set_favorite(&db, &station("a", "https://a"), false).unwrap();
+        let r = &recents(&db).unwrap()[0];
+        assert_eq!((r.name.as_str(), r.own_name), ("A", false));
+    }
+
+    #[test]
+    fn of_two_copies_of_a_stream_the_one_asked_for_is_found() {
+        let db = Database::new_in_memory().unwrap();
+        for id in ["a", "b"] {
+            db.saved_write(OWNER, FAVORITES, id, Some(&station(id, "https://same").saved_value()), 1).unwrap();
+        }
+        let favs = favorites(&db).unwrap();
+        assert_eq!(find(&favs, &station("b", "https://same")).unwrap().id, "b");
+        assert_eq!(find(&favs, &Station::at("https://same", None, None)).unwrap().id, "a");
+        assert!(find(&favs, &Station::at("https://else", None, None)).is_none());
     }
 
     #[test]

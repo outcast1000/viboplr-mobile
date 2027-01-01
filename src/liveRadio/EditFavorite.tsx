@@ -15,7 +15,8 @@ export function editFavorite(s: Station) {
   else console.error(`editing "${s.name}" failed: the dialog isn't on screen`);
 }
 
-/** Draws the dialog over whatever page asked for it. Mounted once, by the shell. */
+/** Draws the dialog over whatever page asked for it. Mounted once, by the
+ *  shell, anew for each page: back closes the page with its dialog. */
 export function EditFavoriteHost() {
   const [station, setStation] = useState<Station | null>(null);
   useEffect(() => {
@@ -38,7 +39,10 @@ function EditFavorite({ station, onClose }: { station: Station; onClose: () => v
     setBusy(true);
     setError(null);
     try {
-      const nameKept = await radio.editFavorite(station.id, name, note);
+      // Only what the user changed: a refresh or a sync may have brought a
+      // newer name or note since the dialog opened.
+      const changed = (typed: string, had: string) => (typed === had ? null : typed);
+      const nameKept = await radio.editFavorite(station.id, changed(name, station.name), changed(note, station.note ?? ""));
       radioChanged();
       if (nameKept) showNotice({ kind: "info", text: nameKept });
       onClose();
@@ -49,7 +53,7 @@ function EditFavorite({ station, onClose }: { station: Station; onClose: () => v
     }
   }
   return (
-    <div className="modal-overlay">
+    <div className="modal-overlay typing">
       <form
         className="modal"
         onSubmit={(e) => {

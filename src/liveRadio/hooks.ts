@@ -212,7 +212,7 @@ export function useStationMenu() {
     async (s: Station, opts: { playing?: boolean } = {}, anchor?: Element | null) => {
       const { favorite, station } = await waitOn(anchor, async () => {
         try {
-          const known = await radio.stationAt(s.url, s.name, s.image);
+          const known = await radio.stationAt(s);
           // A favorite: the user's copy, with their name and note. Known by
           // its address: the copy with the directory's details.
           return { favorite: known.favorite, station: known.favorite || s.uuid == null ? known.station : s };
@@ -258,7 +258,7 @@ export function useStationFavorite(s: Station | null): { favorite: boolean | nul
     let live = true;
     const read = () =>
       radio
-        .stationAt(s.url, s.name, s.image)
+        .stationAt(s)
         .then((k) => live && setState({ url: s.url, favorite: k.favorite, known: k.station }))
         .catch((e) => console.error(`reading whether "${s.name}" is a favorite failed`, e));
     void read();

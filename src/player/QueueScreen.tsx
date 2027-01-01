@@ -9,7 +9,7 @@ import { DragHandle, useRowDrag, type RowDrag } from "../ui/rowDrag";
 export function QueueScreen() {
   const p = usePlayback();
   const entries = p.queue.entries;
-  const drag = useRowDrag(entries.length, (from, to) => void p.move(from, to));
+  const drag = useRowDrag(entries.length, (from, to) => void p.move(from, to), { dropOnCancel: true });
 
   if (entries.length === 0) {
     return (

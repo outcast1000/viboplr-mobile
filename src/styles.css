@@ -1396,6 +1396,16 @@ button.watch {
   padding: 24px;
   background: rgba(0, 0, 0, 0.6);
 }
+/* The keyboard covers the page's lower half: a dialog with a text area stands
+   at the top, so its buttons stay in reach. */
+.modal-overlay.typing {
+  align-items: start;
+  padding-top: calc(env(safe-area-inset-top) + 24px);
+}
+.modal textarea {
+  font-family: inherit;
+  resize: none;
+}
 .modal {
   width: min(100%, 420px);
   max-height: 80vh;

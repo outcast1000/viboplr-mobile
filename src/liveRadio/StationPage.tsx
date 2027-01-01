@@ -30,7 +30,7 @@ export function StationPage({ station: given, played }: { station: Station; play
     let live = true;
     const read = () =>
       radio
-        .stationAt(given.url, given.name, given.image)
+        .stationAt(given)
         .then((k) => {
           if (!live) return;
           setFav(k.favorite);

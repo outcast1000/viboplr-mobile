@@ -94,11 +94,20 @@ fn index_of(favorites: &[(Station, String)], id: &str) -> Result<usize, String> 
     favorites.iter().position(|(s, _)| s.id == id).ok_or_else(|| "This station isn't in your favorites any more.".to_string())
 }
 
-/// Move a favorite to the place `to`, counted from 0. Returns the changes for
-/// the sync providers.
-pub fn move_to(db: &Database, id: &str, to: usize) -> Result<Vec<SyncedSavedItem>, String> {
+/// Move a favorite to just after the favorite `after`, or to the top. By its
+/// neighbour, not a number: a sync may have added or removed others since the
+/// user saw the list. Returns the changes for the sync providers.
+pub fn move_after(db: &Database, id: &str, after: Option<&str>) -> Result<Vec<SyncedSavedItem>, String> {
     let (changes, ()) = change(db, |favorites| {
         let from = index_of(favorites, id)?;
+        let to = match after {
+            None => 0,
+            Some(after) => {
+                let at = index_of(favorites, after).map_err(|_| "The station above it isn't in your favorites any more.")?;
+                // Taken out first, what is below it moves up one.
+                if from <= at { at } else { at + 1 }
+            }
+        };
         let list: Vec<Station> = favorites.iter().map(|(s, _)| s.clone()).collect();
         let ranks = place_at(&list, from, to);
         Ok((ranks.into_iter().map(|(i, rank)| (i, Station { rank: Some(rank), ..list[i].clone() })).collect(), ()))
@@ -153,8 +162,8 @@ pub fn clean_note(text: &str) -> String {
 }
 
 /// A favorite with the name and note typed (the plugin's `editFavorite`),
-/// and whether the directory must be asked for its name: the user cleared
-/// theirs. A name is only the user's own if it differs from the one it had.
+/// and whether the directory must be asked for its name: the field was
+/// cleared. A name is only the user's own if it differs from the one it had.
 fn edited(s: &Station, name: Option<&str>, note: Option<&str>) -> (Station, bool) {
     let mut next = s.clone();
     let mut ask = false;
@@ -163,7 +172,9 @@ fn edited(s: &Station, name: Option<&str>, note: Option<&str>) -> (Station, bool
             if s.uuid.is_none() {
                 next.name = host_name(&s.url);
             }
-            ask = s.uuid.is_some() && s.own_name;
+            // Also when it isn't marked as theirs: the last time it was
+            // cleared the directory may have been out of reach.
+            ask = s.uuid.is_some();
             next.own_name = false;
         }
         Some(typed) if typed != s.name => {
@@ -182,19 +193,25 @@ fn edited(s: &Station, name: Option<&str>, note: Option<&str>) -> (Station, bool
 pub struct Edited {
     /// For the sync providers.
     pub changes: Vec<SyncedSavedItem>,
-    /// The user's name was cleared: the directory id whose name to fetch.
+    /// The name was cleared: the directory id whose name to fetch.
     pub listed_name_of: Option<String>,
 }
 
 /// Change a favorite's name and note; None leaves one as it is.
 pub fn edit(db: &Database, id: &str, name: Option<&str>, note: Option<&str>) -> Result<Edited, String> {
-    let (changes, listed_name_of) = change(db, |favorites| {
+    let (changes, listed_name_of, before) = change(db, |favorites| {
         let i = index_of(favorites, id)?;
         let (next, ask) = edited(&favorites[i].0, name, note);
         let uuid = next.uuid.clone().filter(|_| ask);
         let changed = if next == favorites[i].0 { Vec::new() } else { vec![(i, next)] };
-        Ok((changed, uuid))
-    })?;
+        Ok((changed, (uuid, favorites[i].0.clone())))
+    })
+    .map(|(changes, (uuid, before))| (changes, uuid, before))?;
+    if !changes.is_empty() && name.is_some() {
+        if let Err(e) = db.live_radio_heard_set_address(&before.name, &before.url) {
+            log::error!("live radio: keeping the songs heard on {} with it under its new name failed: {e}", before.url);
+        }
+    }
     Ok(Edited { changes, listed_name_of })
 }
 
@@ -274,13 +291,21 @@ mod tests {
     #[test]
     fn a_move_writes_only_the_moved_station_and_its_order_is_kept() {
         let db = with(&[fav("a", 10), fav("b", 20), fav("c", 30)]);
-        let changes = move_to(&db, "c", 0).unwrap();
+        let changes = move_after(&db, "c", None).unwrap();
         assert_eq!(changes.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["c"]);
         assert_eq!(changes[0].collection, "live-radio/favorites");
         assert!(changes[0].value.as_ref().unwrap().contains(r#""rank":-1014,"#));
         assert_eq!(ids(&store::favorites(&db).unwrap()), ["c", "a", "b"]);
-        assert!(move_to(&db, "c", 0).unwrap().is_empty());
-        assert!(move_to(&db, "gone", 0).is_err());
+        assert!(move_after(&db, "c", None).unwrap().is_empty());
+        // Down and up, just after the one named.
+        for (id, after, want) in [("c", "a", ["a", "c", "b"]), ("a", "b", ["c", "b", "a"]), ("a", "c", ["c", "a", "b"]), ("b", "c", ["c", "b", "a"])] {
+            move_after(&db, id, Some(after)).unwrap();
+            assert_eq!(ids(&store::favorites(&db).unwrap()), want);
+            assert!(move_after(&db, id, Some(after)).unwrap().is_empty());
+        }
+        // A sync removed the one it was dropped under, or the station itself.
+        assert!(move_after(&db, "a", Some("gone")).is_err());
+        assert!(move_after(&db, "gone", None).is_err());
     }
 
     #[test]
@@ -315,8 +340,8 @@ mod tests {
         // Cleared: the directory's name comes with a refresh.
         let (s, ask) = edited(&s, Some(" "), None);
         assert_eq!((s.own_name, ask), (false, true));
-        // Nothing to give back.
-        assert_eq!(edited(&listed, Some(""), None), (listed.clone(), false));
+        // Cleared again, the directory having been out of reach: asked again.
+        assert_eq!(edited(&listed, Some(""), None), (listed.clone(), true));
         // A station of the user's own gets its host's.
         let own = Station { name: "Mine".into(), own_name: true, ..Station::at("https://www.radio.example:80/live", None, None) };
         let (s, ask) = edited(&own, Some(""), None);

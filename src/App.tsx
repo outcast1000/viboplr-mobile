@@ -132,7 +132,7 @@ function Shell() {
           {!fullPlayer && <MiniPlayer onOpen={() => nav.push({ kind: "nowPlaying" })} />}
         </div>
       </div>
-      <EditFavoriteHost />
+      <EditFavoriteHost key={topEntry?.id ?? 0} />
     </NavContext.Provider>
   );
 }

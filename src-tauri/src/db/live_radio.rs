@@ -252,6 +252,14 @@ impl Database {
         rows.collect()
     }
 
+    /// A station the user is renaming: the songs the old plugin kept, which
+    /// only its name `station` tells, get its address, so they stay found.
+    pub fn live_radio_heard_set_address(&self, station: &str, url: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE live_radio_heard SET station_url = ?2 WHERE station_url IS NULL AND station = ?1", params![station, url])?;
+        Ok(())
+    }
+
     /// When the newest song heard was kept (unix ms), or 0 when none is.
     pub fn live_radio_heard_newest(&self) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
@@ -348,6 +356,9 @@ mod tests {
         let urls = ["https://fip".to_string(), "https://fip-old".to_string()];
         let fip: Vec<_> = db.live_radio_heard(10, Some(&urls), Some("FIP")).unwrap().into_iter().map(|s| s.title).collect();
         assert_eq!(fip, ["Moved", "One", "Old"]);
+        // Renamed: the old plugin's songs are found by the address now.
+        db.live_radio_heard_set_address("FIP", "https://fip").unwrap();
+        assert_eq!(db.live_radio_heard(10, Some(&urls), Some("My FIP")).unwrap().len(), 3);
     }
 
     #[test]

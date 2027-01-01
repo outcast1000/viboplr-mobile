@@ -279,11 +279,12 @@ function ArrangeFavorites({ favorites, onAir, playing }: { favorites: Station[];
   const moves = useRef({ waiting: 0, last: Promise.resolve() });
   const drag = useRowDrag(list.length, (from, to) => {
     const station = list[from];
-    setList(movedRow(list, from, to));
+    const next = movedRow(list, from, to);
+    setList(next);
     const m = moves.current;
     m.waiting++;
     m.last = m.last
-      .then(() => radio.moveFavorite(station.id, to))
+      .then(() => radio.moveFavorite(station.id, next[to - 1]?.id ?? null))
       .catch((e) => fail(`Moving "${station.name}"`, e))
       .then(() => {
         m.waiting--;

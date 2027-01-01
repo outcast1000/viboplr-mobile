@@ -31,12 +31,29 @@ export interface RowDrag {
   start: (i: number, height: number) => void;
   move: (dy: number) => void;
   end: () => void;
+  /** Android took the touch over (its back gesture, a call). */
+  cancel: () => void;
 }
 
-/** Dragging over `length` rows; `onMove` when one is let go in another place. */
-export function useRowDrag(length: number, onMove: (from: number, to: number) => void): RowDrag {
-  const [held, setHeld] = useState<Held | null>(null);
+/** Dragging over `length` rows; `onMove` when one is let go in another place.
+ *  A drag Android cancels puts the row back, or with `dropOnCancel` leaves it
+ *  where it was dragged to. */
+export function useRowDrag(length: number, onMove: (from: number, to: number) => void, { dropOnCancel = false } = {}): RowDrag {
+  const [held, draw] = useState<Held | null>(null);
+  // The same, at once: a fast drag is let go before its last moves are drawn.
+  const now = useRef<Held | null>(null);
+  const setHeld = (h: Held | null) => {
+    now.current = h;
+    draw(h);
+  };
   const target = held ? dropIndex(held.from, held.dy, held.height, length) : -1;
+  const end = () => {
+    const h = now.current;
+    setHeld(null);
+    if (!h) return;
+    const to = dropIndex(h.from, h.dy, h.height, length);
+    if (to !== h.from) onMove(h.from, to);
+  };
   return {
     from: held?.from ?? null,
     offsetOf: (i) => {
@@ -47,11 +64,9 @@ export function useRowDrag(length: number, onMove: (from: number, to: number) =>
       return 0;
     },
     start: (from, height) => setHeld({ from, dy: 0, height }),
-    move: (dy) => setHeld((h) => (h ? { ...h, dy } : h)),
-    end: () => {
-      setHeld(null);
-      if (held && target >= 0 && target !== held.from) onMove(held.from, target);
-    },
+    move: (dy) => now.current && setHeld({ ...now.current, dy }),
+    end,
+    cancel: dropOnCancel ? end : () => setHeld(null),
   };
 }
 
@@ -71,8 +86,12 @@ export function DragHandle({ label, drag, index, rowHeight }: { label: string; d
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) drag.move(e.clientY - startY.current);
       }}
-      onPointerUp={drag.end}
-      onPointerCancel={drag.end}
+      onPointerUp={(e) => {
+        // Where the finger is now, which the last move may not have reached.
+        drag.move(e.clientY - startY.current);
+        drag.end();
+      }}
+      onPointerCancel={drag.cancel}
     >
       ≡
     </span>

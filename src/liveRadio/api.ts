@@ -133,13 +133,14 @@ export const radio = {
   mine: () => invoke<Mine>("live_radio_mine"),
   refresh: (force: boolean) => invoke<Mine>("live_radio_refresh", { force }),
   setFavorite: (station: Station, on: boolean) => invoke<Mine>("live_radio_set_favorite", { station, on }),
-  /** Move a favorite to the place `to`, counted from 0. */
-  moveFavorite: (id: string, to: number) => invoke<void>("live_radio_move_favorite", { id, to }),
-  /** A favorite's name and note. An empty name gives back the directory's;
-   *  answers why that couldn't be had yet, if so. */
-  editFavorite: (id: string, name: string, note: string) => invoke<string | null>("live_radio_edit_favorite", { id, name, note }),
-  stationAt: (url: string, name: string | null, image: string | null) =>
-    invoke<{ station: Station; favorite: boolean }>("live_radio_station_at", { url, name, image }),
+  /** Move a favorite to just after the favorite `after`, or to the top. */
+  moveFavorite: (id: string, after: string | null) => invoke<void>("live_radio_move_favorite", { id, after }),
+  /** A favorite's name and note; null leaves one as it is. An empty name gives
+   *  back the directory's; answers why that couldn't be had yet, if so. */
+  editFavorite: (id: string, name: string | null, note: string | null) => invoke<string | null>("live_radio_edit_favorite", { id, name, note }),
+  /** The user's copy of a station (a favorite, else a recent one), if any. */
+  stationAt: (s: Station) =>
+    invoke<{ station: Station; favorite: boolean }>("live_radio_station_at", { id: s.id, url: s.url, name: s.name, image: s.image }),
   played: (station: Station) => invoke<void>("live_radio_played", { station }),
   add: (url: string, name: string | null) => invoke<Station>("live_radio_add", { url, name }),
   search: (filters: Filters, offset: number, similarId: string | null) =>

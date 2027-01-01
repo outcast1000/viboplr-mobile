@@ -158,12 +158,12 @@ pub async fn live_radio_set_favorite<R: Runtime>(app: AppHandle<R>, state: State
     .await
 }
 
-/// Move a favorite to the place `to` (from 0) in the user's order.
+/// Move a favorite to just after the favorite `after`, or to the top.
 #[tauri::command]
-pub async fn live_radio_move_favorite<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, to: usize) -> Result<(), String> {
+pub async fn live_radio_move_favorite<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, after: Option<String>) -> Result<(), String> {
     let db = state.db.clone();
     blocking("live_radio_move_favorite", move || {
-        announce(&app, favorites::move_to(&db, &id, to)?);
+        announce(&app, favorites::move_after(&db, &id, after.as_deref())?);
         Ok(())
     })
     .await
@@ -204,7 +204,8 @@ pub async fn live_radio_edit_favorite<R: Runtime>(
 }
 
 /// A station the app plays (a queue entry, Now Playing) as live radio knows
-/// it: a favorite or recent one at that address, else one made from it.
+/// it: a favorite or recent one with that id (when it is known) or at that
+/// address, else one made from it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Known {
@@ -213,14 +214,15 @@ pub struct Known {
 }
 
 #[tauri::command]
-pub async fn live_radio_station_at(state: State<'_, AppState>, url: String, name: Option<String>, image: Option<String>) -> Result<Known, String> {
+pub async fn live_radio_station_at(state: State<'_, AppState>, id: Option<String>, url: String, name: Option<String>, image: Option<String>) -> Result<Known, String> {
     let db = state.db.clone();
     blocking("live_radio_station_at", move || {
         let m = mine(&db)?;
         let at = Station::at(&url, name.as_deref(), image.as_deref());
-        let known = m.favorites.iter().chain(m.recents.iter()).find(|s| s.same(&at)).cloned();
-        let favorite = store::is_favorite(&m.favorites, &at);
-        Ok(Known { station: known.unwrap_or(at), favorite })
+        let asked = Station { id: id.unwrap_or_else(|| url.clone()), ..at.clone() };
+        let favorite = store::find(&m.favorites, &asked);
+        let known = favorite.or_else(|| store::find(&m.recents, &asked)).cloned();
+        Ok(Known { favorite: favorite.is_some(), station: known.unwrap_or(at) })
     })
     .await
 }
