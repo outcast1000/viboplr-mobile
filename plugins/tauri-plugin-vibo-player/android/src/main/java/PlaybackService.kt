@@ -334,7 +334,7 @@ class PlaybackService : MediaSessionService() {
     /** Put what is on the air on the notification and lock screen, the station
      *  under it. Same address, so the stream plays on. */
     private fun onStationTitle(player: Player, item: MediaItem, raw: String) {
-        if (!LiveNow.setTitle(stationName(item), raw, System.currentTimeMillis())) return
+        if (!LiveNow.setTitle(stationName(item), LiveNow.repaired(raw), System.currentTimeMillis())) return
         showStation(player, item, LiveNow.title)
         host.check()
     }
