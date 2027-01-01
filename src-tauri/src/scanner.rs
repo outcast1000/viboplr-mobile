@@ -92,9 +92,10 @@ pub(crate) fn fix_encoding(s: &str) -> String {
 /// Latin-1. A stream title mixes scripts far more than a tag does —
 /// "PANX ROMANA - Αθηνα" is half ASCII — so the whole-string ratio of
 /// [`looks_like_codepage_text`] misses it. Here any one *word* that looks
-/// mis-decoded is enough; the whole title is then re-decoded with one codepage
-/// (ASCII is the same in all of them). A Western title still passes untouched:
-/// "Björk - Jóga" has no word that is mostly accented letters.
+/// mis-decoded ([`looks_like_codepage_word`]) is enough; the whole title is
+/// then re-decoded with one codepage (ASCII is the same in all of them). A
+/// Western title still passes untouched: "Björk - Jóga" has no word written
+/// only in accented letters.
 ///
 /// HTML character references are decoded last ([`decode_char_refs`]): Icecast
 /// sends titles as Latin-1 unless told otherwise and writes every letter that
@@ -156,6 +157,16 @@ fn char_ref(name: &str) -> Option<char> {
     }
 }
 
+/// Whether one word of a stream title plausibly came from a non-Latin
+/// codepage: three letters or more, none of them ASCII. Mobile's own, stricter
+/// than the ratio of [`looks_like_codepage_text`], which short Western words
+/// reach ("Déjà" and "Häät" are half accents, "Þú" nothing else): it turned
+/// "Beyoncé - Déjà Vu" into Greek.
+fn looks_like_codepage_word(word: &str) -> bool {
+    let letters = word.chars().filter(|c| c.is_alphabetic());
+    letters.clone().all(|c| !c.is_ascii()) && letters.count() >= 3
+}
+
 fn fix_stream_title_codepage(s: &str) -> String {
     if !s.chars().any(|c| c as u32 > 0x7F) || !s.chars().all(|c| (c as u32) <= 0x00FF) {
         return s.to_string();
@@ -164,7 +175,8 @@ fn fix_stream_title_codepage(s: &str) -> String {
     if let Ok(decoded) = std::str::from_utf8(&bytes) {
         return decoded.to_string();
     }
-    if !s.split_whitespace().any(looks_like_codepage_text) {
+    let mut words = s.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+    if !words.any(looks_like_codepage_word) {
         return s.to_string();
     }
     redecode_codepage(s, &bytes)
@@ -318,6 +330,23 @@ mod tests {
     fn test_stream_title_leaves_western_and_unicode_titles_alone() {
         for t in ["Björk - Jóga", "Sigur Rós - Hoppípolla", "Crème Brûlée", "Plain ASCII", "Ξύλινα Σπαθιά - Πρωτοβρόχια"] {
             assert_eq!(fix_stream_title_encoding(t), t);
+        }
+    }
+
+    /// Mobile's own: a short word can be half accents and still be Western.
+    #[test]
+    fn test_stream_title_leaves_heavily_accented_words_alone() {
+        for t in ["Beyoncé - Déjà Vu", "Zaz - Été", "Häät", "Þú og ég"] {
+            assert_eq!(fix_stream_title_encoding(t), t);
+        }
+    }
+
+    /// Mobile's own: punctuation glued to a name doesn't hide the Greek.
+    #[test]
+    fn test_stream_title_greek_next_to_ascii_letters() {
+        for t in ["Goin' Through feat.Νίνο", "Stavento-Μέσα Σου", "X - Ναι"] {
+            let garbled: String = WINDOWS_1253.encode(t).0.iter().map(|&b| b as char).collect();
+            assert_eq!(fix_stream_title_encoding(&garbled), t);
         }
     }
 
