@@ -3,24 +3,13 @@ import { formatDuration } from "../library/api";
 import type { QueueEntry } from "../queue/types";
 import { EntryArt } from "./StationArt";
 import { usePlayback } from "./PlayerContext";
-
-/** Where a held row is: its index, how far it has been dragged, its height. */
-interface Drag {
-  from: number;
-  dy: number;
-  height: number;
-}
-
-/** Index a row dragged `dy` px from `from` lands at. */
-export function dropIndex(from: number, dy: number, height: number, length: number): number {
-  return Math.max(0, Math.min(length - 1, from + Math.round(dy / height)));
-}
+import { DragHandle, useRowDrag, type RowDrag } from "../ui/rowDrag";
 
 /** The queue: tap plays an entry, the handle drags it, a swipe sideways removes it. */
 export function QueueScreen() {
   const p = usePlayback();
-  const [drag, setDrag] = useState<Drag | null>(null);
   const entries = p.queue.entries;
+  const drag = useRowDrag(entries.length, (from, to) => void p.move(from, to), { dropOnCancel: true });
 
   if (entries.length === 0) {
     return (
@@ -30,15 +19,6 @@ export function QueueScreen() {
       </section>
     );
   }
-
-  const target = drag ? dropIndex(drag.from, drag.dy, drag.height, entries.length) : -1;
-  const offsetOf = (i: number): number => {
-    if (!drag) return 0;
-    if (i === drag.from) return drag.dy;
-    if (drag.from < i && i <= target) return -drag.height;
-    if (target <= i && i < drag.from) return drag.height;
-    return 0;
-  };
 
   return (
     <section>
@@ -53,16 +33,9 @@ export function QueueScreen() {
             entry={e}
             index={i}
             current={i === p.currentIndex}
-            offset={offsetOf(i)}
-            dragging={drag?.from === i}
+            drag={drag}
             onPlay={() => void p.playAt(e.key)}
             onRemove={() => void p.remove([e.key])}
-            onDragStart={(height) => setDrag({ from: i, dy: 0, height })}
-            onDragMove={(dy) => setDrag((d) => (d ? { ...d, dy } : d))}
-            onDragEnd={() => {
-              setDrag(null);
-              if (target >= 0 && target !== i) void p.move(i, target);
-            }}
           />
         ))}
       </ul>
@@ -74,17 +47,14 @@ function QueueRow(props: {
   entry: QueueEntry;
   index: number;
   current: boolean;
-  offset: number;
-  dragging: boolean;
+  drag: RowDrag;
   onPlay: () => void;
   onRemove: () => void;
-  onDragStart: (height: number) => void;
-  onDragMove: (dy: number) => void;
-  onDragEnd: () => void;
 }) {
-  const { entry, current, offset, dragging } = props;
+  const { entry, index, current, drag } = props;
+  const offset = drag.offsetOf(index);
+  const dragging = drag.from === index;
   const row = useRef<HTMLLIElement>(null);
-  const handleStart = useRef(0);
   const swipe = useRef<{ x: number; y: number; dx: number; horizontal: boolean | null } | null>(null);
   const [dx, setDx] = useState(0);
   const swiped = useRef(false);
@@ -139,23 +109,7 @@ function QueueRow(props: {
         </span>
         <span className="hint">{current ? "Playing" : formatDuration(entry.durationSecs)}</span>
       </button>
-      <span
-        className="handle"
-        role="button"
-        aria-label={`Move ${entry.title}`}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          handleStart.current = e.clientY;
-          props.onDragStart(row.current?.offsetHeight ?? 56);
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) props.onDragMove(e.clientY - handleStart.current);
-        }}
-        onPointerUp={props.onDragEnd}
-        onPointerCancel={props.onDragEnd}
-      >
-        ≡
-      </span>
+      <DragHandle label={`Move ${entry.title}`} drag={drag} index={index} rowHeight={() => row.current?.offsetHeight ?? 56} />
     </li>
   );
 }

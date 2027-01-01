@@ -157,12 +157,14 @@ pub fn search(f: &Filters, offset: u32, limit: u32, similar_id: Option<&str>) ->
     Ok(SearchPage { stations, more: count(&rows) == limit as usize, similar_tags: f.similar_tags })
 }
 
-/// The directory's entries for these uuids, in its order.
+/// The directory's entries for these uuids, in its order: each one asked for,
+/// two copies of one stream too.
 pub fn by_uuids(uuids: &[String]) -> Result<Vec<Station>, String> {
     let mut out = Vec::new();
     for chunk in uuids.chunks(BYUUID_CHUNK) {
         let list = chunk.iter().map(|u| enc(u)).collect::<Vec<_>>().join(",");
-        out.extend(to_stations(&get(&format!("/json/stations/byuuid?uuids={list}"))?));
+        let rows = get(&format!("/json/stations/byuuid?uuids={list}"))?;
+        out.extend(rows.as_array().into_iter().flatten().filter_map(super::to_station));
     }
     Ok(out)
 }

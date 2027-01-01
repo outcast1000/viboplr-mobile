@@ -17,6 +17,7 @@ import { SearchPage } from "./search/SearchPage";
 import { Settings } from "./settings/Settings";
 import { PluginSettingsPage } from "./plugins/PluginSettingsPage";
 import { AccountPage } from "./settings/Accounts";
+import { EditFavoriteHost } from "./liveRadio/EditFavorite";
 import { RadioPage } from "./liveRadio/RadioPage";
 import { StationPage } from "./liveRadio/StationPage";
 import { BackIcon } from "./ui/icons";
@@ -131,6 +132,7 @@ function Shell() {
           {!fullPlayer && <MiniPlayer onOpen={() => nav.push({ kind: "nowPlaying" })} />}
         </div>
       </div>
+      <EditFavoriteHost key={topEntry?.id ?? 0} />
     </NavContext.Provider>
   );
 }
