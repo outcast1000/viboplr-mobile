@@ -200,11 +200,18 @@ pub fn search(f: &Filters, offset: u32, limit: u32, similar_id: Option<&str>) ->
 /// The directory's entries for these uuids, in its order: each one asked for,
 /// two copies of one stream too.
 pub fn by_uuids(uuids: &[String]) -> Result<Vec<Station>, String> {
+    Ok(rows_by_uuids(uuids)?.iter().filter_map(super::to_station).collect())
+}
+
+/// `by_uuids`' rows as the directory answers them, with all their tags.
+pub fn rows_by_uuids(uuids: &[String]) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for chunk in uuids.chunks(BYUUID_CHUNK) {
         let list = chunk.iter().map(|u| enc(u)).collect::<Vec<_>>().join(",");
         let rows = get(&format!("/json/stations/byuuid?uuids={list}"))?;
-        out.extend(rows.as_array().into_iter().flatten().filter_map(super::to_station));
+        if let Value::Array(rows) = rows {
+            out.extend(rows);
+        }
     }
     Ok(out)
 }

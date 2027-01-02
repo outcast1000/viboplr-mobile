@@ -1534,6 +1534,15 @@ button.watch {
   align-items: center;
   padding: 8px 8px 4px 16px;
 }
+.section-head .one-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.section-head .one-line + .link {
+  flex: none;
+}
 .actions.start {
   justify-content: flex-start;
 }

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{directory, now_ms, trim, SongMatch, Station};
@@ -24,11 +24,11 @@ pub const EVERY_MS: i64 = 2 * 60 * 1000;
 /// A title last confirmed longer ago isn't on air: the service's slowest
 /// scheduled check is every 10 minutes.
 pub const FRESH_MS: i64 = 20 * 60 * 1000;
+/// Stations asked for per song search (the service's most).
 pub const SONG_SEARCH_LIMIT: u32 = 100;
-pub const SONG_SEARCH_SHOWN: usize = 40;
 
 /// A song a station plays.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnAirSong {
     pub artist: String,
@@ -169,11 +169,10 @@ pub fn song_query_ok(query: &str) -> bool {
     query.chars().filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation()).count() >= 2
 }
 
-/// "now" (on air now) or "plays" (played this week); every word of `q` has
-/// to match the artist or the title.
-pub fn song_search_path(kind: &str, query: &str, limit: u32) -> String {
-    let kind = if kind == "plays" { "plays" } else { "now" };
-    format!("/json/search/{kind}?q={}&limit={limit}", urlencoding::encode(&trim(query)))
+/// Stations playing a song now or this week, one each; every word of `query`
+/// has to match the artist or the title.
+pub fn station_search_path(query: &str, limit: u32) -> String {
+    format!("/json/search/stations?q={}&limit={limit}", urlencoding::encode(&trim(query)))
 }
 
 /// A station a song search found: its uuid, and what matched.
@@ -183,78 +182,103 @@ pub struct Found {
     pub matched: SongMatch,
 }
 
-/// The stations a song search found, one each, in the order to show: the
-/// ones playing it now first, then the ones that played it most recently.
-/// Either answer may be missing.
-pub fn song_matches(now_answer: Option<&Value>, plays_answer: Option<&Value>, now: i64) -> Vec<Found> {
-    let mut out: Vec<Found> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    for s in now_answer.and_then(|a| a["stations"].as_array()).into_iter().flatten() {
-        let uuid = trim(s["stationuuid"].as_str().unwrap_or(""));
-        if uuid.is_empty() || index.contains_key(&uuid) {
-            continue;
-        }
-        let Some(song) = api_song(&s["now"], now, false) else { continue };
-        index.insert(uuid.clone(), out.len());
-        out.push(Found { uuid, matched: SongMatch { artist: song.artist, title: song.title, at: song.at, on_air: true, plays: 0 } });
-    }
-    for p in plays_answer.and_then(|a| a["plays"].as_array()).into_iter().flatten() {
-        let uuid = trim(p["stationuuid"].as_str().unwrap_or(""));
-        if uuid.is_empty() {
-            continue;
-        }
-        let Some(song) = api_song(p, now, false) else { continue };
-        let i = *index.entry(uuid.clone()).or_insert_with(|| {
-            // Plays come newest first: the first one seen is the latest.
-            out.push(Found { uuid, matched: SongMatch { artist: song.artist, title: song.title, at: song.at, on_air: false, plays: 0 } });
-            out.len() - 1
-        });
-        out[i].matched.plays += 1;
-    }
-    out
+/// `/json/search/stations`' answer, in its order (on air first, then the
+/// latest play first). A station on air with a match has that song; one that
+/// played it earlier its latest matching play, plus what it is on now when
+/// that is known.
+pub fn station_matches(answer: &Value, now: i64) -> Vec<Found> {
+    let mut seen = std::collections::HashSet::new();
+    answer["stations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let uuid = trim(s["stationuuid"].as_str().unwrap_or(""));
+            if uuid.is_empty() || seen.contains(&uuid) {
+                return None;
+            }
+            let on_air = s["on_air"].as_bool() == Some(true);
+            let current = api_song(&s["now"], now, false);
+            let (song, current) = if on_air { (current?, None) } else { (api_song(&s["last_played"], now, false)?, current) };
+            seen.insert(uuid.clone());
+            let plays = s["plays"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+            let matched = SongMatch { artist: song.artist, title: song.title, at: song.at, on_air, plays, now: current, keys: Vec::new() };
+            Some(Found { uuid, matched })
+        })
+        .collect()
 }
 
-/// Stations by a song or artist they play: on air now ("now"), played this
-/// week ("plays"), or both ("both", the ones on air first), as directory
-/// stations carrying `match`.
-pub fn stations_playing(kind: &str, query: &str) -> Result<Vec<Station>, Failure> {
-    let ask = |k: &str| get(&song_search_path(k, query, SONG_SEARCH_LIMIT));
-    let (now_answer, plays_answer) = std::thread::scope(|s| {
-        let now = (kind != "plays").then(|| s.spawn(|| ask("now")));
-        let plays = (kind != "now").then(|| s.spawn(|| ask("plays")));
-        let join = |h: Option<std::thread::ScopedJoinHandle<'_, Result<Value, Failure>>>| {
-            h.map(|h| h.join().unwrap_or_else(|_| Err(Failure { busy: false, missing: false, message: "the song search stopped".into() })))
-        };
-        (join(now), join(plays))
-    });
-    let asked = [now_answer.is_some(), plays_answer.is_some()].iter().filter(|a| **a).count();
-    let failed: Vec<&Failure> = [&now_answer, &plays_answer].into_iter().flatten().filter_map(|r| r.as_ref().err()).collect();
-    if !failed.is_empty() && (failed.len() == asked || kind != "both") {
-        let first = [now_answer, plays_answer].into_iter().flatten().find_map(Result::err).expect("a failure");
-        return Err(first);
-    }
-    for f in &failed {
-        log::error!("live radio: half of a song search failed: {}", f.message);
-    }
-    let ok = |r: &Option<Result<Value, Failure>>| r.as_ref().and_then(|r| r.as_ref().ok()).cloned();
-    let found: Vec<Found> = song_matches(ok(&now_answer).as_ref(), ok(&plays_answer).as_ref(), now_ms())
-        .into_iter()
-        .take(SONG_SEARCH_SHOWN)
+/// Up to `limit` of a song search's stations, on air first, keeping room for
+/// the ones that played it earlier (a third at least, when there are that
+/// many), so neither half crowds out the other.
+pub fn mix_matches(stations: Vec<Station>, limit: usize) -> Vec<Station> {
+    let (mut on, mut off): (Vec<Station>, Vec<Station>) = stations.into_iter().partition(|s| s.matched.as_ref().is_some_and(|m| m.on_air));
+    off.truncate(limit.saturating_sub(on.len()).max(limit.div_ceil(3)));
+    on.truncate(limit - off.len());
+    on.extend(off);
+    on
+}
+
+/// What the search found as stations, in its order: the directory's rows for
+/// them, each carrying its `match`. Ones the directory no longer lists are left
+/// out, and of two copies of one stream the better match stays.
+fn listed(found: Vec<Found>, rows: &[Value]) -> Vec<Station> {
+    let rows: HashMap<String, (Station, Vec<String>)> = rows
+        .iter()
+        .filter_map(|r| {
+            let s = super::to_station(r)?;
+            Some((s.uuid.clone()?, (s, tag_keys(r))))
+        })
         .collect();
+    super::dedupe(
+        found
+            .into_iter()
+            .filter_map(|f| {
+                let (station, keys) = rows.get(&f.uuid)?.clone();
+                Some(Station { matched: Some(SongMatch { keys, ..f.matched }), ..station })
+            })
+            .collect(),
+    )
+}
+
+/// All a directory row's tags by `tag_key`.
+fn tag_keys(row: &Value) -> Vec<String> {
+    row["tags"].as_str().unwrap_or("").split(',').map(super::suggest::tag_key).filter(|k| !k.is_empty()).collect()
+}
+
+/// What a song search's stations are on now, by uuid.
+fn songs_now(found: &[Found]) -> impl Iterator<Item = (String, OnAirSong)> + '_ {
+    found.iter().filter_map(|f| {
+        let m = &f.matched;
+        let song = if m.on_air { Some(OnAirSong { artist: m.artist.clone(), title: m.title.clone(), at: m.at }) } else { m.now.clone() };
+        Some((f.uuid.clone(), song?))
+    })
+}
+
+/// Stations by a song or artist they play, now or earlier this week (at most
+/// `limit`, see `mix_matches`), as directory stations carrying `match`: the
+/// ones on air first.
+pub fn stations_playing(query: &str, limit: Option<usize>) -> Result<Vec<Station>, Failure> {
+    let answer = get(&station_search_path(query, SONG_SEARCH_LIMIT))?;
+    let now = now_ms();
+    let found = station_matches(&answer, now);
+    {
+        // Every other list showing these stations knows what they play too.
+        let mut cache = CACHE.lock().unwrap();
+        for (uuid, song) in songs_now(&found) {
+            cache.insert(uuid, (now, Some(song)));
+        }
+    }
     if found.is_empty() {
         return Ok(Vec::new());
     }
     let uuids: Vec<String> = found.iter().map(|f| f.uuid.clone()).collect();
-    let listed: HashMap<String, Station> = directory::by_uuids(&uuids)
-        .map(super::dedupe)
-        .map_err(|message| Failure { busy: false, missing: false, message })?
-        .into_iter()
-        .filter_map(|s| Some((s.uuid.clone()?, s)))
-        .collect();
-    Ok(found
-        .into_iter()
-        .filter_map(|f| listed.get(&f.uuid).map(|s| Station { matched: Some(f.matched), ..s.clone() }))
-        .collect())
+    let rows = directory::rows_by_uuids(&uuids).map_err(|message| Failure { busy: false, missing: false, message })?;
+    let stations = listed(found, &rows);
+    Ok(match limit {
+        Some(n) => mix_matches(stations, n),
+        None => stations,
+    })
 }
 
 // ---- On air: what the watched stations play now --------------------------
@@ -306,7 +330,7 @@ pub fn air_entries(answer: &Value, now: i64) -> Vec<AirEntry> {
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
                 .map(|d| d.timestamp_millis())
                 .or(song.at);
-            let keys = r["tags"].as_str().unwrap_or("").split(',').map(super::suggest::tag_key).filter(|k| !k.is_empty()).collect();
+            let keys = tag_keys(r);
             let code = trim(r["countrycode"].as_str().unwrap_or("")).to_uppercase();
             Some(AirEntry {
                 station,
@@ -444,20 +468,65 @@ mod tests {
         assert_eq!(index["a"].title, "T");
     }
 
+    fn found(uuid: &str, on_air: bool) -> Found {
+        Found { uuid: uuid.into(), matched: SongMatch { artist: "A".into(), title: "T".into(), at: None, on_air, plays: 1, now: None, keys: Vec::new() } }
+    }
+
     #[test]
-    fn a_song_search_puts_the_stations_on_air_first_and_counts_plays() {
-        let now = json!({ "stations": [
-            { "stationuuid": "x", "now": { "is_song": true, "artist": "ABBA", "title": "Waterloo", "checked_at": "2026-12-01T09:59:00Z" } }
+    fn what_a_search_found_is_listed_in_its_order_with_every_tag() {
+        let row = |uuid: &str, url: &str| json!({ "stationuuid": uuid, "name": uuid, "url": url, "tags": "pop,hits,80s,Classic-Rock" });
+        // The directory answers in its own order; "copy" is the stream of "b", "gone" isn't listed.
+        let rows = [row("copy", "https://s.example/b"), row("a", "https://s.example/a"), row("b", "http://s.example/b/")];
+        let got = listed(vec![found("b", true), found("gone", true), found("copy", false), found("a", false)], &rows);
+        assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(got[0].tags.len(), 3);
+        assert_eq!(got[0].matched.as_ref().unwrap().keys, ["pop", "hits", "80s", "classic rock"]);
+    }
+
+    #[test]
+    fn a_song_search_says_what_matched_and_what_is_on_now() {
+        let song = |artist: &str, title: &str| json!({ "is_song": true, "artist": artist, "title": title, "checked_at": "2026-12-01T09:59:00Z" });
+        let played = |title: &str| json!({ "is_song": true, "artist": "ABBA", "title": title, "started_at": "2026-12-01T08:00:00Z" });
+        let answer = json!({ "stations": [
+            { "stationuuid": "x", "on_air": true, "plays": 3, "last_played": played("SOS"), "now": song("ABBA", "Waterloo") },
+            { "stationuuid": "y", "on_air": false, "plays": 2, "last_played": played("SOS"), "now": song("Blur", "Song 2") },
+            { "stationuuid": "y", "on_air": false, "plays": 9, "last_played": played("Fernando"), "now": null },
+            { "stationuuid": "z", "on_air": false, "plays": 1, "last_played": played("Fernando"), "now": null },
+            { "stationuuid": "news", "on_air": false, "plays": 1, "last_played": played("Fernando"), "now": { "is_song": false, "title": "News" } },
+            { "stationuuid": "no-play", "on_air": false, "plays": 0, "last_played": null, "now": song("Blur", "Song 2") },
+            { "stationuuid": "", "on_air": true, "plays": 1, "now": song("ABBA", "Waterloo") }
         ]});
-        let plays = json!({ "plays": [
-            { "stationuuid": "y", "is_song": true, "artist": "ABBA", "title": "Waterloo", "started_at": "2026-12-01T09:00:00Z" },
-            { "stationuuid": "x", "is_song": true, "artist": "ABBA", "title": "Waterloo", "started_at": "2026-12-01T08:00:00Z" },
-            { "stationuuid": "y", "is_song": true, "artist": "ABBA", "title": "SOS", "started_at": "2026-11-30T08:00:00Z" }
-        ]});
-        let found = song_matches(Some(&now), Some(&plays), NOW);
-        let got: Vec<_> = found.iter().map(|f| (f.uuid.as_str(), f.matched.on_air, f.matched.plays, f.matched.title.as_str())).collect();
-        assert_eq!(got, [("x", true, 1, "Waterloo"), ("y", false, 2, "Waterloo")]);
-        assert!(song_matches(None, None, NOW).is_empty());
+        let got = station_matches(&answer, NOW);
+        let said: Vec<_> = got
+            .iter()
+            .map(|f| (f.uuid.as_str(), f.matched.on_air, f.matched.plays, f.matched.title.as_str(), f.matched.now.as_ref().map(|s| s.title.as_str())))
+            .collect();
+        assert_eq!(said, [
+            ("x", true, 3, "Waterloo", None),
+            ("y", false, 2, "SOS", Some("Song 2")),
+            ("z", false, 1, "Fernando", None),
+            ("news", false, 1, "Fernando", None),
+        ]);
+        assert_eq!(got[1].matched.at, Some(NOW - 2 * 60 * 60 * 1000));
+        // What other lists learn: the song on now, never the one played earlier.
+        let now: Vec<_> = songs_now(&got).map(|(u, s)| (u, s.title)).collect();
+        assert_eq!(now, [("x".to_string(), "Waterloo".to_string()), ("y".to_string(), "Song 2".to_string())]);
+        assert!(station_matches(&json!({}), NOW).is_empty());
+    }
+
+    #[test]
+    fn a_short_list_keeps_room_for_earlier_plays() {
+        let station = |id: String, on_air: bool| Station { matched: Some(found(&id, on_air).matched), id, ..Station::default() };
+        let list = |on: usize, off: usize| -> Vec<Station> {
+            (0..on).map(|i| station(format!("on{i}"), true)).chain((0..off).map(|i| station(format!("off{i}"), false))).collect()
+        };
+        let got = |on, off, limit| mix_matches(list(on, off), limit).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(got(9, 9, 5), ["on0", "on1", "on2", "off0", "off1"]);
+        assert_eq!(got(9, 1, 5), ["on0", "on1", "on2", "on3", "off0"]);
+        assert_eq!(got(1, 9, 5), ["on0", "off0", "off1", "off2", "off3"]);
+        assert_eq!(got(9, 0, 5).len(), 5);
+        assert_eq!(got(1, 1, 5), ["on0", "off0"]);
+        assert!(got(3, 3, 0).is_empty());
     }
 
     #[test]
@@ -465,8 +534,7 @@ mod tests {
         assert!(song_query_ok("ab"));
         assert!(song_query_ok("Μά"));
         assert!(!song_query_ok(" a - "));
-        assert_eq!(song_search_path("plays", " daft  punk ", 100), "/json/search/plays?q=daft%20punk&limit=100");
-        assert_eq!(song_search_path("bogus", "x", 5), "/json/search/now?q=x&limit=5");
+        assert_eq!(station_search_path(" daft  punk ", 100), "/json/search/stations?q=daft%20punk&limit=100");
     }
 
     #[test]
