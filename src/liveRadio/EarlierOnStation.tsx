@@ -3,10 +3,10 @@
 // together (src-tauri/src/live_radio/earlier.rs). The block is as tall from
 // the first frame as it ever gets: five rows, the line and a note's line (#9).
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNav } from "../nav";
 import { LikeButton } from "../likes/LikeButton";
-import { useLikesChanged } from "../likes/api";
+import { useTrackLikeState } from "../likes/api";
 import { usePlayback } from "../player/PlayerContext";
 import { CheckIcon, HeartIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
@@ -65,7 +65,6 @@ export function EarlierOnStation({ entryKey, station, known }: { entryKey: strin
       offs.forEach((off) => off());
     };
   }, [load]);
-  useLikesChanged(() => load(false), [load]);
 
   // Another station's list is never shown for this one.
   const shown = read?.key === entryKey ? read : null;
@@ -84,7 +83,7 @@ export function EarlierOnStation({ entryKey, station, known }: { entryKey: strin
 function noteOf(e: Earlier | null): string | null {
   if (e?.service === "failed") return e.error;
   if (e?.service === "not-followed") return "Only what you heard: this station isn't followed";
-  if (e?.service === "not-listed") return "Only what you heard: it isn't in the directory";
+  if (e?.service === "not-listed") return "Only what you heard on this station";
   return null;
 }
 
@@ -152,6 +151,9 @@ export function EarlierView({
 function SongRow({ song, now }: { song: EarlierSong; now: number }) {
   const playSong = usePlaySong();
   const songMenu = useSongMenu();
+  // Read on its own: the list may be waiting for the radio service.
+  const ref = useMemo(() => ({ title: song.title, artist: song.artist }), [song.title, song.artist]);
+  const liked = useTrackLikeState(ref) ?? song.like;
   return (
     <li className={song.since ? "item-with-action" : "item-with-action before"}>
       <button className="item" onClick={() => void playSong(song)} {...longPress(() => void songMenu(song))}>
@@ -163,7 +165,7 @@ function SongRow({ song, now }: { song: EarlierSong; now: number }) {
           </span>
         </span>
       </button>
-      <LikeButton song={{ title: song.title, artist: song.artist }} liked={song.like} size={22} named />
+      <LikeButton song={ref} liked={liked} size={22} named />
     </li>
   );
 }

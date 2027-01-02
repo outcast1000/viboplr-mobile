@@ -31,6 +31,9 @@ pub struct HeardTitle {
     pub title: String,
     #[serde(default)]
     pub verdict: Verdict,
+    /// When the station said it again after the user paused and tuned in anew.
+    #[serde(default, rename = "againAt")]
+    pub again_at: Option<i64>,
 }
 
 /// A title as a song to keep, or None when it names none (an ad, a jingle, a
@@ -210,7 +213,7 @@ mod tests {
     use serde_json::json;
 
     fn heard(at: i64, title: &str, verdict: Verdict) -> HeardTitle {
-        HeardTitle { at, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict }
+        HeardTitle { at, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict, again_at: None }
     }
 
     fn song(artist: &str, title: &str) -> Verdict {

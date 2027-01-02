@@ -57,6 +57,8 @@ impl Play {
 #[derive(Debug, PartialEq)]
 enum Air {
     Song(Play),
+    /// The one from before a pause: the station hasn't said whether it is still on.
+    Before(Play),
     /// An ad, a show: the last song is over.
     NotSong,
     /// The station hasn't said (yet).
@@ -64,25 +66,26 @@ enum Air {
 }
 
 fn play_of(t: &HeardTitle) -> Option<Play> {
-    song_of(t).map(|s| Play { artist: s.artist, title: s.title, at: t.at, service: false })
+    song_of(t).map(|s| Play { artist: s.artist, title: s.title, at: t.again_at.unwrap_or(t.at), service: false })
 }
 
 /// The title on the air: until its verdict is in, what it looks like.
-fn air_of(now: Option<&HeardTitle>) -> Air {
+fn air_of(now: Option<&HeardTitle>, tuned_in: Option<i64>) -> Air {
     use super::classify::Verdict;
     let Some(t) = now else { return Air::Unknown };
     let waiting = t.verdict == Verdict::Waiting;
     let known = if waiting { HeardTitle { verdict: Verdict::Local, ..t.clone() } } else { t.clone() };
     match play_of(&known) {
+        Some(p) if tuned_in.is_some_and(|t| p.at < t) => Air::Before(p),
         Some(p) => Air::Song(p),
-        None if waiting => Air::Unknown,
+        None if waiting || tuned_in.is_some_and(|at| t.at < at && t.again_at.is_none_or(|a| a < at)) => Air::Unknown,
         None => Air::NotSong,
     }
 }
 
 /// The last songs before the one on the air, newest first. `heard` are this
 /// process's, `kept` the ones from before it.
-fn merge(heard: Vec<Play>, kept: Vec<Play>, mut service: Vec<Play>, air: &Air, now: i64) -> Vec<Play> {
+fn merge(heard: Vec<Play>, kept: Vec<Play>, mut service: Vec<Play>, air: &Air, tuned_in: Option<i64>, now: i64) -> Vec<Play> {
     if let Air::Song(on) = air {
         // The service may be ahead of the stream: what it noted after the
         // song on the air isn't earlier.
@@ -90,21 +93,31 @@ fn merge(heard: Vec<Play>, kept: Vec<Play>, mut service: Vec<Play>, air: &Air, n
             service.retain(|p| p.at < noted);
         }
     }
+    if let Air::Before(on) = air {
+        service.retain(|p| !p.is(on) || p.apart(on) > SAME_PLAY_MS);
+    }
     let mut all: Vec<Play> = heard.into_iter().chain(kept).collect();
     service.retain(|p| !all.iter().any(|h| h.is(p) && h.apart(p) <= SAME_PLAY_MS));
     all.extend(service);
     all.sort_by_key(|p| std::cmp::Reverse(p.at));
     // Until the station says what it plays, the service's latest may be it.
-    if *air == Air::Unknown && all.first().is_some_and(|p| p.service && now - p.at <= SAME_PLAY_MS) {
+    if matches!(air, Air::Unknown | Air::Before(_)) && all.first().is_some_and(|p| p.service && now - p.at <= SAME_PLAY_MS) {
         all.remove(0);
     }
     let mut above = match air {
-        Air::Song(on) => Some(on.clone()),
+        Air::Song(on) | Air::Before(on) => Some(on.clone()),
         _ => None,
     };
     let mut out: Vec<Play> = Vec::new();
     for p in all {
         if above.as_ref().is_some_and(|a| a.is(&p) && a.apart(&p) <= ONE_LONG_PLAY_MS) {
+            // A station's slogan between: the song began at the earlier one,
+            // on this side of tuning in.
+            if let Some(last) = out.last_mut().filter(|l| l.service == p.service) {
+                if tuned_in.is_none_or(|t| (last.at >= t) == (p.at >= t)) {
+                    last.at = p.at;
+                }
+            }
             continue;
         }
         above = Some(p.clone());
@@ -176,7 +189,22 @@ impl Player {
 }
 
 type Answer = Result<on_air::History, String>;
-type Slot = Arc<Mutex<Option<Answer>>>;
+
+/// One tune-in's answer, and a lock held while asking for it.
+#[derive(Default)]
+struct Asking {
+    answer: Mutex<Option<Answer>>,
+    busy: Mutex<()>,
+}
+
+impl Asking {
+    /// The answer, unless there is none yet or it failed and is asked for again.
+    fn kept(&self, retry: bool) -> Option<Answer> {
+        self.answer.lock().unwrap().clone().filter(|a| a.is_ok() || !retry)
+    }
+}
+
+type Slot = Arc<Asking>;
 
 /// The service's answer for one tune-in: (directory id, when tuned in). Only
 /// the latest is kept.
@@ -204,19 +232,21 @@ impl Asked {
                 }
             }
         };
-        // Held while asking: a second call for the same tune-in waits for the answer.
-        let mut answer = slot.lock().unwrap();
-        match &*answer {
-            Some(a) if a.is_ok() || !retry => a.clone(),
-            _ => {
-                let a = ask().map_err(|e| {
-                    log::error!("live radio: couldn't ask what {uuid} played earlier: {}", e.message);
-                    if e.busy { "The radio service is busy." } else { "Couldn't reach the radio service." }.to_string()
-                });
-                *answer = Some(a.clone());
-                a
-            }
+        if let Some(a) = slot.kept(retry) {
+            return a;
         }
+        // A second call for the same tune-in waits for the first one's answer.
+        // While the user tries again, others have the failure meanwhile.
+        let _busy = slot.busy.lock().unwrap();
+        if let Some(a) = slot.kept(retry) {
+            return a;
+        }
+        let a = ask().map_err(|e| {
+            log::error!("live radio: couldn't ask what {uuid} played earlier: {}", e.message);
+            if e.busy { "The radio service is busy." } else { "Couldn't reach the radio service." }.to_string()
+        });
+        *slot.answer.lock().unwrap() = Some(a.clone());
+        a
     }
 }
 
@@ -267,12 +297,14 @@ fn earlier_with(
         .live_radio_heard(KEPT_READ, Some(&urls), Some(&station.name))
         .map_err(|e| e.to_string())?
         .into_iter()
-        // One from "the future" was kept while the clock was wrong: it has no place here.
-        .filter(|s| s.at < until && bounds.before.is_none_or(|b| s.at <= b))
+        // One from "the future" was kept while the clock was wrong: it has no
+        // place here. This process's are the player's, but for those older than
+        // the titles it still keeps (the last 200, of any station).
+        .filter(|s| s.at < until && (bounds.before.is_none_or(|b| s.at <= b) || player.titles.first().is_some_and(|t| s.at < t.at)))
         .map(|s| Play { artist: s.artist, title: s.title, at: s.at, service: false })
         .collect();
 
-    let songs = merge(heard, kept, service_plays, &air_of(on_air), now);
+    let songs = merge(heard, kept, service_plays, &air_of(on_air, player.tuned_in), player.tuned_in, now);
     let pairs: Vec<(String, Option<String>)> = songs.iter().map(|p| (p.title.clone(), Some(p.artist.clone()))).collect();
     let likes = db.get_track_like_states(&pairs).map_err(|e| e.to_string())?;
     let songs = songs
@@ -299,7 +331,7 @@ mod tests {
     const ALL: Bounds = Bounds { before: None, cleared: None };
 
     fn title(min: i64, title: &str) -> HeardTitle {
-        HeardTitle { at: min * MIN, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict: Verdict::Local }
+        HeardTitle { at: min * MIN, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict: Verdict::Local, again_at: None }
     }
 
     fn station(uuid: Option<&str>) -> Station {
@@ -390,6 +422,45 @@ mod tests {
     }
 
     #[test]
+    fn songs_the_player_no_longer_keeps_come_from_the_kept_ones() {
+        let db = Database::new_in_memory().unwrap();
+        for min in [70, 90] {
+            let s = HeardSong { at: min * MIN, title: format!("Kept {min}"), artist: "K".into(), station: "FIP".into(), station_url: Some("https://fip".into()) };
+            db.live_radio_heard_add(&s).unwrap();
+        }
+        // Both by this process; its titles now begin with the second.
+        let bounds = Bounds { before: Some(10 * MIN), cleared: None };
+        let p = player(vec![title(90, "K - Kept 90"), title(100, "A - Now")], true);
+        assert_eq!(said(&get(&db, &p, bounds, history(&[]))), " | 90 Kept 90, 70 Kept 70");
+    }
+
+    #[test]
+    fn a_song_still_on_after_a_pause_is_heard_since_tuning_in() {
+        let db = Database::new_in_memory().unwrap();
+        let (a, b) = (title(96, "A - One"), title(104, "B - Two"));
+        let answer = || history(&[(106, "Y", "New"), (98, "X", "Between"), (97, "A", "One"), (93, "Z", "Zero")]);
+        // The station hasn't said what is on now: "One", or the service's latest.
+        assert_eq!(said(&get(&db, &player(vec![a.clone()], true), ALL, answer())), " | 98 Between, 93 Zero");
+        // It is still on; then it is over.
+        let still = HeardTitle { again_at: Some(100 * MIN), ..a.clone() };
+        assert_eq!(said(&get(&db, &player(vec![still.clone()], true), ALL, answer())), " | 93 Zero");
+        assert_eq!(said(&get(&db, &player(vec![still, b.clone()], true), ALL, history(&[(97, "A", "One")]))), "100 One | ");
+        // Another one was on: that one is from before.
+        assert_eq!(said(&get(&db, &player(vec![a, b], true), ALL, history(&[]))), " | 96 One");
+    }
+
+    #[test]
+    fn a_slogan_in_the_middle_makes_no_second_song_and_no_later_one() {
+        let db = Database::new_in_memory().unwrap();
+        let slogan = |min| HeardTitle { verdict: Verdict::NotSong, ..title(min, "Best - Hits") };
+        let p = player(vec![title(101, "A - One"), slogan(102), title(103, "A - One"), title(104, "B - Two")], true);
+        assert_eq!(said(&get(&db, &p, ALL, history(&[]))), "101 One | ");
+        // Begun before tuning in, it stays on the side it was heard on.
+        let p = player(vec![title(99, "A - One"), slogan(100), title(103, "A - One"), title(104, "B - Two")], true);
+        assert_eq!(said(&get(&db, &p, ALL, history(&[]))), "103 One | ");
+    }
+
+    #[test]
     fn with_a_clock_set_back_what_was_heard_since_stays_above_the_line() {
         let db = Database::new_in_memory().unwrap();
         // Kept while the clock was ahead; this process's songs went after it.
@@ -442,6 +513,15 @@ mod tests {
         assert_eq!(said(&go(Some("u"), Some(IN), true, true)), " | 90 Zero");
         go(Some("u"), Some(IN), true, false);
         assert_eq!(count.get(), 2);
+        // While the user tries again, others don't wait.
+        let down = Asked::new();
+        let fail = || Err(failure(false));
+        assert!(down.get("u", IN, false, fail).is_err());
+        let tried = down.get("u", IN, true, || {
+            assert!(down.get("u", IN, false, || unreachable!()).is_err());
+            Ok(history(&[]))
+        });
+        assert!(tried.is_ok());
         // Tuned in again.
         go(Some("u"), Some(IN + 1), false, true);
         assert_eq!(count.get(), 3);

@@ -297,13 +297,15 @@ sealed class TitleVerdict(val kind: String) {
     }
 }
 
-/** A title a station sent: when it started, and what it is. [url] is the station's address. */
+/** A title a station sent: when it started, and what it is. [url] is the station's address.
+ *  [againAt]: still on when the user tuned in again, when the station said so. */
 data class HeardTitle(
     val at: Long,
     val station: String,
     val url: String?,
     val title: String,
     val verdict: TitleVerdict = TitleVerdict.Waiting,
+    val againAt: Long? = null,
 )
 
 /**
@@ -379,7 +381,10 @@ object LiveNow {
     /** Returns whether it is news. A title (not null) waits for its verdict ([settle]). */
     fun setTitle(station: String, url: String?, raw: String, nowMs: Long): Boolean {
         val clean = cleanTitle(raw)
-        if (clean == title) return false
+        if (clean == title) {
+            stillOn(nowMs)
+            return false
+        }
         now = clean?.let {
             synchronized(heard) {
                 // Each has its own time: it is known by it, here and in the core.
@@ -391,6 +396,18 @@ object LiveNow {
             }
         }
         return true
+    }
+
+    /** The title on the air was sent again: after a pause, it is heard since tuning in too. */
+    private fun stillOn(nowMs: Long) {
+        val on = now ?: return
+        val tunedIn = tunedInAt ?: return
+        if ((on.againAt ?: on.at) >= tunedIn) return
+        synchronized(heard) {
+            val i = heard.indexOfLast { it.at == on.at }
+            if (i < 0) return
+            now = heard[i].copy(againAt = maxOf(nowMs, tunedIn)).also { heard[i] = it }
+        }
     }
 
     /** What the title heard [at] is, once: a later word doesn't change it. It

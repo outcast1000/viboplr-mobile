@@ -194,6 +194,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     private fun jsOf(heard: HeardTitle): JSObject {
         val o = JSObject()
         o.put("at", heard.at)
+        o.put("againAt", heard.againAt)
         o.put("station", heard.station)
         o.put("url", heard.url)
         o.put("title", heard.title)

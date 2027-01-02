@@ -77,12 +77,20 @@ class LiveStationTest {
             LiveNow.tuneIn(start + 100)
             assertEquals(start + 100, LiveNow.tunedInAt)
             LiveNow.setTitle("FM", "http://fm", "A - B", start + 200)
+            LiveNow.setTitle("FM", "http://fm", "A - B", start + 210)
+            assertNull(LiveNow.now?.againAt)
             // The same item again (a title put on it, a reconnect) starts nothing.
             LiveNow.begin("t1", playing = true, nowMs = start + 300)
             assertEquals(start + 100, LiveNow.tunedInAt)
             // Play after a pause.
             LiveNow.tuneIn(start + 400)
             assertEquals(start + 400, LiveNow.tunedInAt)
+            // Its title is still on: no new one, but heard since tuning in, once.
+            val at = LiveNow.now!!.at
+            assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", start + 410))
+            assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", start + 420))
+            assertEquals(listOf(at, start + 410), listOf(LiveNow.now?.at, LiveNow.now?.againAt))
+            assertEquals(LiveNow.now, LiveNow.heard().last())
             // Another station while playing; then a song.
             LiveNow.begin("t2", playing = true, nowMs = start + 500)
             assertEquals(start + 500, LiveNow.tunedInAt)
