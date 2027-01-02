@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
+import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -50,6 +50,23 @@ describe("stream titles", () => {
     // Plugins are told the same.
     expect(readStreamTitle(slogan, "Example FM", { kind: "not-song" })).toEqual({ text: slogan, song: null });
     expect(readStreamTitle("Example FM", "Example FM", { kind: "not-song" })).toEqual({ text: null, song: null });
+  });
+});
+
+describe("Discover finding nothing", () => {
+  const none = { query: "", genre: "", country: "", state: "", language: "", minBitrate: 0, order: "clickcount", similarTags: [] };
+
+  it("names the filters only when one is set", () => {
+    expect(nothingFound({ ...none, query: "fip" })).toBe("No station is called that. Try another name.");
+    expect(nothingFound({ ...none, query: "fip", minBitrate: 320 })).toBe("No station called that matches your filters. Try others, or clear them.");
+    expect(nothingFound({ ...none, country: "IE", state: "Cork" })).toBe("No station matches your filters. Try others, or clear them.");
+    expect(nothingFound({ ...none, similarTags: ["jazz"] })).toBe("No other stations share these tags.");
+    expect(nothingFound({ ...none, similarTags: ["jazz"], country: "IE" })).toBe("No other stations share these tags and match your filters.");
+  });
+
+  it("says that many stations don't name their language", () => {
+    expect(nothingFound({ ...none, language: "irish" })).toMatch(/try a country instead\.$/);
+    expect(nothingFound({ ...none, language: "irish", country: "IE" })).toMatch(/try without it\.$/);
   });
 });
 
