@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { radio, stationOfEntry, websiteOf } from "../liveRadio/api";
 import {
   playerControl,
   queueGet,
@@ -76,6 +78,20 @@ export interface Notice {
   action?: { label: string; run: () => void };
 }
 
+/** The website of the station a queue entry plays, from the user's copy of it
+ *  (every station played is among the recent ones). Null when it has none, or
+ *  when it can't be read: the failure to play is said either way. */
+async function websiteOfEntry(key: string | null): Promise<string | null> {
+  try {
+    const entry = (await queueGet()).entries.find((e) => e.key === key);
+    const station = entry && stationOfEntry(entry);
+    return station ? websiteOf((await radio.stationAt(station)).station) : null;
+  } catch (e) {
+    console.error("looking up the website of a station that didn't play failed", e);
+    return null;
+  }
+}
+
 const EMPTY: QueueView = { entries: [], index: -1, mode: "normal", positionMs: 0, inService: false };
 
 interface Playback {
@@ -133,6 +149,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       invoke<number>("plays_drain").catch((e) => console.error("plays_drain failed", e));
     };
     catchUp();
+    // The station may be off the air for good, or its address changed: its
+    // website says. Looked up first, so the notice comes once, complete.
+    const stationError = async ({ message, mediaId }: PlayerError) => {
+      const name = message || "the station";
+      const website = await websiteOfEntry(mediaId);
+      const visit = () =>
+        openUrl(website!).catch((e) => {
+          console.error(`opening the website of "${name}" failed`, e);
+          setNotice({ kind: "error", text: `Opening the website of "${name}" failed: ${e instanceof Error ? e.message : String(e)}` });
+        });
+      setNotice({
+        kind: "error",
+        text: `Couldn't connect to ${name}. It may be off the air.`,
+        action: website ? { label: "Visit website", run: () => void visit() } : undefined,
+      });
+    };
     const offPlayer = listen<
       | (PlayerState & { type: "state" })
       | (PlayerError & { type: "error" })
@@ -144,12 +176,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setState(e.payload);
       } else if (e.payload.type === "error") {
         console.error("playback error", e.payload);
-        setNotice({
-          kind: "error",
-          text: e.payload.live
-            ? `Couldn't connect to ${e.payload.message || "the station"}. It may be off the air.`
-            : `Couldn't play a track (${e.payload.message}); skipped it.`,
-        });
+        if (e.payload.live) void stationError(e.payload);
+        else setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
       } else if (e.payload.type === "warning") {
         // It plays on, but not as it should (a video without its sound).
         console.error("playback warning", e.payload);

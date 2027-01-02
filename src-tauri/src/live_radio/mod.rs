@@ -76,6 +76,10 @@ pub struct Station {
     pub url: String,
     #[serde(default)]
     pub image: Option<String>,
+    /// The station's own website, as the directory gives it. Another device's
+    /// may be anything: it is checked again before it is opened.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub homepage: Option<String>,
     #[serde(default)]
     pub country: Option<String>,
     #[serde(default)]
@@ -120,7 +124,7 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// Another device's `rank` that isn't a number counts as none, as in the
-/// plugin, rather than making the whole favorite unreadable.
+/// plugin, and so does a note or a website that isn't text, rather than making the whole favorite unreadable.
 fn number_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     Ok(Value::deserialize(d)?.as_f64())
 }
@@ -211,6 +215,7 @@ pub fn to_station(row: &Value) -> Option<Station> {
     }
     let uuid = filled(text(&row["stationuuid"]));
     let favicon = text(&row["favicon"]);
+    let homepage = text(&row["homepage"]);
     let codec = text(&row["codec"]);
     let tags: Vec<String> = text(&row["tags"]).split(',').map(trim).filter(|t| !t.is_empty()).take(3).collect();
     let worked_at = chrono::DateTime::parse_from_rfc3339(&text(&row["lastcheckoktime_iso8601"]))
@@ -222,6 +227,7 @@ pub fn to_station(row: &Value) -> Option<Station> {
         name,
         url,
         image: is_http(&favicon).then_some(favicon),
+        homepage: is_http(&homepage).then_some(homepage),
         country: filled(text(&row["country"])),
         tags,
         codec: (!codec.is_empty() && !codec.eq_ignore_ascii_case("unknown")).then_some(codec),
@@ -321,12 +327,13 @@ mod tests {
     fn a_directory_row_keeps_what_plays_and_drops_what_cant() {
         let row = json!({
             "stationuuid": "u1", "name": "  FIP \n Jazz ", "url": "http://a", "url_resolved": "https://icecast.fip/jazz",
-            "favicon": "https://fip/logo.png", "country": "France", "tags": "jazz, smooth jazz,,bebop,swing",
+            "favicon": "https://fip/logo.png", "homepage": " https://www.fip.fr/ ", "country": "France", "tags": "jazz, smooth jazz,,bebop,swing",
             "codec": "AAC", "bitrate": 128, "clickcount": 100, "clicktrend": -20, "lastcheckok": 1,
             "lastcheckoktime_iso8601": "2026-12-01T10:00:00Z"
         });
         let s = to_station(&row).unwrap();
         assert_eq!((s.id.as_str(), s.name.as_str(), s.url.as_str()), ("u1", "FIP Jazz", "https://icecast.fip/jazz"));
+        assert_eq!(s.homepage.as_deref(), Some("https://www.fip.fr/"));
         assert_eq!(s.tags, ["jazz", "smooth jazz", "bebop"]);
         assert_eq!((s.codec.as_deref(), s.bitrate, s.listeners_today, s.offline), (Some("AAC"), Some(128), Some(40), false));
         assert_eq!(s.worked_at, Some(1_796_119_200_000));
@@ -334,6 +341,9 @@ mod tests {
         assert!(to_station(&json!({ "name": "", "url": "http://x" })).is_none());
         let bare = to_station(&json!({ "name": "x", "url": "http://x", "codec": "UNKNOWN", "favicon": "nope", "bitrate": 0 })).unwrap();
         assert_eq!((bare.id.as_str(), bare.codec, bare.image, bare.bitrate), ("http://x", None, None, None));
+        for odd in [json!(null), json!(""), json!("www.fip.fr"), json!("javascript:alert(1)"), json!("intent://x"), json!(7)] {
+            assert_eq!(to_station(&json!({ "name": "x", "url": "http://x", "homepage": odd })).unwrap().homepage, None, "{odd}");
+        }
     }
 
     #[test]
@@ -372,7 +382,7 @@ mod tests {
         };
         assert_eq!(
             s.saved_value(),
-            r#"{"addedAt":5,"bitrate":null,"codec":null,"country":null,"id":"https://x","image":null,"name":"X","ownName":true,"tags":[],"url":"https://x","uuid":null}"#
+            r#"{"addedAt":5,"bitrate":null,"codec":null,"country":null,"homepage":null,"id":"https://x","image":null,"name":"X","ownName":true,"tags":[],"url":"https://x","uuid":null}"#
         );
         // What another device's newer plugin added rides along.
         let read = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","votes":3}"#).unwrap();
@@ -414,10 +424,17 @@ mod tests {
             assert!(!s.extra.contains_key("rank"));
             assert_eq!(s.saved_value(), desktop);
         }
+        // With a website: a field of its own, written once.
+        let desktop = r#"{"addedAt":5,"bitrate":128,"codec":"MP3","country":"France","homepage":"https://www.fip.fr/","id":"u","image":null,"name":"X","tags":["jazz"],"url":"https://x","uuid":"u"}"#;
+        let s = Station::from_json(desktop).unwrap();
+        assert_eq!(s.homepage.as_deref(), Some("https://www.fip.fr/"));
+        assert!(s.extra.is_empty());
+        assert_eq!(s.saved_value(), desktop);
+        assert_eq!(serde_json::to_string(&s).unwrap().matches("homepage").count(), 1);
         // Never moved, no note: neither is written.
         assert!(!Station::at("https://x", None, None).saved_value().contains("rank"));
-        // A rank or note of another kind is none, and the station is still read.
-        let odd = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","rank":"first","note":7}"#).unwrap();
-        assert_eq!((odd.rank, odd.note), (None, None));
+        // A rank, note or website of another kind is none, and the station is still read.
+        let odd = Station::from_json(r#"{"id":"a","name":"A","url":"https://a","rank":"first","note":7,"homepage":{"a":1}}"#).unwrap();
+        assert_eq!((odd.rank, odd.note, odd.homepage), (None, None, None));
     }
 }

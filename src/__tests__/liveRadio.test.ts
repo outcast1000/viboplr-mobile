@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { airGenres, airMenuItems, airPage, airSearchList, airStation, creditedArtist, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type SongMatch, type Station, wholeArtist } from "../liveRadio/api";
+import { airGenres, airMenuItems, airPage, airSearchList, airStation, creditedArtist, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type SongMatch, type Station, websiteOf, wholeArtist } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -131,6 +131,15 @@ describe("what a station's row says", () => {
       id: "https://fm.example/live", name: "Example FM", image: "https://fm.example/a.png",
     });
     expect(stationOfEntry(entry({ live: false }))).toBeNull();
+  });
+
+  it("offers a website only when a browser can open it", () => {
+    expect(websiteOf({ homepage: " https://www.fip.fr/ " })).toBe("https://www.fip.fr/");
+    expect(websiteOf({ homepage: "HTTP://Fip.fr/Jazz" })).toBe("http://Fip.fr/Jazz");
+    for (const homepage of [undefined, null, "", "www.fip.fr", "https://", "https:///x", "javascript:alert(1)", "intent://x", "file:///etc/hosts"]) {
+      expect(websiteOf({ homepage })).toBeNull();
+    }
+    expect(websiteOf({ homepage: 7 as unknown as string })).toBeNull();
   });
 
   it("searches by song only with two letters or more", () => {

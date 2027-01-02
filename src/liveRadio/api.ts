@@ -28,6 +28,8 @@ export interface Station {
   name: string;
   url: string;
   image: string | null;
+  /** Its own website, as saved or listed: open it through `websiteOf`. */
+  homepage?: string | null;
   country: string | null;
   tags: string[];
   codec: string | null;
@@ -320,6 +322,14 @@ export const stationUrls = (s: Station) => [s.url, ...(s.formerUrls ?? [])];
 
 /** One station: the same id, or an address in common. */
 export const sameStation = (a: Station, b: Station) => a.id === b.id || stationUrls(b).some((u) => stationUrls(a).includes(u));
+
+/** A station's website when it is one the browser can open (http or https):
+ *  what sync and the directory bring is checked here, before it is offered or
+ *  opened. The scheme in lower case, as Android's browsers are found by it. */
+export function websiteOf(s: Pick<Station, "homepage">): string | null {
+  const h = typeof s.homepage === "string" ? s.homepage.trim() : "";
+  return /^https?:\/\/[^\s/]/i.test(h) ? h.replace(/^https?/i, (scheme) => scheme.toLowerCase()) : null;
+}
 
 /** At least two letters or digits: what a search by song needs. */
 export const songQueryOk = (q: string) => q.replace(/[\s!-/:-@[-`{-~]/g, "").length >= 2;
