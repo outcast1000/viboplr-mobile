@@ -168,7 +168,7 @@ function useDebounced<T>(query: string, ask: (q: string) => Promise<T[]>, minLen
 }
 
 const findStations = (q: string) => radio.find(q, SEARCH_RESULTS);
-const findAirplay = (q: string) => radio.searchSongs("both", q, SEARCH_RESULTS);
+const findAirplay = (q: string) => radio.searchSongs(q, SEARCH_RESULTS);
 
 /** Search: stations by name (the user's own first), under what the library
  *  has; then stations playing the song or artist typed, now or this week. */

@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { airGenres, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type Station } from "../liveRadio/api";
+import { airGenres, airSearchList, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type SongMatch, type Station } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -99,7 +99,7 @@ describe("what a station's row says", () => {
     const onAirSong = { artist: "Air", title: "Run", at: now };
     expect(subtitle(fip, onAirSong, now)).toBe("On air: Air \u2013 Run · France · jazz, eclectic · AAC 192 kbps · 2.1k listeners today");
     const matched = { ...fip, match: { artist: "ABBA", title: "Waterloo", at: now - 12 * 60000, onAir: false, plays: 2 } };
-    expect(subtitle(matched, onAirSong, now)).toMatch(/^Played 12 min ago: ABBA \u2013 Waterloo \(2 times this week\) · France/);
+    expect(subtitle(matched, onAirSong, now)).toMatch(/^Played 12 min ago: ABBA \u2013 Waterloo · 2× this week · France/);
     expect(describeMatch({ artist: "A", title: "T", at: null, onAir: true, plays: 0 }, now)).toBe("On air now: A \u2013 T");
     expect([now - 30000, now - 3 * 3600000, now - 26 * 3600000, now - 4 * 86400000].map((t) => formatAgo(t, now))).toEqual([
       "just now", "3 h ago", "yesterday", "4 days ago",
@@ -188,5 +188,45 @@ describe("on air", () => {
     expect(describeMatch(s.match!, now)).toBe("On air now: Daft Punk \u2013 One More Time, started 3 min ago");
     // A song search's "on air" has no start time to say.
     expect(describeMatch({ ...s.match!, started: undefined }, now)).toBe("On air now: Daft Punk \u2013 One More Time");
+    expect(describeMatch({ ...s.match!, plays: 3 }, now)).toBe("On air now: Daft Punk \u2013 One More Time, started 3 min ago \u00b7 3\u00d7 this week");
+  });
+
+  it("a station that played the song earlier says what it is on now", () => {
+    const m = { artist: "ABBA", title: "SOS", at: now - 2 * 3600000, onAir: false, plays: 1, now: { artist: "Blur", title: "Song 2", at: now } };
+    expect(describeMatch(m, now)).toBe("Played 2 h ago: ABBA \u2013 SOS \u00b7 now: Blur \u2013 Song 2");
+  });
+
+  describe("a song search's one list", () => {
+    const found = (n: number, onAir: boolean, over: Partial<SongMatch> = {}, tags: string[] = []): Station => ({
+      ...rows[0].station, id: `uuid-${n}`, uuid: `uuid-${n}`, tags,
+      match: { artist: "Daft Punk", title: "Da Funk", at: now - 120000, onAir, plays: 4, ...over },
+    });
+    const uuids = (l: Station[]) => l.map((s) => s.uuid);
+    const hits = filterAir(rows, "daft", "", "recent");
+
+    it("has the loaded stations first, then others on air, then earlier plays, each once", () => {
+      const list = airSearchList(hits, [found(8, true), found(3, true), found(9, false), found(9, false), found(7, false)], "", rows);
+      expect(uuids(list.now)).toEqual(["uuid-3", "uuid-8"]);
+      expect(uuids(list.earlier)).toEqual(["uuid-9", "uuid-7"]);
+      // The loaded row keeps its song and start, and gains the plays.
+      expect(list.now[0].match).toMatchObject({ title: "One More Time", started: true, plays: 4 });
+      // One whose earlier play was found counts nothing for the song on now.
+      expect(airSearchList(hits, [found(3, false)], "", rows)).toMatchObject({ now: [{ uuid: "uuid-3", match: { plays: 0 } }], earlier: [] });
+    });
+
+    it("narrows both halves by genre, by all of a loaded station's tags", () => {
+      const list = airSearchList(filterAir(rows, "daft", "rock", "recent"), [found(8, true, {}, ["Classic-Rock"]), found(7, true, {}, ["jazz"]), found(1, false), found(9, false, {}, ["pop"])], "rock", rows);
+      expect(uuids(list.now)).toEqual(["uuid-8"]);
+      expect(uuids(list.earlier)).toEqual(["uuid-1"]);
+    });
+
+    it("goes by the loaded row where it is newer than the answer", () => {
+      // uuid-2 was on Daft Punk; the list, read since, has it on Miles Davis.
+      const moved = airSearchList(hits, [found(2, true)], "", rows);
+      expect(uuids(moved.now)).toEqual(["uuid-3"]);
+      expect(moved.earlier[0].match).toMatchObject({ onAir: false, title: "Da Funk", now: { title: "So What" } });
+      // An answer newer than the list stands.
+      expect(uuids(airSearchList(hits, [found(2, true, { at: now })], "", rows).now)).toEqual(["uuid-3", "uuid-2"]);
+    });
   });
 });

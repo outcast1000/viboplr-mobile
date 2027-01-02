@@ -11,7 +11,10 @@ export interface SongMatch {
   title: string;
   at: number | null;
   onAir: boolean;
+  /** Matching plays this week. */
   plays: number;
+  /** For a station that played it earlier: what it is on now, if known. */
+  now?: OnAirSong;
   /** `at` is when the song started (the On air tab), said as such. */
   started?: boolean;
 }
@@ -151,8 +154,9 @@ export const radio = {
   add: (url: string, name: string | null) => invoke<Station>("live_radio_add", { url, name }),
   search: (filters: Filters, offset: number, similarId: string | null) =>
     invoke<SearchPage>("live_radio_search", { filters, offset, similarId }),
-  searchSongs: (kind: "now" | "plays" | "both", query: string, limit?: number) =>
-    invoke<Station[]>("live_radio_search_songs", { kind, query, limit: limit ?? null }),
+  /** Stations playing a song now or earlier this week, each with its `match`;
+   *  with `limit`, a short list with room for both. */
+  searchSongs: (query: string, limit?: number) => invoke<Station[]>("live_radio_search_songs", { query, limit: limit ?? null }),
   countries: () => invoke<Choice[]>("live_radio_countries"),
   languages: () => invoke<Choice[]>("live_radio_languages"),
   /** A country's regions, by its ISO code. */
@@ -204,6 +208,9 @@ export const AIR_SORTS: { value: AirSort; label: string }[] = [
   { value: "popular", label: "Most played stations" },
   { value: "name", label: "Station name" },
 ];
+
+/** Which half of a song search the On air tab shows. */
+export type AirShow = "both" | "now" | "earlier";
 
 export const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -274,9 +281,10 @@ export function describe(s: Station, now: number): string {
 
 /** What a song search found a station playing. */
 export function describeMatch(m: SongMatch, now: number): string {
-  if (m.onAir) return `On air now: ${formatSong(m)}${m.started && m.at ? `, started ${formatAgo(m.at, now)}` : ""}`;
-  const text = `Played ${m.at ? formatAgo(m.at, now) : "this week"}: ${formatSong(m)}`;
-  return m.plays > 1 ? `${text} (${m.plays} times this week)` : text;
+  const week = m.plays > 1 ? ` \u00b7 ${m.plays}\u00d7 this week` : "";
+  if (m.onAir) return `On air now: ${formatSong(m)}${m.started && m.at ? `, started ${formatAgo(m.at, now)}` : ""}${week}`;
+  const text = `Played ${m.at ? formatAgo(m.at, now) : "this week"}: ${formatSong(m)}${week}`;
+  return m.now ? `${text} \u00b7 now: ${formatSong(m.now)}` : text;
 }
 
 /** A note on one line, for a row. */
@@ -332,10 +340,10 @@ export const foldText = (s: string) => s.trim().toLowerCase().normalize("NFD").r
 /** The words of a filter, folded, punctuation dropped. */
 export const filterWords = (query: string) => foldText(query).replace(/[!-/:-@[-`{-~]/g, " ").split(/\s+/).filter(Boolean);
 
-/** Whether a row's tags include `genre`, or a kind of it ("rock" takes "classic rock"). */
-export function airHasGenre(e: AirEntry, genre: string): boolean {
+/** Whether tags (by `tagKey`) include `genre`, or a kind of it ("rock" takes "classic rock"). */
+function hasGenre(keys: string[], genre: string): boolean {
   const g = tagKey(genre);
-  return !g || e.keys.some((k) => k === g || ` ${k} `.includes(` ${g} `));
+  return !g || keys.some((k) => k === g || ` ${k} `.includes(` ${g} `));
 }
 
 /** On air rows matching every word of `query` (in the artist, the title or
@@ -343,7 +351,7 @@ export function airHasGenre(e: AirEntry, genre: string): boolean {
 export function filterAir(rows: AirEntry[], query: string, genre: string, sort: AirSort): AirEntry[] {
   const words = filterWords(query);
   const hit = rows.filter((e) => {
-    if (!airHasGenre(e, genre)) return false;
+    if (!hasGenre(e.keys, genre)) return false;
     if (!words.length) return true;
     const text = foldText(`${e.song.artist} ${e.song.title} ${e.station.name}`);
     return words.every((w) => text.includes(w));
@@ -361,7 +369,7 @@ export function filterAir(rows: AirEntry[], query: string, genre: string, sort: 
 /** The genres among the rows with how many have each, for the genre sheet. */
 export function airGenres(rows: AirEntry[]): { value: string; label: string }[] {
   return GENRES.flatMap((g) => {
-    const n = rows.filter((e) => airHasGenre(e, g)).length;
+    const n = rows.filter((e) => hasGenre(e.keys, g)).length;
     return n ? [{ value: g, label: `${capitalized(g)} (${n})` }] : [];
   });
 }
@@ -371,3 +379,39 @@ export const airStation = (e: AirEntry): Station => ({
   ...e.station,
   match: { artist: e.song.artist, title: e.song.title, at: e.since, onAir: true, plays: 0, started: true },
 });
+
+/** A song search's list for the On air tab, each station once. `now`: the
+ *  loaded stations the filter kept (`hits`), with their plays this week when
+ *  the search found them on air too, then others the search found on air.
+ *  `earlier`: the ones that played it this week, latest first. `found` is the
+ *  search's answer, narrowed by `genre` as the hits were. `loaded` are all the
+ *  loaded rows: they are read again every minute, so where one is newer than
+ *  the answer it says what the station is on now. */
+export function airSearchList(hits: AirEntry[], found: Station[], genre: string, loaded: AirEntry[]): { now: Station[]; earlier: Station[] } {
+  const answer = new Map(found.map((s) => [s.uuid, s.match]));
+  const rows = new Map(loaded.map((e) => [e.station.uuid, e]));
+  const listed = new Set(hits.map((e) => e.station.uuid));
+  const now = hits.map((e) => {
+    const s = airStation(e);
+    const m = answer.get(e.station.uuid);
+    return m?.onAir && s.match ? { ...s, match: { ...s.match, plays: m.plays } } : s;
+  });
+  const earlier: Station[] = [];
+  for (const s of found) {
+    if (!s.match || listed.has(s.uuid)) continue;
+    listed.add(s.uuid);
+    const row = rows.get(s.uuid);
+    if (!hasGenre(row?.keys ?? s.tags.map(tagKey), genre)) continue;
+    const match = row ? updatedMatch(s.match, row.song) : s.match;
+    (match.onAir ? now : earlier).push({ ...s, match });
+  }
+  return { now, earlier };
+}
+
+/** A search's match, given what the station was since seen playing: another
+ *  song makes one that was on air an earlier play. */
+function updatedMatch(m: SongMatch, song: OnAirSong): SongMatch {
+  const seen = (m.onAir ? m.at : m.now?.at) ?? 0;
+  if ((song.at ?? 0) <= seen || (song.artist === m.artist && song.title === m.title)) return m;
+  return { ...m, onAir: false, now: song };
+}

@@ -293,19 +293,19 @@ pub async fn live_radio_search(filters: Filters, offset: u32, similar_id: Option
     .await
 }
 
-/// Stations by a song or an artist they play: "now", "plays" (this week) or
-/// "both". Empty when the query is too short to search by.
+/// Stations by a song or an artist they play, now or earlier this week, one
+/// each; with `limit`, a short list with room for both. Empty when the query
+/// is too short to search by.
 #[tauri::command]
-pub async fn live_radio_search_songs(kind: String, query: String, limit: Option<usize>) -> Result<Vec<Station>, String> {
+pub async fn live_radio_search_songs(query: String, limit: Option<usize>) -> Result<Vec<Station>, String> {
     blocking("live_radio_search_songs", move || {
         if !on_air::song_query_ok(&query) {
             return Ok(Vec::new());
         }
-        let mut found = on_air::stations_playing(&kind, &query).map_err(|e| {
+        let found = on_air::stations_playing(&query, limit).map_err(|e| {
             log::error!("live radio: song search failed: {}", e.message);
             e.said()
         })?;
-        found.truncate(limit.unwrap_or(on_air::SONG_SEARCH_SHOWN));
         remember_today(&found);
         Ok(found)
     })

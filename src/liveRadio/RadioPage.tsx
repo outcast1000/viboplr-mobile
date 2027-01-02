@@ -1,6 +1,7 @@
 // Live radio's own page: Home (the station playing, favorites, recently
 // played, stations for you, popular ones), On air (what the stations the
-// radio service watches play now, and what played a song this week),
+// radio service watches play now; for a song, one list with the ones that
+// played it this week),
 // Discover (the directory by name, genre, language, country, region and
 // quality) and the songs heard.
 // Mobile's native take on the Live Radio plugin's screen (v0.7.0).
@@ -17,6 +18,7 @@ import { SkeletonRows, SkeletonText } from "../ui/Skeleton";
 import {
   AIR_SORTS,
   airGenres,
+  airSearchList,
   airStation,
   capitalized,
   filterAir,
@@ -32,6 +34,7 @@ import {
   songQueryOk,
   stationUrls,
   type AirEntry,
+  type AirShow,
   type AirSort,
   type Choice,
   type Filters,
@@ -367,10 +370,10 @@ function AddStation({ onClose }: { onClose: () => void }) {
 // ---- On air -----------------------------------------------------------------
 
 /** On air rows a page at a time; a minute between loads (the service caches
- *  `/json/onair` that long); this week's plays asked once typing pauses. */
+ *  `/json/onair` that long); a song search asked once typing pauses. */
 const AIR_PAGE = 100;
 const AIR_EVERY_MS = 60 * 1000;
-const AIR_PLAYS_DELAY_MS = 600;
+const AIR_FOUND_DELAY_MS = 600;
 const noOnAir = (): OnAirSong | null => null;
 
 interface Air {
@@ -378,39 +381,49 @@ interface Air {
   at: number;
   loading: boolean;
   error: string | null;
+  /** The first load ended, well or not. */
+  settled: boolean;
 }
 
-interface Plays {
+/** What the radio service found for the filter as a song search. */
+interface Found {
   query: string;
   stations: Station[];
   loading: boolean;
   error: string | null;
 }
 
+const AIR_SHOWS: Record<AirShow, string> = { both: "On air and earlier", now: "On air now", earlier: "Played earlier" };
+const NOT_ASKED: Found = { query: "", stations: [], loading: false, error: null };
+
 /** What the stations the radio service watches play now, filtered as the
- *  user types; for a song or an artist, also the stations that played it
- *  this week. Kept current every minute while it is on screen. */
+ *  user types; for a song or an artist, one list: below them come the others
+ *  the service found playing it, then the ones that played it this week.
+ *  Kept current every minute while it is on screen. */
 function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boolean }) {
   const fail = useFail();
   const active = usePageActive();
   const { mine } = useMine();
   const playing = usePlayingStation();
-  const [air, setAir] = useState<Air>({ rows: [], at: 0, loading: true, error: null });
+  const [air, setAir] = useState<Air>({ rows: [], at: 0, loading: true, error: null, settled: false });
   const [query, setQuery] = useState(startQuery ?? "");
   const [genre, setGenre] = useState("");
   const [sort, setSort] = useState<AirSort>("recent");
+  const [show, setShow] = useState<AirShow>("both");
   const [shown, setShown] = useState(AIR_PAGE);
-  const [plays, setPlays] = useState<Plays>({ query: "", stations: [], loading: false, error: null });
-  const [playsAttempt, setPlaysAttempt] = useState(0);
+  const [found, setFound] = useState<Found>(NOT_ASKED);
+  const [attempt, setAttempt] = useState(0);
+  const q = query.trim();
+  const searching = songQueryOk(q);
 
   const load = useCallback((force: boolean) => {
     setAir((a) => ({ ...a, loading: true, error: null }));
     radio
       .onAirList(force)
-      .then((l) => setAir({ rows: l.rows, at: l.at, loading: false, error: null }))
+      .then((l) => setAir({ rows: l.rows, at: l.at, loading: false, error: null, settled: true }))
       .catch((e) => {
         console.error("loading what stations are playing failed", e);
-        setAir((a) => ({ ...a, loading: false, error: String(e) }));
+        setAir((a) => ({ ...a, loading: false, error: String(e), settled: true }));
       });
   }, []);
   useEffect(() => {
@@ -420,49 +433,62 @@ function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boo
     return () => clearInterval(t);
   }, [active, visible, load]);
 
-  // This week's plays: the first search at once (opened from Discover), later ones once typing pauses.
-  const firstPlays = useRef(true);
+  // The song search: the first one (opened from Discover) and a repeat
+  // (Refresh, Try again) at once, others once typing pauses. A repeat keeps
+  // the stations on screen until its answer.
+  const lastAsked = useRef<string | null>(null);
   useEffect(() => {
-    const q = query.trim();
-    const delay = firstPlays.current ? 0 : AIR_PLAYS_DELAY_MS;
-    firstPlays.current = false;
+    const delay = lastAsked.current === null || lastAsked.current === q ? 0 : AIR_FOUND_DELAY_MS;
+    lastAsked.current = q;
     if (!songQueryOk(q)) {
-      setPlays({ query: "", stations: [], loading: false, error: null });
+      setFound(NOT_ASKED);
       return;
     }
     let live = true;
-    const t = setTimeout(
-      () => {
-        setPlays({ query: q, stations: [], loading: true, error: null });
-        radio
-          .searchSongs("plays", q)
-          .then((stations) => live && setPlays({ query: q, stations, loading: false, error: null }))
-          .catch((e) => {
-            console.error(`searching this week's plays for "${q}" failed`, e);
-            if (live) setPlays({ query: q, stations: [], loading: false, error: String(e) });
-          });
-      },
-      delay,
-    );
+    const t = setTimeout(() => {
+      setFound((f) => ({ query: q, stations: f.query === q ? f.stations : [], loading: true, error: null }));
+      radio
+        .searchSongs(q)
+        .then((stations) => live && setFound({ query: q, stations, loading: false, error: null }))
+        .catch((e) => {
+          console.error(`searching the stations that play "${q}" failed`, e);
+          if (live) setFound((f) => ({ ...f, loading: false, error: String(e) }));
+        });
+    }, delay);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [query, playsAttempt]);
+  }, [q, attempt]);
 
   const hits = useMemo(() => filterAir(air.rows, query, genre, sort), [air.rows, query, genre, sort]);
   const genres = useMemo(() => airGenres(air.rows), [air.rows]);
-  const rows = useMemo(() => hits.slice(0, shown).map(airStation), [hits, shown]);
+  // The service's rows wait for the loaded ones, which go above them.
+  const asked = searching && found.query === q;
+  const drawn = asked && air.settled ? found.stations : null;
+  const answered = drawn != null && (drawn.length > 0 || (!found.loading && !found.error));
+  const list = useMemo(
+    () => (searching ? airSearchList(hits, drawn ?? [], genre, air.rows) : { now: hits.map(airStation), earlier: [] }),
+    [searching, hits, drawn, genre, air.rows],
+  );
+  const showing = searching ? show : "now";
+  const all = showing === "now" ? list.now : showing === "earlier" ? list.earlier : [...list.now, ...list.earlier];
+  const rows = all.slice(0, shown);
   const filtered = filterWords(query).length > 0 || !!genre;
-  const q = query.trim();
-  const isSong = songQueryOk(q);
-  // Played this week, without the stations already listed as playing it now.
-  const earlier = useMemo(() => {
-    const now = new Set(hits.map((e) => e.station.uuid));
-    return plays.query === q ? plays.stations.filter((s) => !now.has(s.uuid)) : [];
-  }, [hits, plays, q]);
-  const earlierOnAir = useOnAir(earlier);
+  const waiting = searching ? !answered : air.loading && air.rows.length === 0;
+  const refreshing = (air.loading && air.rows.length > 0) || (answered && found.loading);
+  // One message for both: they fail together, and Try again asks what failed.
+  const error = air.error ?? (asked ? found.error : null);
+  const again = () => {
+    if (air.error) load(true);
+    if (asked && found.error) setAttempt((n) => n + 1);
+  };
   const favorites = mine?.favorites ?? null;
+  const showOptions: { value: AirShow; label: string }[] = [
+    { value: "both", label: AIR_SHOWS.both },
+    { value: "now", label: answered ? `${AIR_SHOWS.now} (${list.now.length})` : AIR_SHOWS.now },
+    { value: "earlier", label: answered ? `${AIR_SHOWS.earlier} (${list.earlier.length})` : AIR_SHOWS.earlier },
+  ];
 
   async function pick(title: string, options: { value: string; label: string }[], current: string, set: (v: string) => void) {
     try {
@@ -506,63 +532,70 @@ function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boo
         <button className="chip" onClick={() => void pick("Sort by", AIR_SORTS, sort, (v) => (setSort(v as AirSort), setShown(AIR_PAGE)))}>
           {AIR_SORTS.find((o) => o.value === sort)?.label}
         </button>
+        {searching && (
+          <button
+            className={show === "both" ? "chip" : "chip on"}
+            onClick={() => void pick("Show", showOptions, show, (v) => (setShow(v as AirShow), setShown(AIR_PAGE)))}
+          >
+            {AIR_SHOWS[show]}
+          </button>
+        )}
       </div>
       <div className="section-head sub">
-        <span className="hint">
-          {air.rows.length
-            ? `${filtered ? `${hits.length} of ${air.rows.length} stations` : `${air.rows.length} stations playing a song now`}${air.at ? ` · updated ${formatWhen(air.at, now)}` : ""}`
-            : "\u00a0"}
-        </span>
-        <button className="link" disabled={air.loading} onClick={() => load(true)}>
-          {air.loading && air.rows.length ? "Refreshing…" : "Refresh"}
+        {searching ? (
+          // One line: the second count comes late and must not push the list.
+          <span className="hint one-line">
+            {air.rows.length || answered ? `${list.now.length} on air now${answered ? ` · ${list.earlier.length} earlier this week` : ""}` : "\u00a0"}
+          </span>
+        ) : (
+          <span className="hint">
+            {air.rows.length
+              ? `${filtered ? `${hits.length} of ${air.rows.length} stations` : `${air.rows.length} stations playing a song now`}${air.at ? ` · updated ${formatWhen(air.at, now)}` : ""}`
+              : "\u00a0"}
+          </span>
+        )}
+        <button
+          className="link"
+          disabled={air.loading || refreshing}
+          onClick={() => {
+            load(true);
+            if (searching && !found.loading) setAttempt((n) => n + 1);
+          }}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
       {rows.length > 0 && <StationRows stations={rows} favorites={favorites} onAir={noOnAir} playing={playing} />}
-      {air.error ? (
+      {error ? (
         <p className="error pad">
-          {air.error}{" "}
-          <button className="link" onClick={() => load(true)}>
+          {error}{" "}
+          <button className="link" onClick={again}>
             Try again
           </button>
         </p>
-      ) : air.loading && air.rows.length === 0 ? (
-        <SkeletonRows count={8} />
-      ) : hits.length === 0 && air.rows.length > 0 ? (
+      ) : waiting ? (
+        // Where the service's rows land, unless they land on a later page.
+        all.length < shown && <SkeletonRows count={rows.length ? 3 : 8} />
+      ) : all.length > 0 ? null : searching ? (
+        <p className="hint pad">
+          {showing === "earlier" && list.now.length > 0 ? "No other station" : "No station"}
+          {genre ? " in this genre" : ""}{" "}
+          {showing === "now" ? `is playing “${q}” right now` : showing === "earlier" ? `played “${q}” in the last 7 days` : `is playing “${q}” now or played it in the last 7 days`}.
+        </p>
+      ) : air.rows.length > 0 ? (
         <p className="hint pad">No station is playing {filterWords(query).length ? `“${q}”` : "a song in this genre"} right now.</p>
-      ) : air.rows.length === 0 && air.at > 0 ? (
+      ) : (
         <p className="hint pad">No station is saying what it plays right now.</p>
-      ) : null}
-      {hits.length > shown && (
+      )}
+      {all.length > shown && (
         <div className="more">
           <button className="secondary" onClick={() => setShown((n) => n + AIR_PAGE)}>
-            Show more ({hits.length - shown})
+            Show more ({all.length - shown})
           </button>
         </div>
       )}
-      {isSong && (
-        <>
-          <div className="section-head">
-            <h2 className="section-title">Played this week</h2>
-          </div>
-          {earlier.length > 0 && <StationRows stations={earlier} favorites={favorites} onAir={earlierOnAir} playing={playing} />}
-          {plays.error ? (
-            <p className="error pad">
-              {plays.error}{" "}
-              <button className="link" onClick={() => setPlaysAttempt((n) => n + 1)}>
-                Try again
-              </button>
-            </p>
-          ) : plays.loading || plays.query !== q ? (
-            <SkeletonRows count={3} />
-          ) : earlier.length === 0 ? (
-            <p className="hint pad">
-              {plays.stations.length ? "No other station" : "No station"} played “{q}” in the last 7 days.
-            </p>
-          ) : null}
-        </>
-      )}
       <p className="hint pad">
-        <i>The about 500 most played stations in the Radio Browser directory, from the Viboplr Radio service. Updated every few minutes.</i>
+        <i>The about 500 most played stations in the Radio Browser directory, from the Viboplr Radio service. Updated every few minutes; what they played is kept 7 days.</i>
       </p>
     </>
   );

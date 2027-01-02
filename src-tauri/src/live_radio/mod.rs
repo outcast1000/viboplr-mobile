@@ -55,6 +55,9 @@ pub struct SongMatch {
     pub on_air: bool,
     /// Matching plays this week.
     pub plays: u32,
+    /// For a station that played it earlier: what it is on now, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<on_air::OnAirSong>,
 }
 
 /// A station: the plugin's shape, field for field, since favorites are kept
