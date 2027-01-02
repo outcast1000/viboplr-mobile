@@ -923,8 +923,10 @@ pub async fn player_state<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::V
         let state = logged("player_state", app.player().state())?;
         // The songs the player heard while nothing passed its events on.
         crate::live_radio::heard::catch_up(&app, &state);
-        // And how long its stations sounded meanwhile.
-        crate::live_radio::listening::catch_up(&app, &app.state::<AppState>().db);
+        // And how long its stations sounded. On its own: the state must not
+        // arrive later than the events that came after it.
+        let listened = app.clone();
+        std::thread::spawn(move || crate::live_radio::listening::catch_up(&listened, &listened.state::<AppState>().db));
         Ok(state)
     })
     .await
