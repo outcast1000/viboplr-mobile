@@ -15,6 +15,8 @@ export interface SongMatch {
   plays: number;
   /** For a station that played it earlier: what it is on now, if known. */
   now?: OnAirSong;
+  /** All the station's tags, by `tagKey` (the station keeps three). */
+  keys?: string[];
   /** `at` is when the song started (the On air tab), said as such. */
   started?: boolean;
 }
@@ -384,12 +386,9 @@ export const airStation = (e: AirEntry): Station => ({
  *  loaded stations the filter kept (`hits`), with their plays this week when
  *  the search found them on air too, then others the search found on air.
  *  `earlier`: the ones that played it this week, latest first. `found` is the
- *  search's answer, narrowed by `genre` as the hits were. `loaded` are all the
- *  loaded rows: they are read again every minute, so where one is newer than
- *  the answer it says what the station is on now. */
-export function airSearchList(hits: AirEntry[], found: Station[], genre: string, loaded: AirEntry[]): { now: Station[]; earlier: Station[] } {
+ *  search's answer, narrowed by `genre` as the hits were. */
+export function airSearchList(hits: AirEntry[], found: Station[], genre: string): { now: Station[]; earlier: Station[] } {
   const answer = new Map(found.map((s) => [s.uuid, s.match]));
-  const rows = new Map(loaded.map((e) => [e.station.uuid, e]));
   const listed = new Set(hits.map((e) => e.station.uuid));
   const now = hits.map((e) => {
     const s = airStation(e);
@@ -398,20 +397,9 @@ export function airSearchList(hits: AirEntry[], found: Station[], genre: string,
   });
   const earlier: Station[] = [];
   for (const s of found) {
-    if (!s.match || listed.has(s.uuid)) continue;
+    if (!s.match || listed.has(s.uuid) || !hasGenre(s.match.keys ?? [], genre)) continue;
     listed.add(s.uuid);
-    const row = rows.get(s.uuid);
-    if (!hasGenre(row?.keys ?? s.tags.map(tagKey), genre)) continue;
-    const match = row ? updatedMatch(s.match, row.song) : s.match;
-    (match.onAir ? now : earlier).push({ ...s, match });
+    (s.match.onAir ? now : earlier).push(s);
   }
   return { now, earlier };
-}
-
-/** A search's match, given what the station was since seen playing: another
- *  song makes one that was on air an earlier play. */
-function updatedMatch(m: SongMatch, song: OnAirSong): SongMatch {
-  const seen = (m.onAir ? m.at : m.now?.at) ?? 0;
-  if ((song.at ?? 0) <= seen || (song.artist === m.artist && song.title === m.title)) return m;
-  return { ...m, onAir: false, now: song };
 }

@@ -197,36 +197,29 @@ describe("on air", () => {
   });
 
   describe("a song search's one list", () => {
-    const found = (n: number, onAir: boolean, over: Partial<SongMatch> = {}, tags: string[] = []): Station => ({
-      ...rows[0].station, id: `uuid-${n}`, uuid: `uuid-${n}`, tags,
+    const found = (n: number, onAir: boolean, over: Partial<SongMatch> = {}): Station => ({
+      ...rows[0].station, id: `uuid-${n}`, uuid: `uuid-${n}`,
       match: { artist: "Daft Punk", title: "Da Funk", at: now - 120000, onAir, plays: 4, ...over },
     });
     const uuids = (l: Station[]) => l.map((s) => s.uuid);
     const hits = filterAir(rows, "daft", "", "recent");
 
     it("has the loaded stations first, then others on air, then earlier plays, each once", () => {
-      const list = airSearchList(hits, [found(8, true), found(3, true), found(9, false), found(9, false), found(7, false)], "", rows);
+      const list = airSearchList(hits, [found(8, true), found(3, true), found(9, false), found(9, false), found(7, false)], "");
       expect(uuids(list.now)).toEqual(["uuid-3", "uuid-8"]);
       expect(uuids(list.earlier)).toEqual(["uuid-9", "uuid-7"]);
       // The loaded row keeps its song and start, and gains the plays.
       expect(list.now[0].match).toMatchObject({ title: "One More Time", started: true, plays: 4 });
       // One whose earlier play was found counts nothing for the song on now.
-      expect(airSearchList(hits, [found(3, false)], "", rows)).toMatchObject({ now: [{ uuid: "uuid-3", match: { plays: 0 } }], earlier: [] });
+      expect(airSearchList(hits, [found(3, false)], "")).toMatchObject({ now: [{ uuid: "uuid-3", match: { plays: 0 } }], earlier: [] });
     });
 
-    it("narrows both halves by genre, by all of a loaded station's tags", () => {
-      const list = airSearchList(filterAir(rows, "daft", "rock", "recent"), [found(8, true, {}, ["Classic-Rock"]), found(7, true, {}, ["jazz"]), found(1, false), found(9, false, {}, ["pop"])], "rock", rows);
+    it("narrows both halves by genre, by all of a station's tags", () => {
+      const keys = ["pop", "hits", "80s", "classic rock"];
+      const answer = [found(8, true, { keys }), found(7, true, { keys: ["jazz"] }), found(9, false, { keys }), found(6, false)];
+      const list = airSearchList(filterAir(rows, "daft", "rock", "recent"), answer, "rock");
       expect(uuids(list.now)).toEqual(["uuid-8"]);
-      expect(uuids(list.earlier)).toEqual(["uuid-1"]);
-    });
-
-    it("goes by the loaded row where it is newer than the answer", () => {
-      // uuid-2 was on Daft Punk; the list, read since, has it on Miles Davis.
-      const moved = airSearchList(hits, [found(2, true)], "", rows);
-      expect(uuids(moved.now)).toEqual(["uuid-3"]);
-      expect(moved.earlier[0].match).toMatchObject({ onAir: false, title: "Da Funk", now: { title: "So What" } });
-      // An answer newer than the list stands.
-      expect(uuids(airSearchList(hits, [found(2, true, { at: now })], "", rows).now)).toEqual(["uuid-3", "uuid-2"]);
+      expect(uuids(list.earlier)).toEqual(["uuid-9"]);
     });
   });
 });

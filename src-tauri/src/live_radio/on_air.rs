@@ -202,7 +202,7 @@ pub fn station_matches(answer: &Value, now: i64) -> Vec<Found> {
             let (song, current) = if on_air { (current?, None) } else { (api_song(&s["last_played"], now, false)?, current) };
             seen.insert(uuid.clone());
             let plays = s["plays"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-            let matched = SongMatch { artist: song.artist, title: song.title, at: song.at, on_air, plays, now: current };
+            let matched = SongMatch { artist: song.artist, title: song.title, at: song.at, on_air, plays, now: current, keys: Vec::new() };
             Some(Found { uuid, matched })
         })
         .collect()
@@ -211,12 +211,39 @@ pub fn station_matches(answer: &Value, now: i64) -> Vec<Found> {
 /// Up to `limit` of a song search's stations, on air first, keeping room for
 /// the ones that played it earlier (a third at least, when there are that
 /// many), so neither half crowds out the other.
-pub fn mix_matches(found: Vec<Found>, limit: usize) -> Vec<Found> {
-    let (mut on, mut off): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| f.matched.on_air);
+pub fn mix_matches(stations: Vec<Station>, limit: usize) -> Vec<Station> {
+    let (mut on, mut off): (Vec<Station>, Vec<Station>) = stations.into_iter().partition(|s| s.matched.as_ref().is_some_and(|m| m.on_air));
     off.truncate(limit.saturating_sub(on.len()).max(limit.div_ceil(3)));
     on.truncate(limit - off.len());
     on.extend(off);
     on
+}
+
+/// What the search found as stations, in its order: the directory's rows for
+/// them, each carrying its `match`. Ones the directory no longer lists are left
+/// out, and of two copies of one stream the better match stays.
+fn listed(found: Vec<Found>, rows: &[Value]) -> Vec<Station> {
+    let rows: HashMap<String, (Station, Vec<String>)> = rows
+        .iter()
+        .filter_map(|r| {
+            let s = super::to_station(r)?;
+            Some((s.uuid.clone()?, (s, tag_keys(r))))
+        })
+        .collect();
+    super::dedupe(
+        found
+            .into_iter()
+            .filter_map(|f| {
+                let (station, keys) = rows.get(&f.uuid)?.clone();
+                Some(Station { matched: Some(SongMatch { keys, ..f.matched }), ..station })
+            })
+            .collect(),
+    )
+}
+
+/// All a directory row's tags by `tag_key`.
+fn tag_keys(row: &Value) -> Vec<String> {
+    row["tags"].as_str().unwrap_or("").split(',').map(super::suggest::tag_key).filter(|k| !k.is_empty()).collect()
 }
 
 /// What a song search's stations are on now, by uuid.
@@ -242,26 +269,16 @@ pub fn stations_playing(query: &str, limit: Option<usize>) -> Result<Vec<Station
             cache.insert(uuid, (now, Some(song)));
         }
     }
-    let found = match limit {
-        Some(n) => mix_matches(found, n),
-        None => found,
-    };
     if found.is_empty() {
         return Ok(Vec::new());
     }
     let uuids: Vec<String> = found.iter().map(|f| f.uuid.clone()).collect();
-    let listed: HashMap<String, Station> = directory::by_uuids(&uuids)
-        .map_err(|message| Failure { busy: false, missing: false, message })?
-        .into_iter()
-        .filter_map(|s| Some((s.uuid.clone()?, s)))
-        .collect();
-    // Of two copies of one stream, the better match stays.
-    Ok(super::dedupe(
-        found
-            .into_iter()
-            .filter_map(|f| listed.get(&f.uuid).map(|s| Station { matched: Some(f.matched), ..s.clone() }))
-            .collect(),
-    ))
+    let rows = directory::rows_by_uuids(&uuids).map_err(|message| Failure { busy: false, missing: false, message })?;
+    let stations = listed(found, &rows);
+    Ok(match limit {
+        Some(n) => mix_matches(stations, n),
+        None => stations,
+    })
 }
 
 // ---- On air: what the watched stations play now --------------------------
@@ -313,7 +330,7 @@ pub fn air_entries(answer: &Value, now: i64) -> Vec<AirEntry> {
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
                 .map(|d| d.timestamp_millis())
                 .or(song.at);
-            let keys = r["tags"].as_str().unwrap_or("").split(',').map(super::suggest::tag_key).filter(|k| !k.is_empty()).collect();
+            let keys = tag_keys(r);
             let code = trim(r["countrycode"].as_str().unwrap_or("")).to_uppercase();
             Some(AirEntry {
                 station,
@@ -452,7 +469,18 @@ mod tests {
     }
 
     fn found(uuid: &str, on_air: bool) -> Found {
-        Found { uuid: uuid.into(), matched: SongMatch { artist: "A".into(), title: "T".into(), at: None, on_air, plays: 1, now: None } }
+        Found { uuid: uuid.into(), matched: SongMatch { artist: "A".into(), title: "T".into(), at: None, on_air, plays: 1, now: None, keys: Vec::new() } }
+    }
+
+    #[test]
+    fn what_a_search_found_is_listed_in_its_order_with_every_tag() {
+        let row = |uuid: &str, url: &str| json!({ "stationuuid": uuid, "name": uuid, "url": url, "tags": "pop,hits,80s,Classic-Rock" });
+        // The directory answers in its own order; "copy" is the stream of "b", "gone" isn't listed.
+        let rows = [row("copy", "https://s.example/b"), row("a", "https://s.example/a"), row("b", "http://s.example/b/")];
+        let got = listed(vec![found("b", true), found("gone", true), found("copy", false), found("a", false)], &rows);
+        assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(got[0].tags.len(), 3);
+        assert_eq!(got[0].matched.as_ref().unwrap().keys, ["pop", "hits", "80s", "classic rock"]);
     }
 
     #[test]
@@ -488,10 +516,11 @@ mod tests {
 
     #[test]
     fn a_short_list_keeps_room_for_earlier_plays() {
-        let list = |on: usize, off: usize| -> Vec<Found> {
-            (0..on).map(|i| found(&format!("on{i}"), true)).chain((0..off).map(|i| found(&format!("off{i}"), false))).collect()
+        let station = |id: String, on_air: bool| Station { matched: Some(found(&id, on_air).matched), id, ..Station::default() };
+        let list = |on: usize, off: usize| -> Vec<Station> {
+            (0..on).map(|i| station(format!("on{i}"), true)).chain((0..off).map(|i| station(format!("off{i}"), false))).collect()
         };
-        let got = |on, off, limit| mix_matches(list(on, off), limit).into_iter().map(|f| f.uuid).collect::<Vec<_>>();
+        let got = |on, off, limit| mix_matches(list(on, off), limit).into_iter().map(|s| s.id).collect::<Vec<_>>();
         assert_eq!(got(9, 9, 5), ["on0", "on1", "on2", "off0", "off1"]);
         assert_eq!(got(9, 1, 5), ["on0", "on1", "on2", "on3", "off0"]);
         assert_eq!(got(1, 9, 5), ["on0", "off0", "off1", "off2", "off3"]);

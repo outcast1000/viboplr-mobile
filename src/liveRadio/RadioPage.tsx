@@ -426,15 +426,24 @@ function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boo
         setAir((a) => ({ ...a, loading: false, error: String(e), settled: true }));
       });
   }, []);
+  const opened = useRef(false);
   useEffect(() => {
     if (!active || !visible) return;
-    load(false);
-    const t = setInterval(() => load(false), AIR_EVERY_MS);
+    // The song search goes along, or its stations would stay "on air" with a
+    // song long over. (Its first ask is its own effect's.)
+    const refresh = () => {
+      load(false);
+      setAttempt((n) => n + 1);
+    };
+    if (opened.current) refresh();
+    else load(false);
+    opened.current = true;
+    const t = setInterval(refresh, AIR_EVERY_MS);
     return () => clearInterval(t);
   }, [active, visible, load]);
 
   // The song search: the first one (opened from Discover) and a repeat
-  // (Refresh, Try again) at once, others once typing pauses. A repeat keeps
+  // (every minute, Refresh, Try again) at once, others once typing pauses. A repeat keeps
   // the stations on screen until its answer.
   const lastAsked = useRef<string | null>(null);
   useEffect(() => {
@@ -468,8 +477,8 @@ function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boo
   const drawn = asked && air.settled ? found.stations : null;
   const answered = drawn != null && (drawn.length > 0 || (!found.loading && !found.error));
   const list = useMemo(
-    () => (searching ? airSearchList(hits, drawn ?? [], genre, air.rows) : { now: hits.map(airStation), earlier: [] }),
-    [searching, hits, drawn, genre, air.rows],
+    () => (searching ? airSearchList(hits, drawn ?? [], genre) : { now: hits.map(airStation), earlier: [] }),
+    [searching, hits, drawn, genre],
   );
   const showing = searching ? show : "now";
   const all = showing === "now" ? list.now : showing === "earlier" ? list.earlier : [...list.now, ...list.earlier];
