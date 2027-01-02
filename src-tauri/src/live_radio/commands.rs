@@ -12,7 +12,7 @@ use crate::db::saved_items::SyncedSavedItem;
 use crate::db::Database;
 use crate::AppState;
 
-use super::directory::{self, Country, Filters, SearchPage};
+use super::directory::{self, Choice, Filters, SearchPage};
 use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
 use super::{favorites, migrate, playlist, store, trim, Station};
@@ -276,15 +276,18 @@ pub async fn live_radio_add<R: Runtime>(app: AppHandle<R>, state: State<'_, AppS
 
 // ---- Discover -------------------------------------------------------------
 
-/// One page of Discover's search by name, genre, country, or like a station.
+/// The directory didn't answer: logged with what was asked, said in words.
+fn unreachable(what: &str, e: &str) -> String {
+    log::error!("live radio: {what}: {e}");
+    "Couldn't reach the station directory. Check your connection and try again.".to_string()
+}
+
+/// One page of Discover's search by name and filters, or like a station.
 #[tauri::command]
 pub async fn live_radio_search(filters: Filters, offset: u32, similar_id: Option<String>) -> Result<SearchPage, String> {
     blocking("live_radio_search", move || {
         directory::search(&filters, offset, directory::PAGE, similar_id.as_deref())
-            .map_err(|e| {
-                log::error!("live radio: station search failed: {e}");
-                "Couldn't reach the station directory. Check your connection and try again.".to_string()
-            })
+            .map_err(|e| unreachable("station search failed", &e))
             .inspect(|p| remember_today(&p.stations))
     })
     .await
@@ -310,12 +313,20 @@ pub async fn live_radio_search_songs(kind: String, query: String, limit: Option<
 }
 
 #[tauri::command]
-pub async fn live_radio_countries() -> Result<Vec<Country>, String> {
-    blocking("live_radio_countries", || {
-        directory::countries().map_err(|e| {
-            log::error!("live radio: couldn't load the country list: {e}");
-            "Couldn't load the country list".to_string()
-        })
+pub async fn live_radio_countries() -> Result<Vec<Choice>, String> {
+    blocking("live_radio_countries", || directory::countries().map_err(|e| unreachable("couldn't load the country list", &e))).await
+}
+
+#[tauri::command]
+pub async fn live_radio_languages() -> Result<Vec<Choice>, String> {
+    blocking("live_radio_languages", || directory::languages().map_err(|e| unreachable("couldn't load the language list", &e))).await
+}
+
+/// The regions of a country (ISO code).
+#[tauri::command]
+pub async fn live_radio_regions(country: String) -> Result<Vec<Choice>, String> {
+    blocking("live_radio_regions", move || {
+        directory::regions(&country).map_err(|e| unreachable(&format!("couldn't load the regions of {country}"), &e))
     })
     .await
 }
@@ -324,12 +335,19 @@ pub async fn live_radio_countries() -> Result<Vec<Country>, String> {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub country: String,
+    pub language: String,
 }
 
 #[tauri::command]
 pub async fn live_radio_settings(state: State<'_, AppState>) -> Result<Settings, String> {
     let db = state.db.clone();
-    blocking("live_radio_settings", move || Ok(Settings { country: store::setting(&db, store::COUNTRY)?.unwrap_or_default() })).await
+    blocking("live_radio_settings", move || {
+        Ok(Settings {
+            country: store::setting(&db, store::COUNTRY)?.unwrap_or_default(),
+            language: store::setting(&db, store::LANGUAGE)?.unwrap_or_default(),
+        })
+    })
+    .await
 }
 
 /// Discover's country, which "Popular in …" follows too.
@@ -342,6 +360,13 @@ pub async fn live_radio_set_country(state: State<'_, AppState>, country: String)
         Ok(())
     })
     .await
+}
+
+/// Discover's language. "Popular in …" doesn't follow it.
+#[tauri::command]
+pub async fn live_radio_set_language(state: State<'_, AppState>, language: String) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_set_language", move || store::set_setting(&db, store::LANGUAGE, language.trim())).await
 }
 
 /// Home's suggestions (at most every 10 minutes unless `force`).

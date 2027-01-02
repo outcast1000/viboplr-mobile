@@ -1,7 +1,8 @@
 // Live radio's own page: Home (the station playing, favorites, recently
 // played, stations for you, popular ones), On air (what the stations the
 // radio service watches play now, and what played a song this week),
-// Discover (the directory by name, genre or country) and the songs heard.
+// Discover (the directory by name, genre, language, country, region and
+// quality) and the songs heard.
 // Mobile's native take on the Live Radio plugin's screen (v0.7.0).
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -9,7 +10,7 @@ import { trackRadioTab } from "../telemetry";
 import { invoke } from "@tauri-apps/api/core";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
-import { longPress, showMenu } from "../ui/menu";
+import { longPress, showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
 import { movedRow, useRowDrag } from "../ui/rowDrag";
 import { SkeletonRows, SkeletonText } from "../ui/Skeleton";
@@ -22,14 +23,18 @@ import {
   filterWords,
   formatWhen,
   GENRES,
+  isFiltered,
+  nothingFound,
   ORDERS,
+  QUALITIES,
   radio,
   sameStation,
   songQueryOk,
   stationUrls,
   type AirEntry,
   type AirSort,
-  type Country,
+  type Choice,
+  type Filters,
   type HeardSong,
   type OnAirSong,
   type RadioTab,
@@ -574,6 +579,22 @@ interface Results {
 
 const PAGE = 60;
 
+/** Discover's lists from the directory, each loaded once: a tap on a chip
+ *  joins a load under way, and one after a failure tries again. */
+function useLists() {
+  const loads = useRef(new Map<string, Promise<Choice[]>>());
+  return useCallback((key: string, load: () => Promise<Choice[]>): Promise<Choice[]> => {
+    const known = loads.current.get(key);
+    if (known) return known;
+    const p = load().catch((e) => {
+      loads.current.delete(key);
+      throw e;
+    });
+    loads.current.set(key, p);
+    return p;
+  }, []);
+}
+
 function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string; similarTo?: Station; onSongs: (query: string) => void }) {
   const fail = useFail();
   const { mine } = useMine();
@@ -581,12 +602,18 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   const [genre, setGenre] = useState(startGenre ?? "");
-  const [country, setCountry] = useState<string | null>(null);
+  // Kept by the core; null until read, and nothing is searched before.
+  const [kept, setKept] = useState<{ country: string; language: string } | null>(null);
+  const country = kept?.country ?? "";
+  const language = kept?.language ?? "";
+  const [region, setRegion] = useState("");
+  const [minBitrate, setMinBitrate] = useState(0);
   const [order, setOrder] = useState("clickcount");
   const [similar, setSimilar] = useState<{ id: string; name: string; tags: string[] } | null>(
     similarTo?.tags.length ? { id: similarTo.id, name: similarTo.name, tags: similarTo.tags.slice(0, 2) } : null,
   );
-  const [countries, setCountries] = useState<Country[]>([]);
+  const [countries, setCountries] = useState<Choice[]>([]);
+  const list = useLists();
   const [results, setResults] = useState<Results>({ stations: [], more: false, loading: true, error: null });
   const seq = useRef(0);
   // Where "Show more" goes on from, and the tags "More like this" settled on.
@@ -598,27 +625,54 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
   useEffect(() => {
     radio
       .settings()
-      .then((s) => setCountry((c) => c ?? s.country))
+      .then((s) => setKept((k) => k ?? s))
       .catch((e) => {
-        console.error("reading the radio country failed", e);
-        setCountry((c) => c ?? "");
+        console.error("reading the radio country and language failed", e);
+        setKept((k) => k ?? { country: "", language: "" });
       });
-    radio
-      .countries()
-      .then(setCountries)
-      .catch((e) => console.error("loading the country list failed", e));
   }, []);
+
+  // The lists load ahead of the first tap. One that fails leaves its filter
+  // on Any and the search alone; its chip tries again and says so.
+  const loadCountries = useCallback(
+    () =>
+      list("countries", radio.countries).then((l) => {
+        setCountries(l);
+        return l;
+      }),
+    [list],
+  );
+  const loadLanguages = useCallback(() => list("languages", radio.languages), [list]);
+  const loadRegions = useCallback((of: string) => list(`regions:${of}`, () => radio.regions(of)), [list]);
+  useEffect(() => {
+    loadCountries().catch((e) => console.error("loading the country list failed", e));
+    loadLanguages().catch((e) => console.error("loading the language list failed", e));
+  }, [loadCountries, loadLanguages, attempt]);
+  useEffect(() => {
+    if (country) loadRegions(country).catch((e) => console.error(`loading the regions of ${country} failed`, e));
+  }, [loadRegions, country, attempt]);
+
+  const filters: Filters = {
+    query: similar ? "" : query,
+    genre: similar ? "" : genre,
+    country,
+    state: region,
+    language,
+    minBitrate,
+    order,
+    similarTags: similar?.tags ?? [],
+  };
 
   const search = useCallback(
     async (append: boolean) => {
-      if (country === null) return;
+      if (!kept) return;
       const mineSeq = ++seq.current;
       setResults((r) => ({ ...r, loading: true, error: null, ...(append ? {} : { stations: [], more: false }) }));
       try {
         const offset = append ? nextOffset.current : 0;
         const like = similarNow.current;
         const page = await radio.search(
-          { query: like ? "" : query, genre: like ? "" : genre, country, order, similarTags: like?.tags ?? [] },
+          { query: like ? "" : query, genre: like ? "" : genre, country, state: region, language, minBitrate, order, similarTags: like?.tags ?? [] },
           offset,
           like?.id ?? null,
         );
@@ -638,7 +692,7 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
     },
     // The tags "More like this" settled on don't search again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [query, genre, country, order, similar?.id],
+    [query, genre, kept, region, minBitrate, order, similar?.id],
   );
   useEffect(() => {
     void search(false);
@@ -646,7 +700,10 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
 
   const onAir = useOnAir(results.stations);
 
-  async function pick(title: string, options: { value: string; label: string }[], current: string, set: (v: string) => void) {
+  // The latest tap is the one whose sheet opens, if its chip is still on screen.
+  const tap = useRef(0);
+  async function pick(title: string, options: Choice[], current: string, set: (v: string) => void) {
+    tap.current++;
     try {
       const choice = await showMenu(title, null, options.map((o) => ({ id: `v:${o.value}`, label: o.value === current ? `✓ ${o.label}` : o.label })));
       if (choice) set(choice.slice(2));
@@ -654,10 +711,54 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
       fail(`Opening "${title}"`, e);
     }
   }
+  /** `pick` from one of the directory's lists, `any` first. */
+  async function pickListed(chip: HTMLElement, title: string, what: string, load: () => Promise<Choice[]>, any: string, current: Choice | null, set: (v: string) => void) {
+    const mineTap = ++tap.current;
+    let options: Choice[];
+    try {
+      options = await waitOn(chip, load);
+    } catch (e) {
+      fail(`Loading the ${what}`, e);
+      // What is set can still be taken off.
+      if (!current) return;
+      options = [];
+    }
+    if (mineTap !== tap.current || chip.offsetParent === null) return;
+    const known = !current || options.some((o) => o.value === current.value);
+    await pick(title, [{ value: "", label: any }, ...(known ? [] : [current]), ...options], current?.value ?? "", set);
+  }
+
+  function pickCountry(v: string) {
+    if (v === country) return;
+    setKept({ country: v, language });
+    setRegion(""); // one of the other country's
+    radio
+      .setCountry(v)
+      .then(countryChanged)
+      .catch((e) => fail("Keeping the country", e));
+  }
+  function pickLanguage(v: string) {
+    if (v === language) return;
+    setKept({ country, language: v });
+    radio.setLanguage(v).catch((e) => fail("Keeping the language", e));
+  }
+  function clearFilters() {
+    setGenre("");
+    setRegion("");
+    setMinBitrate(0);
+    setKept({ country: "", language: "" });
+    if (country) {
+      radio
+        .setCountry("")
+        .then(countryChanged)
+        .catch((e) => fail("Keeping the country", e));
+    }
+    if (language) radio.setLanguage("").catch((e) => fail("Keeping the language", e));
+  }
 
   const label = (list: { value: string; label: string }[], v: string, fallback: string) => list.find((o) => o.value === v)?.label ?? fallback;
   const genreOptions = [{ value: "", label: "Any genre" }, ...[...(genre && !GENRES.includes(genre) ? [genre] : []), ...GENRES].map((g) => ({ value: g, label: capitalized(g) }))];
-  const countryOptions = [{ value: "", label: "Any country" }, ...countries];
+  const countryLabel = label(countries, country, country);
   // A name search for what is really a song or an artist: offer On air.
   const askSong = !similar && songQueryOk(query) && !results.loading;
 
@@ -686,23 +787,40 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
           {genre ? capitalized(genre) : "Any genre"}
         </button>
         <button
-          className={country ? "chip on" : "chip"}
-          disabled={country === null}
-          onClick={() =>
-            void pick("Country", countryOptions, country ?? "", (v) => {
-              setCountry(v);
-              radio
-                .setCountry(v)
-                .then(countryChanged)
-                .catch((e) => fail("Keeping the country", e));
-            })
+          className={language ? "chip on" : "chip"}
+          disabled={!kept}
+          onClick={(e) =>
+            void pickListed(e.currentTarget, "Language", "languages", loadLanguages, "Any language", language ? { value: language, label: capitalized(language) } : null, pickLanguage)
           }
         >
-          {country ? label(countryOptions, country, country) : "Any country"}
+          {language ? capitalized(language) : "Any language"}
+        </button>
+        <button
+          className={country ? "chip on" : "chip"}
+          disabled={!kept}
+          onClick={(e) =>
+            void pickListed(e.currentTarget, "Country", "countries", loadCountries, "Any country", country ? { value: country, label: countryLabel } : null, pickCountry)
+          }
+        >
+          {country ? countryLabel : "Any country"}
+        </button>
+        <button className={minBitrate ? "chip on" : "chip"} onClick={() => void pick("Quality", QUALITIES, String(minBitrate), (v) => setMinBitrate(Number(v)))}>
+          {label(QUALITIES, String(minBitrate), "Any quality")}
         </button>
         <button className="chip" onClick={() => void pick("Sort by", ORDERS, order, setOrder)}>
           {label(ORDERS, order, "Most played")}
         </button>
+        {/* Last, so it pushes nothing when it appears. */}
+        {country && (
+          <button
+            className={region ? "chip on" : "chip"}
+            onClick={(e) =>
+              void pickListed(e.currentTarget, "Region", "regions", () => loadRegions(country), "Any region", region ? { value: region, label: region } : null, setRegion)
+            }
+          >
+            {region || "Any region"}
+          </button>
+        )}
       </div>
       {similar && (
         <div className="section-head sub">
@@ -725,9 +843,16 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
       ) : results.loading ? (
         <SkeletonRows count={results.stations.length ? 2 : 8} />
       ) : results.stations.length === 0 ? (
-        <p className="hint pad">
-          {similar ? `No other stations share these tags${country ? " in this country" : ""}.` : "No station is called that. Try another name, genre or country."}
-        </p>
+        <>
+          <p className="hint pad">{nothingFound(filters)}</p>
+          {isFiltered(filters) && (
+            <div className="more">
+              <button className="secondary" onClick={clearFilters}>
+                Clear filters
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         results.more && (
           <div className="more">

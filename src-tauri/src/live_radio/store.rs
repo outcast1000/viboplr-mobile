@@ -241,6 +241,8 @@ pub fn set_setting(db: &Database, key: &str, value: &str) -> Result<(), String> 
 
 /// Discover's country (ISO code), also "Popular in …"; empty for any.
 pub const COUNTRY: &str = "country";
+/// Discover's language, by its name in the directory; empty for any.
+pub const LANGUAGE: &str = "language";
 /// The Home shelf's last suggestions, so it has an answer at once.
 pub const SHELF_PICKS: &str = "suggested";
 

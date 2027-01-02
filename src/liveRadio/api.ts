@@ -63,11 +63,17 @@ export interface Filters {
   query: string;
   genre: string;
   country: string;
+  /** One of the country's regions, as the directory spells it. */
+  state: string;
+  language: string;
+  /** The least bitrate in kbps; 0 for any. */
+  minBitrate: number;
   order: string;
   similarTags: string[];
 }
 
-export interface Country {
+/** One option of a Discover filter (`live_radio::directory::Choice`). */
+export interface Choice {
   value: string;
   label: string;
 }
@@ -147,9 +153,13 @@ export const radio = {
     invoke<SearchPage>("live_radio_search", { filters, offset, similarId }),
   searchSongs: (kind: "now" | "plays" | "both", query: string, limit?: number) =>
     invoke<Station[]>("live_radio_search_songs", { kind, query, limit: limit ?? null }),
-  countries: () => invoke<Country[]>("live_radio_countries"),
-  settings: () => invoke<{ country: string }>("live_radio_settings"),
+  countries: () => invoke<Choice[]>("live_radio_countries"),
+  languages: () => invoke<Choice[]>("live_radio_languages"),
+  /** A country's regions, by its ISO code. */
+  regions: (country: string) => invoke<Choice[]>("live_radio_regions", { country }),
+  settings: () => invoke<{ country: string; language: string }>("live_radio_settings"),
   setCountry: (country: string) => invoke<void>("live_radio_set_country", { country }),
+  setLanguage: (language: string) => invoke<void>("live_radio_set_language", { language }),
   suggestions: (force: boolean) => invoke<Suggestions>("live_radio_suggestions", { force }),
   shelfKept: () => invoke<Shelf>("live_radio_shelf_kept"),
   shelf: () => invoke<Shelf>("live_radio_shelf"),
@@ -170,6 +180,14 @@ export const GENRES = [
   "disco", "drum and bass", "electronic", "folk", "funk", "hip hop", "house", "indie", "jazz",
   "latin", "lounge", "metal", "news", "oldies", "pop", "punk", "reggae", "rock", "soul",
   "sports", "talk", "techno", "trance", "world music", "80s", "90s",
+];
+
+/** Discover's qualities: the least bitrate in kbps, "0" for any. */
+export const QUALITIES: Choice[] = [
+  { value: "0", label: "Any quality" },
+  { value: "128", label: "128 kbps or more" },
+  { value: "192", label: "192 kbps or more" },
+  { value: "320", label: "320 kbps or more" },
 ];
 
 export const ORDERS: { value: string; label: string }[] = [
@@ -271,6 +289,20 @@ export function subtitle(s: Station, onAir: OnAirSong | null, now: number, note?
   const own = [lead, noteLine(note)].filter(Boolean);
   const rest = describe(s, now);
   return (own.length && rest === "Your station" ? own : [...own, rest]).join(" \u00b7 ");
+}
+
+/** Whether any of Discover's filters is set (the name and the order aren't filters). */
+export const isFiltered = (f: Filters) => !!(f.genre || f.country || f.state || f.language || f.minBitrate);
+
+/** Why Discover found nothing, naming the filters when they are in the way. */
+export function nothingFound(f: Filters): string {
+  const filtered = isFiltered(f);
+  let text: string;
+  if (f.similarTags.length) text = `No other stations share these tags${filtered ? " and match your filters" : ""}.`;
+  else if (filtered) text = `${f.query ? "No station called that matches" : "No station matches"} your filters. Try others, or clear them.`;
+  else text = "No station is called that. Try another name.";
+  if (f.language) text += ` Many stations don't say their language: try ${f.country ? "without it" : "a country instead"}.`;
+  return text;
 }
 
 /** Every address a station is known by. */
