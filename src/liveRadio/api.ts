@@ -139,6 +139,27 @@ export interface History {
   now: OnAirSong | null;
 }
 
+/** A song of "Earlier on this station" (`live_radio::earlier`). */
+export interface EarlierSong {
+  artist: string;
+  title: string;
+  at: number;
+  /** From since the user tuned in. */
+  since: boolean;
+  like: -1 | 0 | 1;
+  inLibrary: boolean;
+}
+
+/** The last songs before the one on the air, newest first. */
+export interface Earlier {
+  songs: EarlierSong[];
+  /** When the user last started the station (unix ms). */
+  tunedIn: number | null;
+  /** What the radio service has to say about it. */
+  service: "followed" | "not-followed" | "not-listed" | "not-asked" | "failed";
+  error: string | null;
+}
+
 export type RadioTab = "home" | "onair" | "discover" | "heard";
 
 export const radio = {
@@ -178,6 +199,9 @@ export const radio = {
   onAir: (uuids: string[]) => invoke<Record<string, OnAirSong>>("live_radio_on_air", { uuids }),
   onAirList: (force: boolean) => invoke<{ rows: AirEntry[]; at: number }>("live_radio_on_air_list", { force }),
   history: (station: Station, before: string | null) => invoke<History>("live_radio_history", { station, before }),
+  /** The songs before the one on the air on the station the queue entry `key`
+   *  plays; `retry` asks the radio service again after it failed. */
+  earlier: (key: string, station: Station, retry: boolean) => invoke<Earlier>("live_radio_earlier", { key, url: station.url, name: station.name, retry }),
   /** With `stationUrls` (every address the station is known by), that station's songs. */
   heard: (limit: number, stationUrls?: string[] | null, stationName?: string | null) =>
     invoke<{ songs: HeardSong[]; total: number }>("live_radio_heard", { limit, stationUrls: stationUrls ?? null, stationName: stationName ?? null }),

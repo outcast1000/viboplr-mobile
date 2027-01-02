@@ -424,6 +424,12 @@ pub fn history_page(uuid: &str, answer: &Value, limit: u32) -> History {
     }
 }
 
+/// The last `limit` songs the station `uuid` played, and whether the service
+/// follows it. Nothing else is asked.
+pub fn played(uuid: &str, limit: u32) -> Result<History, Failure> {
+    Ok(history_page(uuid, &get(&history_path(uuid, None, limit))?, limit))
+}
+
 /// A page of what the station `uuid` played; for the first page of a station
 /// the service doesn't follow, what it is on now (the service checks its
 /// stream when nobody did lately).
