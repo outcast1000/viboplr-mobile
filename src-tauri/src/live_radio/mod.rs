@@ -8,7 +8,7 @@
 //! from the library's genres (`suggest`), the user's favorites, recent
 //! stations and songs heard (`store`), the favorites' order, names and notes
 //! (`favorites`), the last songs before the one on the air, for Now Playing
-//! (`earlier`), how long each station was listened to (`listening`), the one-time move
+//! (`earlier`), a station opened from a link or a file (`opened`, `station_file`), how long each station was listened to (`listening`), the one-time move
 //! from the plugin's storage (`migrate`), and the songs heard recorded from
 //! the player's own events (`heard`), so they are kept with the screen off.
 //!
@@ -27,7 +27,12 @@ pub mod favorites;
 pub mod listening;
 pub mod migrate;
 pub mod on_air;
+// What Android opens the app with: only its own way in hands anything over.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod opened;
 pub mod playlist;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod station_file;
 pub mod store;
 pub mod suggest;
 

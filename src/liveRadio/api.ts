@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { RawSyncedSavedItem } from "../utils/savedItems";
+import { stationHost, type StationAddress } from "../utils/stationOpen";
 
 /** What a search by song found a station playing. */
 export interface SongMatch {
@@ -177,6 +178,22 @@ export interface Earlier {
   error: string | null;
 }
 
+/** What the app was opened with (`live_radio::opened`): a station link, or a
+ *  `.pls` / `.m3u` file and what it holds. */
+export type Opened =
+  | { kind: "link"; link: string }
+  /** A file still being read: `live-radio-opened` comes again once it is. */
+  | { kind: "reading" }
+  | { kind: "file"; name: string | null; file: StationFile };
+
+export type StationFile =
+  | { kind: "stations"; entries: { url: string; name: string | null }[] }
+  /** A list of songs. */
+  | { kind: "playlist" }
+  | { kind: "hls" }
+  | { kind: "tooLarge" }
+  | { kind: "unreadable" };
+
 export type RadioTab = "home" | "onair" | "discover" | "heard";
 
 export const radio = {
@@ -199,6 +216,12 @@ export const radio = {
   clearListening: () => invoke<void>("live_radio_listening_clear"),
   setFavoritesOrder: (byListening: boolean) => invoke<void>("live_radio_set_favorites_order", { byListening }),
   add: (url: string, name: string | null) => invoke<Station>("live_radio_add", { url, name }),
+  /** What was opened from outside and not taken yet, once. */
+  opened: () => invoke<Opened | null>("live_radio_opened"),
+  /** The user's own copy of the station at an address, else the directory's; null when neither knows it. */
+  identify: (url: string) => invoke<Station | null>("live_radio_identify", { url }),
+  /** The station with the stream its .pls / .m3u address names (read from it). */
+  withStream: (station: Station) => invoke<Station>("live_radio_with_stream", { station }),
   search: (filters: Filters, offset: number, similarId: string | null) =>
     invoke<SearchPage>("live_radio_search", { filters, offset, similarId }),
   /** Stations playing a song now or earlier this week, each with its `match`;
@@ -365,6 +388,15 @@ export function nothingFound(f: Filters): string {
   if (f.language) text += ` Many stations don't say their language: try ${f.country ? "without it" : "a country instead"}.`;
   return text;
 }
+
+/** A station known only by its address, under the name given or its host's. */
+export const stationAtAddress = ({ url, name }: StationAddress): Station => ({
+  id: url, uuid: null, name: name ?? stationHost(url), url, image: null, country: null, tags: [], codec: null, bitrate: null,
+});
+
+/** Whether an address is a playlist file, which names the stream (the core's
+ *  `is_playlist_url`). */
+export const isPlaylistFile = (url: string) => /\.(pls|m3u)$/i.test(url.split(/[?#]/)[0]);
 
 /** Every address a station is known by. */
 export const stationUrls = (s: Station) => [s.url, ...(s.formerUrls ?? [])];

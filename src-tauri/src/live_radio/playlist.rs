@@ -1,7 +1,9 @@
 //! A station added by its address: a stream, or a `.pls` / `.m3u` playlist
 //! file naming one.
 
-use super::{directory, is_http, Station};
+use std::io::Read;
+
+use super::{directory, is_http, station_file, Station};
 
 /// A .pls / .m3u is a list of addresses, not audio (.m3u8 is a stream).
 pub fn is_playlist_url(url: &str) -> bool {
@@ -41,6 +43,46 @@ pub fn host_name(url: &str) -> String {
     host.strip_prefix("www.").or_else(|| host.strip_prefix("WWW.")).unwrap_or(host).to_string()
 }
 
+/// The first stream address in the playlist file at `url`.
+fn read_stream_url(url: &str) -> Result<String, String> {
+    let res = directory::client()?
+        .get(url)
+        .send()
+        .map_err(|e| format!("couldn't read the playlist file: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("the playlist file's server answered {}", res.status().as_u16()));
+    }
+    // The address can name anything, also an endless stream.
+    let mut bytes = Vec::new();
+    res.take(station_file::MAX_STATION_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("couldn't read the playlist file: {e}"))?;
+    if bytes.len() > station_file::MAX_STATION_FILE_BYTES {
+        return Err("the playlist file is too large to be a station's".into());
+    }
+    first_stream_url(&station_file::decode_text(&bytes)).ok_or_else(|| "no stream address in the playlist file".into())
+}
+
+/// A station whose address is a playlist file, with the stream that file
+/// names as its address. It stays known at the file's address too, so the row
+/// it was picked from is still the same station.
+pub fn with_stream(station: Station) -> Result<Station, String> {
+    if !is_playlist_url(&station.url) {
+        return Ok(station);
+    }
+    let stream = read_stream_url(&station.url)?;
+    Ok(moved_to(station, stream))
+}
+
+fn moved_to(station: Station, stream: String) -> Station {
+    let file = station.url.clone();
+    let mut former_urls: Vec<String> = station.former_urls.iter().filter(|u| **u != stream && **u != file).cloned().collect();
+    former_urls.insert(0, file);
+    // A station of the user's own goes by its address.
+    let id = if station.uuid.is_none() { stream.clone() } else { station.id.clone() };
+    Station { id, url: stream, former_urls, ..station }
+}
+
 /// The station an address plays. A playlist file is read for its first
 /// stream; a station the directory lists gets its name, logo, country and
 /// tags from it (and is refreshed and counted like one found in Discover),
@@ -48,15 +90,7 @@ pub fn host_name(url: &str) -> String {
 pub fn station_at(url: &str, typed_name: Option<&str>) -> Result<Station, String> {
     let mut stream = url.to_string();
     if is_playlist_url(url) {
-        let res = directory::client()?
-            .get(url)
-            .send()
-            .map_err(|e| format!("couldn't read the playlist file: {e}"))?;
-        if !res.status().is_success() {
-            return Err(format!("the playlist file's server answered {}", res.status().as_u16()));
-        }
-        let text = res.text().map_err(|e| format!("couldn't read the playlist file: {e}"))?;
-        stream = first_stream_url(&text).ok_or("no stream address in the playlist file")?;
+        stream = read_stream_url(url)?;
     }
     let name = typed_name.map(super::trim).filter(|n| !n.is_empty());
     // A typed name is the user's own, whether or not the directory lists it.
@@ -105,6 +139,19 @@ mod tests {
         assert_eq!(first_stream_url(m3u).as_deref(), Some("http://stream.example:8000/live"));
         assert_eq!(first_stream_url("#EXTM3U\nnothing"), None);
         assert_eq!(first_stream_url("file12 = https://c"), Some("https://c".into()));
+    }
+
+    #[test]
+    fn a_station_behind_a_playlist_file_plays_its_stream() {
+        let file = Station::at("https://x/listen.pls", Some("X"), None);
+        let own = moved_to(file.clone(), "https://ice/x".into());
+        assert_eq!((own.id.as_str(), own.url.as_str(), own.name.as_str()), ("https://ice/x", "https://ice/x", "X"));
+        assert!(own.same(&file));
+        let listed = moved_to(Station { id: "u".into(), uuid: Some("u".into()), former_urls: vec!["https://ice/x".into(), "https://old".into()], ..file }, "https://ice/x".into());
+        assert_eq!((listed.id.as_str(), listed.former_urls), ("u", vec!["https://x/listen.pls".to_string(), "https://old".to_string()]));
+        // Any other address is left as it is, and nothing is fetched.
+        let stream = Station::at("https://x/live.m3u8", None, None);
+        assert_eq!(with_stream(stream.clone()).unwrap(), stream);
     }
 
     #[test]

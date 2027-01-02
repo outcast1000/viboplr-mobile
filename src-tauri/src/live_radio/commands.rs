@@ -18,7 +18,7 @@ use super::earlier::{self, Earlier, Player};
 use super::listening::{self, ListenedStation};
 use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
-use super::{favorites, migrate, playlist, store, trim, Station};
+use super::{favorites, migrate, opened, playlist, store, trim, Station};
 
 /// The webview hands these to the sync providers (`saved.sync.onLocalChange`),
 /// as it does a plugin's own `saved.put`.
@@ -93,6 +93,7 @@ pub struct MoveStatus(pub Mutex<Status>);
 /// At startup: move what the plugin kept (once), and remove its last
 /// installed update, which nothing loads any more.
 pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Database) {
+    opened::start(app);
     let status = match migrate::run(db) {
         Ok(Some(m)) => {
             log::info!("live radio: moved from the plugin: {} favorites, {} recent stations, {} songs heard", m.favorites, m.recents, m.heard);
@@ -322,6 +323,41 @@ pub async fn live_radio_add<R: Runtime>(app: AppHandle<R>, state: State<'_, AppS
         announce(&app, store::set_favorite(&db, &station, true)?);
         // One that was a favorite already keeps the name it has there.
         Ok(store::favorites(&db)?.into_iter().find(|f| f.same(&station)).unwrap_or(station))
+    })
+    .await
+}
+
+// ---- A station from outside: a link, a file, an address typed in Search ----
+
+/// The station at an address nobody vouches for: the user's own copy, else the
+/// directory's entry, still playing the address given; None when neither knows
+/// it. Only the directory is asked, never the address itself.
+#[tauri::command]
+pub async fn live_radio_identify(state: State<'_, AppState>, url: String) -> Result<Option<Station>, String> {
+    let db = state.db.clone();
+    blocking("live_radio_identify", move || {
+        if !super::is_http(&url) {
+            return Err("Not a station's address".into());
+        }
+        if let Some(mine) = store::mine_at(&db, &Station::at(&url, None, None))? {
+            return Ok(with_today(vec![mine]).pop());
+        }
+        let listed = directory::by_url(&url).map_err(|e| unreachable("looking a station up by its address failed", &e))?;
+        remember_today(listed.as_slice());
+        Ok(listed.map(|s| Station { url, ..s }))
+    })
+    .await
+}
+
+/// A station whose address is a .pls / .m3u file, with the stream it names:
+/// asked only once the user plays or stars it. Any other comes back as it is.
+#[tauri::command]
+pub async fn live_radio_with_stream(station: Station) -> Result<Station, String> {
+    blocking("live_radio_with_stream", move || {
+        playlist::with_stream(station).map_err(|e| {
+            log::error!("live radio: reading a station's playlist file failed: {e}");
+            "Couldn't read a stream address from its playlist file.".to_string()
+        })
     })
     .await
 }
