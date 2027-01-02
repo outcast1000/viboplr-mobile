@@ -8,13 +8,14 @@ import { useNav, type Page } from "../nav";
 import { StationArt } from "../player/StationArt";
 import { announceCoreSavedChanges } from "../plugins/api";
 import type { RawSyncedSavedItem } from "../utils/savedItems";
+import { stationUrl } from "../utils/stationOpen";
 import { RadioIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { EmptyShelf } from "../ui/EmptyShelf";
 import { usePageActive } from "../ui/PageFrame";
 import { ShelfHead } from "../ui/ShelfHead";
 import { SkeletonShelf } from "../ui/Skeleton";
-import { radio, subtitle, type OnAirSong, type Shelves, type Station } from "./api";
+import { radio, stationAtAddress, stationUrls, subtitle, type OnAirSong, type Shelves, type Station } from "./api";
 import { onRadioChanges, useMine, useOnAir, usePlayStation, useStationMenu } from "./hooks";
 import { asking, changed, edited, failed, favoritesCame, opened, suggestedCame, UNREAD, type Ask, type ShelvesView } from "./shelves";
 import { StationRows } from "./StationRows";
@@ -312,9 +313,53 @@ function useDebounced<T>(query: string, ask: (q: string) => Promise<T[]>, minLen
 const findStations = (q: string) => radio.find(q, SEARCH_RESULTS);
 const findAirplay = (q: string) => radio.searchSongs(q, SEARCH_RESULTS);
 
-/** Search: stations by name (the user's own first), under what the library
- *  has; then stations playing the song or artist typed, now or this week. */
+/** Search: a stream address typed or pasted is a station of its own; anything
+ *  else searches the stations by name and by what they play. */
 export function StationResults({ query }: { query: string }) {
+  const url = stationUrl(query);
+  return url ? <StationAtAddress url={url} /> : <FoundStations query={query} />;
+}
+
+/** The station at an address: there at once, under its host's name, and under
+ *  its own once the directory names it. The address itself is contacted only
+ *  when it is played or starred. */
+function StationAtAddress({ url }: { url: string }) {
+  const { mine } = useMine();
+  const [known, setKnown] = useState<Station | null>(null);
+  const station = known && stationUrls(known).includes(url) ? known : stationAtAddress({ url, name: null });
+  const onAir = useOnAir([known]);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      radio
+        .identify(url)
+        .then((s) => live && setKnown(s))
+        // It still plays; only its name and logo are missing.
+        .catch((e) => console.error("looking up a typed station address failed", e));
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [url]);
+  return (
+    <>
+      <div className="section-head">
+        <h2 className="section-title">Live radio</h2>
+      </div>
+      <StationRows
+        stations={[station]}
+        favorites={mine?.favorites ?? null}
+        onAir={onAir}
+        says={station === known ? undefined : () => "Play the station at this address"}
+      />
+    </>
+  );
+}
+
+/** Stations by name (the user's own first), under what the library
+ *  has; then stations playing the song or artist typed, now or this week. */
+function FoundStations({ query }: { query: string }) {
   const nav = useNav();
   const { mine } = useMine();
   const stations = useDebounced(query, findStations, 2);

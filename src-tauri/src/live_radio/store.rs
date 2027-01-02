@@ -58,6 +58,16 @@ pub fn known(db: &Database, station: &Station) -> Result<Station, String> {
     Ok(match mine {
         // A name the user just typed wins over the one kept.
         Some(m) if station.own_name => Station { name: station.name.clone(), own_name: true, matched: station.matched.clone(), ..m },
+        // Its playlist file names a stream the copy doesn't know yet.
+        Some(m) if !station.former_urls.is_empty() && !m.urls().contains(&station.url.as_str()) => {
+            let mut former_urls: Vec<String> = Vec::new();
+            for u in station.former_urls.iter().map(String::as_str).chain(m.urls()) {
+                if u != station.url && former_urls.len() < MAX_FORMER_URLS && !former_urls.iter().any(|f| f == u) {
+                    former_urls.push(u.to_string());
+                }
+            }
+            Station { url: station.url.clone(), former_urls, matched: station.matched.clone(), ..m }
+        }
         Some(m) => Station { matched: station.matched.clone(), ..m },
         None => station.clone(),
     })
@@ -341,6 +351,29 @@ mod tests {
         let favs = favorites(&db).unwrap();
         assert_eq!(favs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!((favs[1].rank, favs[1].note.as_deref(), favs[1].added_at), (None, None, Some(far.floor() as i64 + 1)));
+    }
+
+    #[test]
+    fn a_station_whose_playlist_file_names_a_new_stream_moves_there() {
+        let db = Database::new_in_memory().unwrap();
+        let file = "https://x/listen.pls";
+        let own = Station { former_urls: vec![file.into()], ..Station::at("https://old", Some("X"), None) };
+        set_favorite(&db, &own, true).unwrap();
+        played(&db, &own).unwrap();
+        // Opened by its file again, which names another stream now.
+        let mine = mine_at(&db, &Station::at(file, None, None)).unwrap().unwrap();
+        let at_file = super::super::playlist::at_file(mine, file.into());
+        assert_eq!((at_file.url.as_str(), at_file.former_urls.clone()), (file, vec!["https://old".to_string()]));
+        let moved = Station { id: "https://new".into(), url: "https://new".into(), former_urls: vec![file.into(), "https://old".into()], ..at_file };
+        played(&db, &moved).unwrap();
+        set_favorite(&db, &moved, true).unwrap();
+        for kept in [recents(&db).unwrap(), favorites(&db).unwrap()] {
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].url, "https://new");
+            assert!(kept[0].urls().contains(&file) && kept[0].urls().contains(&"https://old"), "{:?}", kept[0].former_urls);
+        }
+        // A queue entry still at the old stream is that station, where it is now.
+        assert_eq!(known(&db, &Station::at("https://old", None, None)).unwrap().url, "https://new");
     }
 
     #[test]

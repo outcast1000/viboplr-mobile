@@ -26,6 +26,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
 
 @InvokeArg
 class MenuItemArg {
@@ -49,7 +50,7 @@ class ShowArgs {
  * theme or Material dependency.
  */
 @TauriPlugin
-class MenuPlugin(private val activity: Activity) : Plugin(activity) {
+class MenuPlugin(private val firstActivity: Activity) : Plugin(firstActivity) {
     private companion object {
         const val TAG = "ViboMenu"
         const val SURFACE = 0xFF1A1C22.toInt()
@@ -58,6 +59,12 @@ class MenuPlugin(private val activity: Activity) : Plugin(activity) {
         const val LINE = 0xFF2A2D35.toInt()
         const val PRESSED = 0x33FFFFFF
     }
+
+    /** The activity on screen. The one the plugin was made with is gone once the
+     *  user backs out of the app and opens it again in the same process, and
+     *  a sheet can't be shown on it. */
+    private val activity: Activity
+        get() = PluginManager.activity ?: firstActivity
 
     private var open: Dialog? = null
 

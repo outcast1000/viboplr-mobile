@@ -6,11 +6,12 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
+import { pickMark, playMark } from "../queue/api";
 import { onSavedApplied } from "../plugins/api";
-import { showMenu, waitOn } from "../ui/menu";
+import { MENU_WAIT_MS, showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
 import { editFavorite } from "./EditFavorite";
-import { radio, sameStation, stationOfEntry, websiteOf, type Mine, type OnAirSong, type Station } from "./api";
+import { isPlaylistFile, radio, sameStation, stationOfEntry, websiteOf, type Mine, type OnAirSong, type Station } from "./api";
 import { stationFailed, stationStarting } from "../telemetry";
 
 /** The owner of the favorites among saved items (the plugin id they had). */
@@ -47,6 +48,33 @@ export function useFail() {
       showNotice({ kind: "error", text: `${what} failed: ${e instanceof Error ? e.message : String(e)}` });
     },
     [showNotice],
+  );
+}
+
+/** Waits for `work`, saying `text` in a notice once it takes over 500 ms, until
+ *  it is done. For work no pressed element shows as waiting. */
+export function useSayWhile() {
+  const { showNotice } = usePlayback();
+  return useCallback(
+    async <T,>(text: string, work: Promise<T>): Promise<T> => {
+      const timer = setTimeout(() => showNotice({ kind: "info", text, until: work }), MENU_WAIT_MS);
+      try {
+        return await work;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    [showNotice],
+  );
+}
+
+/** A station ready to play or keep: one whose address is a .pls / .m3u file (an
+ *  opened link, an address typed in Search) gets the stream that file names. */
+function useWithStream() {
+  const sayWhile = useSayWhile();
+  return useCallback(
+    async (s: Station): Promise<Station> => (isPlaylistFile(s.url) ? sayWhile(`Opening ${s.name}…`, radio.withStream(s)) : s),
+    [sayWhile],
   );
 }
 
@@ -93,8 +121,19 @@ export function usePlayingStation(): Station | null {
 export function usePlayStation() {
   const p = usePlayback();
   const fail = useFail();
+  const withStream = useWithStream();
   return useCallback(
-    async (s: Station) => {
+    async (picked: Station) => {
+      let s: Station;
+      const mark = pickMark();
+      try {
+        s = await withStream(picked);
+        if (playMark() !== mark) return;
+      } catch (e) {
+        if (playMark() === mark) fail(`Playing "${picked.name}"`, e);
+        else console.error(`opening "${picked.name}" failed, after something else was played`, e);
+        return;
+      }
       // Registered before the player is asked, so a station that plays at
       // once is still counted (PlayerContext's notePlayback counts it).
       stationStarting();
@@ -109,17 +148,26 @@ export function usePlayStation() {
         fail(`Keeping "${s.name}" among your recent stations`, e);
       }
     },
-    [p, fail],
+    [p, fail, withStream],
   );
 }
 
 /** Star or unstar a station; says so when it fails. Resolves to whether it was done. */
 export function useSetFavorite() {
   const fail = useFail();
+  const withStream = useWithStream();
   return useCallback(
     async (s: Station, on: boolean): Promise<boolean> => {
       try {
-        await radio.setFavorite(s, on);
+        // Its playlist file can't be read now: kept with the file's address,
+        // which is read again each time it plays.
+        const kept = on
+          ? await withStream(s).catch((e) => {
+              console.error(`reading the stream address of "${s.name}" failed`, e);
+              return s;
+            })
+          : s;
+        await radio.setFavorite(kept, on);
         radioChanged();
         return true;
       } catch (e) {
@@ -127,7 +175,7 @@ export function useSetFavorite() {
         return false;
       }
     },
-    [fail],
+    [fail, withStream],
   );
 }
 

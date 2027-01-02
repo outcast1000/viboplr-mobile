@@ -78,6 +78,8 @@ export interface Notice {
   text: string;
   /** A button on the notice (a plugin's "Sign in"); such a notice stays until used or dismissed. */
   action?: { label: string; run: () => void };
+  /** Says what is being waited for: gone once this settles, not before. */
+  until?: Promise<unknown>;
 }
 
 /** The website of the station a queue entry plays, from the user's copy of it
@@ -207,6 +209,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Confirmations ("Plays next") fade on their own; errors stay until dismissed.
   useEffect(() => {
+    if (notice?.until) {
+      const gone = () => putNotice((n) => (n === notice ? null : n));
+      notice.until.then(gone, gone); // whoever started it says what failed
+      return;
+    }
     if (notice?.kind !== "info" || notice.action) return;
     const id = window.setTimeout(() => putNotice((n) => (n === notice ? null : n)), 3000);
     return () => window.clearTimeout(id);
