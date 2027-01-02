@@ -43,9 +43,17 @@ export function opened(v: ShelvesView, kept: Shelves): ShelvesView {
 export const changed = (v: ShelvesView): ShelvesView => ({ ...v, changed: true });
 
 /** The favorites shown, each as `list` has it now: a new name, note, logo or
- *  today's numbers. None is added, moved or taken away. */
-const inPlace = (shown: Station[], list: Station[]) =>
-  shown.map((s) => list.find((f) => f.id === s.id) ?? list.find((f) => sameStation(f, s)) ?? s);
+ *  today's numbers. None is added, moved or taken away. Found by its address
+ *  only where no other one shown is that station: two favorites can be copies
+ *  of one stream. */
+function inPlace(shown: Station[], list: Station[]): Station[] {
+  const taken = new Set(shown.map((s) => s.id));
+  return shown.map((s) => {
+    const now = list.find((f) => f.id === s.id) ?? list.find((f) => !taken.has(f.id) && sameStation(f, s));
+    if (now) taken.add(now.id);
+    return now ?? s;
+  });
+}
 
 /** ...and what is kept after that change. */
 export const edited = (v: ShelvesView, kept: Shelves): ShelvesView =>

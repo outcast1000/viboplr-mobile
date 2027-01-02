@@ -53,6 +53,13 @@ describe("what Home's radio shelves show is settled when it opens (#32, #9)", ()
     expect(favoritesCame(home, [st("new", { url: "https://a", offline: true })]).favorites.map((s) => s.offline)).toEqual([true, undefined]);
   });
 
+  it("one of two copies of a stream gone leaves the other drawn once", () => {
+    const copies = [st("a", { url: "https://same", note: "One" }), st("b", { url: "https://same", note: "Two" })];
+    const home = opened(UNREAD, { favorites: copies, suggested: [] });
+    const after = edited(changed(home), { favorites: [copies[0]], suggested: [] });
+    expect(after.favorites.map((s) => [s.id, s.note])).toEqual([["a", "One"], ["b", "Two"]]);
+  });
+
   it("fresh suggestions take the kept ones' place, without the favorites shown", () => {
     const home = opened(UNREAD, shelves(["a"], ["b"]));
     expect(ids(suggestedCame(home, shelves(["a"], ["a", "c"])))).toEqual(["a", "c"]);
