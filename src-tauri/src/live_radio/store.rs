@@ -210,15 +210,7 @@ pub fn refresh(db: &Database, force: bool) -> Result<Option<Refreshed>, String> 
             return Err(e);
         }
     };
-    let mut changes = Vec::new();
-    for (mine, before) in &favs {
-        let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
-        let next = freshened(mine, f);
-        let value = next.saved_value();
-        if value != mine.saved_value() {
-            changes.extend(db.live_radio_favorite_refresh(&mine.id, before, &value, now_ms())?);
-        }
-    }
+    let changes = refresh_favorites(db, &favs, &fresh)?;
     for (mine, before) in &recent {
         let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
         let next = freshened(mine, f).kept();
@@ -228,6 +220,22 @@ pub fn refresh(db: &Database, force: bool) -> Result<Option<Refreshed>, String> 
         }
     }
     Ok(Some(Refreshed { fresh, changes }))
+}
+
+/// Write the favorites (each with its value as stored) that the directory's
+/// answer changes, and only those: each write goes to the user's other devices.
+fn refresh_favorites(db: &Database, favs: &[(Station, String)], fresh: &HashMap<String, Station>) -> Result<Vec<SyncedSavedItem>, String> {
+    let mut changes = Vec::new();
+    for (mine, before) in favs {
+        let Some(f) = mine.uuid.as_ref().and_then(|u| fresh.get(u)) else { continue };
+        let value = freshened(mine, f).saved_value();
+        // By what is read, not by the text stored: a field this version added
+        // (`homepage`) is no change while the directory has nothing for it.
+        if value != mine.saved_value() {
+            changes.extend(db.live_radio_favorite_refresh(&mine.id, before, &value, now_ms())?);
+        }
+    }
+    Ok(changes)
 }
 
 /// A small value of live radio's own.
@@ -374,6 +382,29 @@ mod tests {
         assert_eq!((next.rank, next.note.as_deref()), (Some(2.5), Some("n")));
         assert_eq!(next.former_urls, ["https://old"]);
         assert_eq!(next.url, "https://new");
+    }
+
+    #[test]
+    fn a_refresh_writes_a_website_only_when_the_directory_changes_it() {
+        let db = Database::new_in_memory().unwrap();
+        let refreshed = |stored: &str, homepage: Option<&str>| {
+            db.saved_write(OWNER, FAVORITES, "a", Some(stored), 1).unwrap();
+            let fresh = Station { homepage: homepage.map(String::from), ..station("a", "https://a") };
+            let changes = refresh_favorites(&db, &favorites_read(&db).unwrap(), &HashMap::from([("a".to_string(), fresh)])).unwrap();
+            let now = favorites_read(&db).unwrap().remove(0).1;
+            assert_eq!(changes.len(), usize::from(now != stored));
+            now
+        };
+        // As mobile saved it before it knew websites, and as the plugin does.
+        let old = r#"{"addedAt":5,"bitrate":null,"codec":null,"country":null,"id":"a","image":null,"name":"A","tags":[],"url":"https://a","uuid":"a"}"#;
+        let with = |homepage: &str| old.replace(r#""id""#, &format!(r#""homepage":{homepage},"id""#));
+        assert_eq!(refreshed(old, None), old);
+        assert_eq!(refreshed(&with("null"), None), with("null"));
+        assert_eq!(refreshed(&with(r#""https://a.fm""#), Some("https://a.fm")), with(r#""https://a.fm""#));
+        // What the directory says now is taken, a website gone too.
+        assert_eq!(refreshed(old, Some("https://a.fm")), with(r#""https://a.fm""#));
+        assert_eq!(refreshed(&with(r#""https://old.fm""#), Some("https://a.fm")), with(r#""https://a.fm""#));
+        assert_eq!(refreshed(&with(r#""https://old.fm""#), None), with("null"));
     }
 
     #[test]

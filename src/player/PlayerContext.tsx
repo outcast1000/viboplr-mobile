@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { radio, stationOfEntry, websiteOf } from "../liveRadio/api";
 import {
   playerControl,
   queueGet,
@@ -76,6 +78,20 @@ export interface Notice {
   action?: { label: string; run: () => void };
 }
 
+/** The website of the station a queue entry plays, from the user's copy of it
+ *  (every station played is among the recent ones). Null when it has none, or
+ *  when it can't be read: the failure to play is said either way. */
+async function websiteOfEntry(key: string | null): Promise<string | null> {
+  try {
+    const entry = (await queueGet()).entries.find((e) => e.key === key);
+    const station = entry && stationOfEntry(entry);
+    return station ? websiteOf((await radio.stationAt(station)).station) : null;
+  } catch (e) {
+    console.error("looking up the website of a station that didn't play failed", e);
+    return null;
+  }
+}
+
 const EMPTY: QueueView = { entries: [], index: -1, mode: "normal", positionMs: 0, inService: false };
 
 interface Playback {
@@ -118,7 +134,14 @@ const Ctx = createContext<Playback | null>(null);
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PlayerState | null>(null);
   const [queue, setQueue] = useState<QueueView>(EMPTY);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, putNotice] = useState<Notice | null>(null);
+  // Counts what was said since, so a notice that waited for an answer isn't
+  // shown over something newer.
+  const said = useRef(0);
+  const setNotice = useCallback((n: Notice | null) => {
+    said.current++;
+    putNotice(n);
+  }, []);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -133,6 +156,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       invoke<number>("plays_drain").catch((e) => console.error("plays_drain failed", e));
     };
     catchUp();
+    // The station may be off the air for good, or its address changed: its
+    // website says. Looked up first, so the notice comes once, complete.
+    const stationError = async ({ message, mediaId }: PlayerError) => {
+      const name = message || "the station";
+      const at = ++said.current;
+      const website = await websiteOfEntry(mediaId);
+      // The user started something else meanwhile, or a newer notice is up.
+      if (said.current !== at) return;
+      const visit = () =>
+        openUrl(website!).catch((e) => {
+          console.error(`opening the website of "${name}" failed`, e);
+          setNotice({ kind: "error", text: `Opening the website of "${name}" failed: ${e instanceof Error ? e.message : String(e)}` });
+        });
+      setNotice({
+        kind: "error",
+        text: `Couldn't connect to ${name}. It may be off the air.`,
+        action: website ? { label: "Visit website", run: () => void visit() } : undefined,
+      });
+    };
     const offPlayer = listen<
       | (PlayerState & { type: "state" })
       | (PlayerError & { type: "error" })
@@ -144,12 +186,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setState(e.payload);
       } else if (e.payload.type === "error") {
         console.error("playback error", e.payload);
-        setNotice({
-          kind: "error",
-          text: e.payload.live
-            ? `Couldn't connect to ${e.payload.message || "the station"}. It may be off the air.`
-            : `Couldn't play a track (${e.payload.message}); skipped it.`,
-        });
+        if (e.payload.live) void stationError(e.payload);
+        else setNotice({ kind: "error", text: `Couldn't play a track (${e.payload.message}); skipped it.` });
       } else if (e.payload.type === "warning") {
         // It plays on, but not as it should (a video without its sound).
         console.error("playback warning", e.payload);
@@ -168,7 +206,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Confirmations ("Plays next") fade on their own; errors stay until dismissed.
   useEffect(() => {
     if (notice?.kind !== "info" || notice.action) return;
-    const id = window.setTimeout(() => setNotice((n) => (n === notice ? null : n)), 3000);
+    const id = window.setTimeout(() => putNotice((n) => (n === notice ? null : n)), 3000);
     return () => window.clearTimeout(id);
   }, [notice]);
 
@@ -234,7 +272,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playingIntent,
       loading,
       notice,
-      clearNotice: () => setNotice(null),
+      clearNotice: () => putNotice(null),
       showNotice: (n: Notice) => setNotice(n),
       play: (ids, start, startMs) =>
         run("queue_play", async () => {

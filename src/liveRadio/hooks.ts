@@ -3,13 +3,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { onSavedApplied } from "../plugins/api";
 import { showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
 import { editFavorite } from "./EditFavorite";
-import { radio, sameStation, stationOfEntry, type Mine, type OnAirSong, type Station } from "./api";
+import { radio, sameStation, stationOfEntry, websiteOf, type Mine, type OnAirSong, type Station } from "./api";
 import { stationFailed, stationStarting } from "../telemetry";
 
 /** The owner of the favorites among saved items (the plugin id they had). */
@@ -130,6 +131,23 @@ export function useSetFavorite() {
   );
 }
 
+/** Opens a station's website in the phone's browser; says so when it fails. */
+export function useVisitWebsite() {
+  const fail = useFail();
+  return useCallback(
+    async (s: Station) => {
+      const url = websiteOf(s);
+      if (!url) return;
+      try {
+        await openUrl(url);
+      } catch (e) {
+        fail(`Opening the website of "${s.name}"`, e);
+      }
+    },
+    [fail],
+  );
+}
+
 const EVERY_MS = 2 * 60 * 1000;
 
 /** Whether the tab around a list is the one shown: the Radio page keeps the
@@ -201,12 +219,13 @@ export function onHeard(fn: () => void): () => void {
 }
 
 /** A station's long-press sheet: play, star or unstar, a favorite's name and
- *  note, what it played, more like this, and its details. Whether it is a favorite is read from the core
- *  first; `anchor` (the pressed element) shows a spinner if that is slow. */
+ *  note, what it played, more like this, its website and its details. Whether
+ *  it is a favorite is read from the core first; `anchor` (the pressed element) shows a spinner if that is slow. */
 export function useStationMenu() {
   const nav = useNav();
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
+  const visit = useVisitWebsite();
   const fail = useFail();
   return useCallback(
     async (s: Station, opts: { playing?: boolean } = {}, anchor?: Element | null) => {
@@ -215,7 +234,11 @@ export function useStationMenu() {
           const known = await radio.stationAt(s);
           // A favorite: the user's copy, with their name and note. Known by
           // its address: the copy with the directory's details.
-          return { favorite: known.favorite, station: known.favorite || s.uuid == null ? known.station : s };
+          const station = known.favorite || s.uuid == null ? known.station : s;
+          // A copy or a row kept before websites were has none until it is
+          // refreshed: the other may.
+          const homepage = websiteOf(station) ?? websiteOf(known.station) ?? websiteOf(s);
+          return { favorite: known.favorite, station: { ...station, homepage } };
         } catch (e) {
           console.error(`reading whether "${s.name}" is a favorite failed`, e);
           return { favorite: false, station: s };
@@ -227,6 +250,7 @@ export function useStationMenu() {
         ...(favorite ? [{ id: "edit", label: "Edit name and note…" }] : []),
         { id: "played", label: "What it played" },
         ...(station.tags?.length ? [{ id: "similar", label: "More like this" }] : []),
+        ...(websiteOf(station) ? [{ id: "website", label: "Visit website" }] : []),
         { id: "info", label: "Station info" },
       ];
       let choice: string | null = null;
@@ -239,11 +263,12 @@ export function useStationMenu() {
       if (choice === "play") await play(station);
       else if (choice === "favorite") await setFavorite(station, !favorite);
       else if (choice === "edit") editFavorite(station);
+      else if (choice === "website") await visit(station);
       else if (choice === "similar") nav.push({ kind: "radio", tab: "discover", similarTo: station });
       else if (choice === "played") nav.push({ kind: "station", station, played: true });
       else if (choice === "info") nav.push({ kind: "station", station });
     },
-    [nav, play, setFavorite, fail],
+    [nav, play, setFavorite, visit, fail],
   );
 }
 

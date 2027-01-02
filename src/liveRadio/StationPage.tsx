@@ -5,9 +5,9 @@ import { StationArt } from "../player/StationArt";
 import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { SkeletonRows } from "../ui/Skeleton";
-import { capitalized, describe, formatSong, formatWhen, radio, sameStation, type History, type OnAirSong, type Station } from "./api";
+import { capitalized, describe, formatSong, formatWhen, radio, sameStation, websiteOf, type History, type OnAirSong, type Station } from "./api";
 import { editFavorite } from "./EditFavorite";
-import { onRadioChanges, useOnAir, usePlayingStation, usePlayStation, useSetFavorite } from "./hooks";
+import { onRadioChanges, useOnAir, usePlayingStation, usePlayStation, useSetFavorite, useVisitWebsite } from "./hooks";
 import { HeardTab, usePlaySong, useSongMenu } from "./RadioPage";
 
 /** One station: what it is, what it plays now, what it played this week,
@@ -17,6 +17,7 @@ export function StationPage({ station: given, played }: { station: Station; play
   const nav = useNav();
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
+  const visit = useVisitWebsite();
   const playing = usePlayingStation();
   const playback = usePlayback();
   const [station, setStation] = useState(given);
@@ -52,6 +53,9 @@ export function StationPage({ station: given, played }: { station: Station; play
   // Paused, or not started yet: Play is there to start it.
   const isPlaying = !!playing && sameStation(playing, station) && playback.playingIntent;
   const now = Date.now();
+  // The user's copy may be from before websites were kept: the button it was
+  // opened with stays, so nothing below it moves.
+  const withWebsite = [station, given].find(websiteOf);
 
   return (
     <section>
@@ -80,6 +84,11 @@ export function StationPage({ station: given, played }: { station: Station; play
           {station.tags.length > 0 && (
             <button className="secondary" onClick={() => nav.push({ kind: "radio", tab: "discover", similarTo: station })}>
               More like this
+            </button>
+          )}
+          {withWebsite && (
+            <button className="secondary" onClick={() => void visit(withWebsite)}>
+              Visit website
             </button>
           )}
         </div>
