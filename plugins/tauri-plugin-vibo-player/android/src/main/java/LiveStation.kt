@@ -349,17 +349,31 @@ object LiveNow {
     @Volatile var now: HeardTitle? = null
         private set
     val title: String? get() = now?.title
+    /** When the user last started the playing station (unix ms, on the clock
+     *  the titles have): a reconnect by itself is no new start. Null until it plays. */
+    @Volatile var tunedInAt: Long? = null
+        private set
     private val heard = ArrayDeque<HeardTitle>()
     private val verdictListeners = CopyOnWriteArraySet<(HeardTitle) -> Unit>()
     private val failureListeners = CopyOnWriteArraySet<(String, String, String) -> Unit>()
 
     /** The item playing changed: [mediaId] is null when it is no station. The
-     *  title stays across one station's reconnects. Returns whether it changed. */
-    fun begin(mediaId: String?): Boolean {
+     *  title stays across one station's reconnects. Returns whether it changed.
+     *  With [playing], the change tunes in. */
+    fun begin(mediaId: String?, playing: Boolean, nowMs: Long): Boolean {
         if (mediaId == this.mediaId) return false
         this.mediaId = mediaId
         now = null
+        tunedInAt = null
+        if (playing) tuneIn(nowMs)
         return true
+    }
+
+    /** Play was pressed on the station: pausing it had disconnected it. */
+    fun tuneIn(nowMs: Long) {
+        if (mediaId == null) return
+        // After every title so far, also when the phone's clock was set back.
+        tunedInAt = synchronized(heard) { maxOf(nowMs, (heard.lastOrNull()?.at ?: 0) + 1) }
     }
 
     /** Returns whether it is news. A title (not null) waits for its verdict ([settle]). */
@@ -369,7 +383,7 @@ object LiveNow {
         now = clean?.let {
             synchronized(heard) {
                 // Each has its own time: it is known by it, here and in the core.
-                val at = maxOf(nowMs, (heard.lastOrNull()?.at ?: 0) + 1)
+                val at = maxOf(nowMs, (heard.lastOrNull()?.at ?: 0) + 1, tunedInAt ?: 0)
                 HeardTitle(at, station, url, it).also { h ->
                     heard.addLast(h)
                     while (heard.size > KEEP) heard.removeFirst()

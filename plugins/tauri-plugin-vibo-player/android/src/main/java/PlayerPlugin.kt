@@ -336,7 +336,9 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         if (LiveStations.isLive(item)) {
             o.put("live", true)
             o.put("durationMs", null)
-            val air = LiveNow.now?.takeIf { LiveNow.mediaId == item?.mediaId }
+            val begun = LiveNow.mediaId == item?.mediaId
+            val air = LiveNow.now?.takeIf { begun }
+            o.put("tunedInAt", LiveNow.tunedInAt?.takeIf { begun })
             o.put("streamTitle", air?.title)
             o.put("streamVerdict", air?.let { jsOf(it.verdict) })
         }

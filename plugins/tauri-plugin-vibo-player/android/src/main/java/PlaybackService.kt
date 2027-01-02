@@ -244,7 +244,7 @@ class PlaybackService : MediaSessionService() {
                 // that just buffered ahead keep what they opened.
                 MobileStreams.transition(upcoming(player).mapNotNull { player.getMediaItemAt(it).localConfiguration?.uri?.toString() }.toSet())
                 val station = mediaItem?.takeIf(LiveStations::isLive)
-                val another = LiveNow.begin(station?.mediaId)
+                val another = LiveNow.begin(station?.mediaId, player.playWhenReady, System.currentTimeMillis())
                 if (station != null) {
                     // Paused, it must not connect: it would play old sound later.
                     if (!player.playWhenReady) player.stop()
@@ -268,6 +268,7 @@ class PlaybackService : MediaSessionService() {
                 if (!LiveStations.isLive(item)) return
                 if (playWhenReady) {
                     item?.let { LiveStations.retriesOf(it.mediaId)?.reset() }
+                    LiveNow.tuneIn(System.currentTimeMillis())
                     return
                 }
                 player.stop()
