@@ -235,8 +235,10 @@ export function useStationMenu() {
           // A favorite: the user's copy, with their name and note. Known by
           // its address: the copy with the directory's details.
           const station = known.favorite || s.uuid == null ? known.station : s;
-          // A copy kept before websites were has none until its next refresh.
-          return { favorite: known.favorite, station: websiteOf(station) ? station : { ...station, homepage: websiteOf(s) } };
+          // A copy or a row kept before websites were has none until it is
+          // refreshed: the other may.
+          const homepage = websiteOf(station) ?? websiteOf(known.station) ?? websiteOf(s);
+          return { favorite: known.favorite, station: { ...station, homepage } };
         } catch (e) {
           console.error(`reading whether "${s.name}" is a favorite failed`, e);
           return { favorite: false, station: s };

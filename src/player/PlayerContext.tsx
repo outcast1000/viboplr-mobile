@@ -134,7 +134,14 @@ const Ctx = createContext<Playback | null>(null);
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PlayerState | null>(null);
   const [queue, setQueue] = useState<QueueView>(EMPTY);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, putNotice] = useState<Notice | null>(null);
+  // Counts what was said since, so a notice that waited for an answer isn't
+  // shown over something newer.
+  const said = useRef(0);
+  const setNotice = useCallback((n: Notice | null) => {
+    said.current++;
+    putNotice(n);
+  }, []);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -153,7 +160,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // website says. Looked up first, so the notice comes once, complete.
     const stationError = async ({ message, mediaId }: PlayerError) => {
       const name = message || "the station";
+      const at = ++said.current;
       const website = await websiteOfEntry(mediaId);
+      // The user started something else meanwhile, or a newer notice is up.
+      if (said.current !== at) return;
       const visit = () =>
         openUrl(website!).catch((e) => {
           console.error(`opening the website of "${name}" failed`, e);
@@ -196,7 +206,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Confirmations ("Plays next") fade on their own; errors stay until dismissed.
   useEffect(() => {
     if (notice?.kind !== "info" || notice.action) return;
-    const id = window.setTimeout(() => setNotice((n) => (n === notice ? null : n)), 3000);
+    const id = window.setTimeout(() => putNotice((n) => (n === notice ? null : n)), 3000);
     return () => window.clearTimeout(id);
   }, [notice]);
 
@@ -262,7 +272,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playingIntent,
       loading,
       notice,
-      clearNotice: () => setNotice(null),
+      clearNotice: () => putNotice(null),
       showNotice: (n: Notice) => setNotice(n),
       play: (ids, start, startMs) =>
         run("queue_play", async () => {
