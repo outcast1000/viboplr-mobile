@@ -1,8 +1,8 @@
 // Live radio on Home and in Search. It needs no server, so it is what a new
 // user can play at once. The stations come from the core (live_radio/), which
-// keeps the shelf's last answer, so Home draws it on its first frame (#9).
+// keeps the shelves' last answer, so Home draws them on its first frame (#9).
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useNav, type Page } from "../nav";
 import { StationArt } from "../player/StationArt";
@@ -10,11 +10,13 @@ import { announceCoreSavedChanges } from "../plugins/api";
 import type { RawSyncedSavedItem } from "../utils/savedItems";
 import { RadioIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
-import { usePageReturns } from "../ui/PageFrame";
+import { EmptyShelf } from "../ui/EmptyShelf";
+import { usePageActive } from "../ui/PageFrame";
 import { ShelfHead } from "../ui/ShelfHead";
 import { SkeletonShelf } from "../ui/Skeleton";
-import { radio, subtitle, type Shelf, type Station } from "./api";
+import { radio, subtitle, type OnAirSong, type Shelves, type Station } from "./api";
 import { onRadioChanges, useMine, useOnAir, usePlayStation, useStationMenu } from "./hooks";
+import { asking, changed, edited, failed, favoritesCame, opened, suggestedCame, UNREAD, type Ask, type ShelvesView } from "./shelves";
 import { StationRows } from "./StationRows";
 
 const PAGE: Page = { kind: "radio" };
@@ -23,64 +25,178 @@ const SEARCH_RESULTS = 5;
 /** Longer than the library's: each query goes to the station directory. */
 const SEARCH_DEBOUNCE_MS = 500;
 
-/** The shelf as kept by the core, read once at app start: Home waits for
- *  this local read and draws it on its first frame. */
-let kept: Shelf | null = null;
+/** The shelves as kept by the core, read once at app start: Home waits for
+ *  this local read and draws them on its first frame. */
+let kept: Shelves | null = null;
 let keptRead: Promise<void> | null = null;
-export function preloadLiveRadioShelf(): Promise<void> {
+export function preloadLiveRadioShelves(): Promise<void> {
   keptRead ??= radio
-    .shelfKept()
+    .shelvesKept()
     .then((s) => {
       kept = s;
     })
-    .catch((e) => console.error("reading the kept live radio shelf failed", e));
+    .catch((e) => console.error("reading the kept live radio shelves failed", e));
   return keptRead;
 }
 
-type Load = { shelf: Shelf; error: string | null } | null;
+/** Home's live radio shelves (`shelves.ts` has the rules): settled each time
+ *  Home opens, is returned to or comes back from the background, then asked
+ *  for afresh. Each shelf is asked for, and fails, on its own. */
+function useShelves() {
+  const active = usePageActive();
+  const [view, setView] = useState<ShelvesView>(() => (kept ? opened(UNREAD, kept) : UNREAD));
+  // Only the newest read and the newest answer of each kind count.
+  const reads = useRef(0);
+  const asks = useRef({ favorites: 0, suggested: 0 });
 
-/** The user's favorite stations; with none, stations suggested for them
- *  (their library's genres, then the most played today). */
-export function LiveRadioShelf() {
-  const nav = useNav();
-  const play = usePlayStation();
-  const menu = useStationMenu();
-  const [load, setLoad] = useState<Load>(() => (kept ? { shelf: kept, error: null } : null));
-  const [attempt, setAttempt] = useState(0);
-  const [changes, setChanges] = useState(0);
-  // Back from the radio's pages the favorites may have changed.
-  const returns = usePageReturns();
-  useEffect(() => onRadioChanges(() => setChanges((n) => n + 1)), []);
+  const read = useCallback(async (then: (v: ShelvesView, k: Shelves) => ShelvesView): Promise<Shelves | null> => {
+    const n = ++reads.current;
+    try {
+      const s = await radio.shelvesKept();
+      if (n === reads.current) {
+        kept = s;
+        setView((v) => then(v, s));
+      }
+      return s;
+    } catch (e) {
+      console.error("reading the kept live radio shelves failed", e);
+      return null;
+    }
+  }, []);
+
+  const ask = useCallback(<T,>(shelf: "favorites" | "suggested", what: () => Promise<T>, then: (v: ShelvesView, answer: T) => ShelvesView) => {
+    const n = ++asks.current[shelf];
+    const latest = () => n === asks.current[shelf];
+    setView((v) => asking(v, shelf));
+    what()
+      .then((answer) => latest() && setView((v) => then(v, answer)))
+      .catch((e) => {
+        console.error(`loading the ${shelf} radios for Home failed`, e);
+        if (latest()) setView((v) => failed(v, shelf, e instanceof Error ? e.message : String(e)));
+      });
+  }, []);
+  const askFavorites = useCallback(() => ask("favorites", () => radio.refresh(false), (v, mine) => favoritesCame(v, mine.favorites)), [ask]);
+  const askSuggested = useCallback(
+    () =>
+      ask("suggested", radio.shelves, (v, fresh) => {
+        kept = fresh;
+        return suggestedCame(v, fresh);
+      }),
+    [ask],
+  );
+
+  // Covered, Home settles too, unseen, so it is ready when it is back.
+  useEffect(() => {
+    const settled = read(opened);
+    if (!active) return;
+    void settled.then((s) => {
+      if ((s ?? kept)?.favorites.length) askFavorites();
+      askSuggested();
+    });
+  }, [active, read, askFavorites, askSuggested]);
 
   useEffect(() => {
-    let live = true;
-    // A retry takes the error away; stations already on screen stay.
-    setLoad((l) => (l?.error ? (l.shelf.stations.length > 0 ? { ...l, error: null } : null) : l));
-    // What is kept first (a star changed it), then fresh from the directory.
-    radio
-      .shelfKept()
-      .then((s) => live && (s.stations.length > 0 || s.favorites) && setLoad((l) => (l?.error ? l : { shelf: s, error: null })))
-      .catch((e) => console.error("reading the kept live radio shelf failed", e))
-      .then(() => radio.shelf())
-      .then((s) => {
-        kept = s;
-        if (live) setLoad({ shelf: s, error: null });
-      })
-      .catch((e) => {
-        console.error("loading the live radio shelf failed", e);
-        // A failure keeps the stations on screen and says so under the
-        // heading, with Try again: they may not play now.
-        if (live) setLoad((l) => ({ shelf: l?.shelf ?? { stations: [], favorites: false }, error: e instanceof Error ? e.message : String(e) }));
-      });
+    const onScreen = () => active && document.visibilityState === "visible";
+    const offChanges = onRadioChanges(() => {
+      if (onScreen()) setView(changed);
+      void read(onScreen() ? edited : opened);
+    });
+    const onVisibility = () => active && void read(opened);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      live = false;
+      offChanges();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [attempt, returns, changes]);
+  }, [active, read]);
 
-  const stations = useMemo(() => (load?.shelf.stations ?? []).slice(0, SHELF_SIZE), [load]);
-  const onAir = useOnAir(stations);
+  return { view, askFavorites, askSuggested };
+}
 
-  if (load && !load.error && stations.length === 0) {
+/** Live radio on Home. With favorites: "Favorite radios", then the shelf
+ *  Home puts between (`children`), then "Suggested radios". With none: one
+ *  shelf of suggestions, "Live radio", then `children`. */
+export function LiveRadioShelves({ children }: { children?: ReactNode }) {
+  const nav = useNav();
+  const { view, askFavorites, askSuggested } = useShelves();
+  const favorites = useMemo(() => view.favorites.slice(0, SHELF_SIZE), [view.favorites]);
+  const suggested = useMemo(() => view.suggested.slice(0, SHELF_SIZE), [view.suggested]);
+  const all = useMemo(() => [...favorites, ...suggested], [favorites, suggested]);
+  const onAir = useOnAir(all);
+  const allStations = (
+    <button className="link" onClick={() => nav.push(PAGE)}>
+      All stations
+    </button>
+  );
+  const { favoritesAsk, suggestedAsk } = view;
+  const two = favorites.length > 0;
+  return (
+    <>
+      {two ? (
+        <>
+          <ShelfHead
+            title="Favorite radios"
+            subtitle={favoritesAsk.error ? <FailedLine text="Couldn't refresh these stations." ask={favoritesAsk} retry={askFavorites} /> : "Your favorite internet stations"}
+            action={allStations}
+          />
+          <StationTiles stations={favorites} onAir={onAir} notes />
+        </>
+      ) : (
+        <OnlySuggested view={view} stations={suggested} onAir={onAir} action={allStations} retry={askSuggested} />
+      )}
+      {children}
+      {two && (
+        <>
+          <ShelfHead
+            title="Suggested radios"
+            subtitle={
+              suggestedAsk.error && suggested.length > 0 ? (
+                <FailedLine text="Couldn't refresh these stations." ask={suggestedAsk} retry={askSuggested} />
+              ) : (
+                "Internet stations picked for you"
+              )
+            }
+          />
+          {suggested.length > 0 ? (
+            <StationTiles stations={suggested} onAir={onAir} />
+          ) : suggestedAsk.error && !suggestedAsk.asking ? (
+            <EmptyShelf
+              note={
+                <>
+                  <span className="error">Couldn't load suggested stations.</span>
+                  <button className="link" onClick={askSuggested}>
+                    Try again
+                  </button>
+                </>
+              }
+            />
+          ) : view.answered && !suggestedAsk.error ? (
+            <EmptyShelf note="No stations to suggest right now. All stations, above, has many more." />
+          ) : (
+            <SkeletonShelf />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+/** The one shelf there is without favorites, for a new user what Home leads with. */
+function OnlySuggested({
+  view,
+  stations,
+  onAir,
+  action,
+  retry,
+}: {
+  view: ShelvesView;
+  stations: Station[];
+  onAir: (s: Station) => OnAirSong | null;
+  action: ReactNode;
+  retry: () => void;
+}) {
+  const nav = useNav();
+  const { asking: again, error } = view.suggestedAsk;
+  if (stations.length === 0 && !error && (view.read || view.answered)) {
     return (
       <ul className="list">
         <li>
@@ -97,37 +213,51 @@ export function LiveRadioShelf() {
       </ul>
     );
   }
-  const now = Date.now();
   return (
     <>
-      <ShelfHead
-        title="Live radio"
-        subtitle={load?.shelf.favorites ? "Your favorite internet stations" : "Internet stations picked for you. No account or server needed"}
-        action={
-          <button className="link" onClick={() => nav.push(PAGE)}>
-            All stations
-          </button>
-        }
-      />
-      {!load && <SkeletonShelf />}
-      {load?.error && (
+      <ShelfHead title="Live radio" subtitle="Internet stations picked for you. No account or server needed" action={action} />
+      {/* A retry takes the error away; stations already on screen stay. */}
+      {stations.length === 0 && (!error || again) && <SkeletonShelf />}
+      {error && !again && (
         <p className="error pad">
-          {load.error}.{" "}
-          <button className="link" onClick={() => setAttempt((n) => n + 1)}>
+          {error}.{" "}
+          <button className="link" onClick={retry}>
             Try again
           </button>
         </p>
       )}
-      <div className="shelf">
-        {stations.map((s) => (
-          <button key={s.id} className="tile" onClick={() => void play(s)} {...longPress((el) => void menu(s, {}, el))}>
-            <StationArt src={s.image} className="tile-art" />
-            <span className="tile-title">{s.name}</span>
-            <span className="hint tile-sub">{subtitle(s, onAir(s), now, load?.shelf.favorites ? s.note : null)}</span>
-          </button>
-        ))}
-      </div>
+      <StationTiles stations={stations} onAir={onAir} />
     </>
+  );
+}
+
+/** A failed refresh, in the subtitle's line: the shelves below don't move (#9). */
+function FailedLine({ text, ask, retry }: { text: string; ask: Ask; retry: () => void }) {
+  return (
+    <>
+      <span className="error">{text}</span>{" "}
+      <button className="link" disabled={ask.asking} onClick={retry}>
+        {ask.asking ? "Trying…" : "Try again"}
+      </button>
+    </>
+  );
+}
+
+/** Stations side by side. With `notes`, the user's note on each is in its line. */
+function StationTiles({ stations, onAir, notes = false }: { stations: Station[]; onAir: (s: Station) => OnAirSong | null; notes?: boolean }) {
+  const play = usePlayStation();
+  const menu = useStationMenu();
+  const now = Date.now();
+  return (
+    <div className="shelf">
+      {stations.map((s) => (
+        <button key={s.id} className="tile" onClick={() => void play(s)} {...longPress((el) => void menu(s, { sayStar: true }, el))}>
+          <StationArt src={s.image} className="tile-art" />
+          <span className="tile-title">{s.name}</span>
+          <span className="hint tile-sub">{subtitle(s, onAir(s), now, notes ? s.note : null)}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

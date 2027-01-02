@@ -3,7 +3,7 @@ import { searchKind, type Track } from "../library/api";
 import { AlbumShelf, useLoad } from "../library/Lists";
 import { ContinueCard } from "./ContinueCard";
 import { keptContinue, preloadContinue } from "./continue";
-import { LiveRadioShelf, preloadLiveRadioShelf } from "../liveRadio/LiveRadio";
+import { LiveRadioShelves, preloadLiveRadioShelves } from "../liveRadio/LiveRadio";
 import { LibraryItems } from "./LibraryItems";
 import { useNav } from "../nav";
 import { usePageReturns } from "../ui/PageFrame";
@@ -11,6 +11,7 @@ import { Art } from "../player/Art";
 import { usePlayback } from "../player/PlayerContext";
 import { pickRadioSeeds, useRadio } from "../radio/radio";
 import { coerceSeedCooldown, rememberShownSeeds } from "../radio/radioSeedCooldown";
+import { EmptyShelf } from "../ui/EmptyShelf";
 import { HeartIcon, HistoryIcon, PersonIcon, SearchIcon } from "../ui/icons";
 import { ShelfHead } from "../ui/ShelfHead";
 import { SkeletonShelf } from "../ui/Skeleton";
@@ -37,12 +38,14 @@ const LIBRARY_ID = "home-library";
 
 /** Home, the app's one root screen, ordered from "play something now" to
  *  "find something yourself": search on top (with the library's totals, a
- *  way down to the library), what another device left to continue, Live
- *  radio, then the stations, mixes and lists made from the library (Stations
- *  from your library, then the desktop's shelves in the desktop's order: Made
- *  for you, Your lists, Discover by decade, Forgotten favorites; then
- *  Recently added), and last Your library (browse, Liked songs, History,
- *  Downloads). With no server: Live radio, then the offer to add one. A shelf
+ *  way down to the library), what another device left to continue, live
+ *  radio (Favorite radios, or Live radio's suggestions with no favorites),
+ *  then the stations, mixes and lists made from the library (Stations from
+ *  your library, with Suggested radios after it when there are favorites;
+ *  then the desktop's shelves in the desktop's order: Made for you, Your
+ *  lists, Discover by decade, Forgotten favorites; then Recently added), and
+ *  last Your library (browse, Liked songs, History, Downloads). With no
+ *  server: live radio, then the offer to add one. A shelf
  *  that turns out empty keeps its place with a note of the tiles' height (#9);
  *  one that fails says so on its own shelf.
  *
@@ -72,7 +75,7 @@ export function Home() {
   // shelves once it has their kept answers, so neither pushes the rest down.
   const [keptRead, setKeptRead] = useState(false);
   useEffect(() => {
-    void Promise.all([keptContinue() !== undefined || preloadContinue(), preloadLiveRadioShelf()]).then(() => setKeptRead(true));
+    void Promise.all([keptContinue() !== undefined || preloadContinue(), preloadLiveRadioShelves()]).then(() => setKeptRead(true));
   }, []);
   // Once drawn, Home stays drawn: a later reload changes the shelves in place.
   const drawn = useRef(false);
@@ -115,7 +118,7 @@ export function Home() {
       {!ready && <HomeSkeleton />}
       {ready && tracks === 0 && (
         <>
-          <LiveRadioShelf />
+          <LiveRadioShelves />
           <h2 className="section-title">Your own music</h2>
           <div className="empty-card">
             <p>Have a music server? Add a Subsonic or Jellyfin server to play it here. Your library syncs to this phone, so it opens fast and works offline.</p>
@@ -126,8 +129,9 @@ export function Home() {
       {ready && tracks != null && tracks > 0 && (
         <>
           <ContinueCard initial={keptContinue() ?? null} />
-          <LiveRadioShelf />
-          <RadioShelf seeds={seeds.data} error={seeds.error} />
+          <LiveRadioShelves>
+            <RadioShelf seeds={seeds.data} error={seeds.error} />
+          </LiveRadioShelves>
           <MixShelf title="Made for you" subtitle="Mixes from your listening" mixes={mixes.data ? madeForYou(mixes.data) : null} error={mixes.error} empty={EMPTY_NOTES.madeForYou} />
           <ListsShelf lists={lists.data} error={lists.error} />
           <MixShelf
@@ -232,22 +236,6 @@ export const EMPTY_NOTES = {
   forgotten: "Nothing forgotten yet: favorites show here once you haven’t played them in a while.",
   recent: "No albums were added recently.",
 } as const;
-
-/** A shelf that loaded empty: a note in a box as tall as its tiles, so the
- *  shelves under it stay where they were drawn (#9). */
-function EmptyShelf({ note, mix = false }: { note: string; mix?: boolean }) {
-  return (
-    <div className="shelf shelf-empty">
-      {/* An invisible tile gives the box a tile row's exact height. */}
-      <span className="tile" aria-hidden="true" style={{ visibility: "hidden" }}>
-        <span className="tile-art" />
-        {!mix && <span className="tile-title">{"\u00a0"}</span>}
-        <span className="hint tile-sub">{"\u00a0"}</span>
-      </span>
-      <p className="hint shelf-empty-note">{note}</p>
-    </div>
-  );
-}
 
 /** A shelf still loading: its heading and tiles' worth of placeholders, so
  *  it lands in place (#9). */

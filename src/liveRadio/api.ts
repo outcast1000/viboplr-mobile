@@ -98,9 +98,10 @@ export interface Suggestions {
   at: number;
 }
 
-export interface Shelf {
-  stations: Station[];
-  favorites: boolean;
+/** Home's two shelves; no station is on both. */
+export interface Shelves {
+  favorites: Station[];
+  suggested: Station[];
 }
 
 export interface HeardSong {
@@ -169,8 +170,10 @@ export const radio = {
   setCountry: (country: string) => invoke<void>("live_radio_set_country", { country }),
   setLanguage: (language: string) => invoke<void>("live_radio_set_language", { language }),
   suggestions: (force: boolean) => invoke<Suggestions>("live_radio_suggestions", { force }),
-  shelfKept: () => invoke<Shelf>("live_radio_shelf_kept"),
-  shelf: () => invoke<Shelf>("live_radio_shelf"),
+  /** Home's shelves as kept (no network). */
+  shelvesKept: () => invoke<Shelves>("live_radio_shelves_kept"),
+  /** The same with fresh suggestions; `refresh` is what refreshes the favorites. */
+  shelves: () => invoke<Shelves>("live_radio_shelves"),
   find: (query: string, limit: number) => invoke<Station[]>("live_radio_find", { query, limit }),
   onAir: (uuids: string[]) => invoke<Record<string, OnAirSong>>("live_radio_on_air", { uuids }),
   onAirList: (force: boolean) => invoke<{ rows: AirEntry[]; at: number }>("live_radio_on_air_list", { force }),

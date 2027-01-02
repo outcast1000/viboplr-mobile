@@ -185,15 +185,15 @@ describe("the artist of Radios playing this artist (#28)", () => {
   });
 });
 
-describe("Live radio shelf kept for Home's first frame (#9)", () => {
-  it("reads the core's kept shelf once", async () => {
-    const { preloadLiveRadioShelf } = await import("../liveRadio/LiveRadio");
+describe("Live radio shelves kept for Home's first frame (#9)", () => {
+  it("reads the core's kept shelves once", async () => {
+    const { preloadLiveRadioShelves } = await import("../liveRadio/LiveRadio");
     invoke.mockReset();
-    invoke.mockResolvedValueOnce({ stations: [], favorites: true });
-    await preloadLiveRadioShelf();
-    await preloadLiveRadioShelf();
+    invoke.mockResolvedValueOnce({ favorites: [], suggested: [] });
+    await preloadLiveRadioShelves();
+    await preloadLiveRadioShelves();
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("live_radio_shelf_kept");
+    expect(invoke).toHaveBeenCalledWith("live_radio_shelves_kept");
   });
 });
 

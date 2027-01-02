@@ -1060,6 +1060,14 @@ button.small-btn {
   margin: -6px 16px 10px;
   font-size: 13px;
 }
+/* A failed refresh says so in that line, with its button no taller than it. */
+.shelf-sub button.link {
+  font-size: inherit;
+  line-height: inherit;
+  min-height: 0;
+  padding: 13px 8px;
+  margin: -13px 0;
+}
 .mix-art {
   position: relative;
   display: block;

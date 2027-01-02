@@ -21,7 +21,7 @@ pub const SUGGEST_POPULAR: usize = 8;
 /// A tag counts only with at least this many working stations under it.
 const SUGGEST_MIN_STATIONS: i64 = 10;
 const DIRECTORY_TAGS: u32 = 3000;
-/// Most stations the Home shelf shows.
+/// Most suggestions kept for Home's shelf.
 pub const MAX_SHELF: usize = 20;
 
 /// Tags that say nothing about what a station plays.

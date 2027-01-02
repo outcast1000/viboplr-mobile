@@ -389,52 +389,47 @@ pub async fn live_radio_suggestions(state: State<'_, AppState>, force: bool) -> 
     .await
 }
 
-// ---- The app's Home shelf and Search -------------------------------------
+// ---- The app's Home shelves and Search -----------------------------------
 
+/// Home's two live radio shelves. No station is on both.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Shelf {
-    pub stations: Vec<Station>,
-    /// The user's favorites, rather than suggestions.
-    pub favorites: bool,
+pub struct Shelves {
+    /// The user's favorites, in their order.
+    pub favorites: Vec<Station>,
+    /// Stations picked for them.
+    pub suggested: Vec<Station>,
 }
 
-fn kept_shelf(db: &Database) -> Result<Shelf, String> {
+/// Both as kept. The suggestions may have been picked before a favorite was
+/// starred (or came by sync), so the user's own stations are left out again.
+/// With no favorites they are as picked: a station just tried stays on Home.
+fn kept_shelves(db: &Database) -> Result<Shelves, String> {
     let favorites = store::favorites(db)?;
+    let mut suggested = store::stations_setting(db, store::SHELF_PICKS);
     if !favorites.is_empty() {
-        return Ok(Shelf { stations: with_today(favorites), favorites: true });
+        let recents = store::recents(db)?;
+        suggested.retain(|s| !favorites.iter().chain(&recents).any(|mine| mine.same(s)));
     }
-    Ok(Shelf { stations: with_today(store::stations_setting(db, store::SHELF_PICKS)), favorites: false })
+    Ok(Shelves { favorites: with_today(favorites), suggested: with_today(suggested) })
 }
 
-/// The Home shelf as kept: the favorites, or with none the last suggestions.
-/// A local read, for Home's first frame.
+/// Home's shelves as kept: a local read, for Home's first frame.
 #[tauri::command]
-pub async fn live_radio_shelf_kept(state: State<'_, AppState>) -> Result<Shelf, String> {
+pub async fn live_radio_shelves_kept(state: State<'_, AppState>) -> Result<Shelves, String> {
     let db = state.db.clone();
-    blocking("live_radio_shelf_kept", move || kept_shelf(&db)).await
+    blocking("live_radio_shelves_kept", move || kept_shelves(&db)).await
 }
 
-/// The Home shelf, fresh: favorites refreshed from the directory, or with
-/// none, suggestions (fetched when none are kept yet).
+/// Home's shelves with fresh suggestions (at most every 10 minutes). The
+/// favorites are as kept: they are refreshed on their own
+/// (`live_radio_refresh`), so neither shelf fails with the other.
 #[tauri::command]
-pub async fn live_radio_shelf<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<Shelf, String> {
+pub async fn live_radio_shelves(state: State<'_, AppState>) -> Result<Shelves, String> {
     let db = state.db.clone();
-    blocking("live_radio_shelf", move || {
-        if store::favorites(&db)?.is_empty() {
-            suggest::suggestions(&db, false).map_err(|e| format!("Couldn't reach the station directory: {e}"))?;
-        } else {
-            match store::refresh(&db, false) {
-                Ok(Some(r)) => {
-                    remember_today(&r.fresh.into_values().collect::<Vec<_>>());
-                    announce(&app, r.changes);
-                }
-                Ok(None) => {}
-                // The favorites are there all the same.
-                Err(e) => log::error!("live radio: refreshing the shelf's favorites failed: {e}"),
-            }
-        }
-        kept_shelf(&db)
+    blocking("live_radio_shelves", move || {
+        suggest::suggestions(&db, false).map_err(|e| format!("Couldn't reach the station directory: {e}"))?;
+        kept_shelves(&db)
     })
     .await
 }
@@ -572,5 +567,47 @@ mod tests {
         // Showing the user's copy with today's numbers changes nothing here.
         with_today(vec![Station { name: "My secret jazz".into(), ..listed }]);
         assert_eq!(listed_name("listed-name-test").as_deref(), Some("Jazz FM"));
+    }
+    fn station(id: &str) -> Station {
+        Station { id: id.into(), uuid: Some(id.into()), name: id.to_uppercase(), url: format!("https://{id}"), ..Station::default() }
+    }
+
+    fn keep_suggestions(db: &Database, picks: &[Station]) {
+        store::set_setting(db, store::SHELF_PICKS, &serde_json::to_string(picks).unwrap()).unwrap();
+    }
+
+    fn ids(list: &[Station]) -> Vec<&str> {
+        list.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn with_no_favorites_the_suggestions_are_as_picked() {
+        let db = Database::new_in_memory().unwrap();
+        let none = kept_shelves(&db).unwrap();
+        assert!(none.favorites.is_empty() && none.suggested.is_empty());
+        keep_suggestions(&db, &[station("a"), station("b")]);
+        // One that was only tried stays where it is.
+        store::played(&db, &station("a")).unwrap();
+        let s = kept_shelves(&db).unwrap();
+        assert!(s.favorites.is_empty());
+        assert_eq!(ids(&s.suggested), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_station_starred_after_the_suggestions_were_picked_is_on_one_shelf() {
+        let db = Database::new_in_memory().unwrap();
+        keep_suggestions(&db, &[station("a"), station("b"), station("c"), station("d")]);
+        store::set_favorite(&db, &station("c"), true).unwrap();
+        // The same stream under another id, as a station added by its address is.
+        store::set_favorite(&db, &Station::at("https://a", Some("Mine"), None), true).unwrap();
+        store::played(&db, &station("d")).unwrap();
+        let s = kept_shelves(&db).unwrap();
+        assert_eq!(ids(&s.favorites), ["c", "https://a"]);
+        assert_eq!(ids(&s.suggested), ["b"]);
+        // The last favorite unstarred: the suggestions are still there, whole.
+        for f in s.favorites {
+            store::set_favorite(&db, &f, false).unwrap();
+        }
+        assert_eq!(ids(&kept_shelves(&db).unwrap().suggested), ["a", "b", "c", "d"]);
     }
 }
