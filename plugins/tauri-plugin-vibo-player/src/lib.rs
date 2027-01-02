@@ -70,6 +70,23 @@ pub struct JournalPlay {
     pub counted_at: i64,
 }
 
+/// Time a station sounded in one month, as the service counted it.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq)]
+pub struct ListeningPiece {
+    /// Each piece is to be recorded once; it never changes after it was read.
+    pub id: String,
+    /// The station's address and name, as the queue had them.
+    pub url: String,
+    #[serde(default)]
+    pub station: String,
+    /// "2027-01", by the phone's time zone.
+    pub month: String,
+    pub ms: i64,
+    /// Listens that came to count as one in this time.
+    #[serde(default)]
+    pub listens: i64,
+}
+
 /// One entry handed to the service.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -239,6 +256,23 @@ impl<R: Runtime> Player<R> {
     /// Drop recorded plays from the journal.
     pub fn remove_journal(&self, ids: &[String]) -> Result<(), String> {
         self.call("removeJournal", serde_json::json!({ "ids": ids })).map(|_| ())
+    }
+
+    /// How long stations sounded, until now: what wasn't removed yet.
+    pub fn read_listening(&self) -> Result<Vec<ListeningPiece>, String> {
+        let v = self.call("readListening", serde_json::json!({}))?;
+        serde_json::from_value(v["pieces"].clone()).map_err(|e| format!("player: unreadable listening time: {e}"))
+    }
+
+    /// Drop recorded listening time.
+    pub fn remove_listening(&self, ids: &[String]) -> Result<(), String> {
+        self.call("removeListening", serde_json::json!({ "ids": ids })).map(|_| ())
+    }
+
+    /// Forget all listening time the service holds, also what it is counting
+    /// now. What sounds on is counted from here.
+    pub fn clear_listening(&self) -> Result<(), String> {
+        self.call("clearListening", serde_json::json!({})).map(|_| ())
     }
 
     /// The service's current state (the `state` event's payload).

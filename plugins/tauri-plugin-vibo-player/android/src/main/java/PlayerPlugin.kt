@@ -227,6 +227,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         LiveNow.onFailure(stationListener)
         LiveNow.onVerdict(verdictListener)
         PlayJournal.init(activity)
+        StationListening.init(activity)
         PlayJournal.addListener(journalListener)
         PlayReporter.init(activity)
     }
@@ -661,6 +662,51 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(RemoveJournalArgs::class.java)
         PlayJournal.remove(args.ids.toSet())
         invoke.resolve()
+    }
+
+    /** How long stations sounded, until this moment: what the core hasn't
+     *  recorded yet. */
+    @Command
+    fun readListening(invoke: Invoke) {
+        val pieces = app.tauri.plugin.JSArray()
+        StationListening.read().forEach {
+            val p = JSObject()
+            p.put("id", it.id)
+            p.put("url", it.url)
+            p.put("station", it.station)
+            p.put("month", it.month)
+            p.put("ms", it.ms)
+            p.put("listens", it.listens)
+            pieces.put(p)
+        }
+        val o = JSObject()
+        o.put("pieces", pieces)
+        invoke.resolve(o)
+    }
+
+    /** The core recorded these. */
+    @Command
+    fun removeListening(invoke: Invoke) {
+        val args = invoke.parseArgs(RemoveJournalArgs::class.java)
+        try {
+            StationListening.remove(args.ids.toSet())
+            invoke.resolve()
+        } catch (ex: Exception) {
+            Log.e(TAG, "removing recorded listening time failed; it will be offered again", ex)
+            invoke.reject("removing recorded listening time failed: ${ex.message}")
+        }
+    }
+
+    /** Forget it all, also what is being counted now. */
+    @Command
+    fun clearListening(invoke: Invoke) {
+        try {
+            StationListening.clear()
+            invoke.resolve()
+        } catch (ex: Exception) {
+            Log.e(TAG, "clearing the listening time failed", ex)
+            invoke.reject("clearing the listening time failed: ${ex.message}")
+        }
     }
 
     /** Show the video's picture over a rectangle of the webview (Now

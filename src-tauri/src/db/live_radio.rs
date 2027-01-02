@@ -9,6 +9,9 @@
 //   (unix ms) and also the row's id: two songs never share one.
 // - `live_radio_settings`: small values (the country picked in Discover, the
 //   Home shelf's last suggestions).
+// - `live_radio_listening`: how long each station was listened to, by its id,
+//   as JSON (`live_radio::listening::Listened`), and `live_radio_listening_taken`
+//   the ids of the player's pieces recorded in it last, each to be added once.
 use super::*;
 
 /// Most recent stations kept.
@@ -50,6 +53,13 @@ impl Database {
             CREATE TABLE IF NOT EXISTS live_radio_settings (
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS live_radio_listening (
+                id       TEXT PRIMARY KEY,
+                listened TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS live_radio_listening_taken (
+                id TEXT PRIMARY KEY
             );",
         )
     }
@@ -280,6 +290,35 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM live_radio_heard", [])?;
         Ok(())
+    }
+
+    /// Each station's listening time (JSON), and the ids recorded last.
+    pub fn live_radio_listening(&self) -> SqlResult<(Vec<String>, Vec<String>)> {
+        let conn = self.conn.lock().unwrap();
+        let read = |sql: &str| -> SqlResult<Vec<String>> { conn.prepare_cached(sql)?.query_map([], |r| r.get(0))?.collect() };
+        Ok((read("SELECT listened FROM live_radio_listening ORDER BY id")?, read("SELECT id FROM live_radio_listening_taken ORDER BY id")?))
+    }
+
+    /// Replace the listening time (`(id, JSON)`) and, with `taken`, the ids
+    /// recorded in it: both or neither.
+    pub fn live_radio_listening_put(&self, rows: &[(String, String)], taken: Option<&[&str]>) -> SqlResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM live_radio_listening", [])?;
+        for (id, listened) in rows {
+            tx.execute("INSERT INTO live_radio_listening (id, listened) VALUES (?1, ?2)", params![id, listened])?;
+        }
+        if let Some(ids) = taken {
+            tx.execute("DELETE FROM live_radio_listening_taken", [])?;
+            for id in ids {
+                tx.execute("INSERT OR IGNORE INTO live_radio_listening_taken (id) VALUES (?1)", [id])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn live_radio_listening_clear(&self) -> SqlResult<()> {
+        self.live_radio_listening_put(&[], Some(&[]))
     }
 
     pub fn live_radio_setting(&self, key: &str) -> SqlResult<Option<String>> {

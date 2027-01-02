@@ -15,7 +15,7 @@ use super::{directory, now_ms, Station, FAVORITES, OWNER};
 /// same numbers back.
 pub const REFRESH_MS: i64 = 10 * 60 * 1000;
 /// Addresses kept per station after the directory moved it.
-const MAX_FORMER_URLS: usize = 3;
+pub(super) const MAX_FORMER_URLS: usize = 3;
 
 /// The favorites, in the user's order.
 pub fn favorites(db: &Database) -> Result<Vec<Station>, String> {
@@ -251,6 +251,9 @@ pub fn set_setting(db: &Database, key: &str, value: &str) -> Result<(), String> 
 pub const COUNTRY: &str = "country";
 /// Discover's language, by its name in the directory; empty for any.
 pub const LANGUAGE: &str = "language";
+/// How the Radio page lists the favorites: `BY_LISTENING`, else the user's order.
+pub const FAVORITES_ORDER: &str = "favoritesOrder";
+pub const BY_LISTENING: &str = "listened";
 /// The Home shelf's last suggestions, so it has an answer at once.
 pub const SHELF_PICKS: &str = "suggested";
 
