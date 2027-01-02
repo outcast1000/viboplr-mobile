@@ -1959,3 +1959,70 @@ button.library-jump .accent {
   line-height: var(--np-line);
   text-align: left;
 }
+
+/* Now Playing: "Earlier on this station" (#31). Each row, filled or blank, is
+   as tall as the next, so the block never changes its height (#9). */
+.now .earlier .section-title {
+  margin-left: 0;
+  margin-top: 12px;
+}
+.now .earlier .section-head {
+  padding-right: 0;
+}
+.now .earlier .item {
+  padding-left: 0;
+}
+.now .earlier .item-with-action {
+  padding-right: 0;
+}
+.earlier .before .item-text {
+  opacity: 0.6;
+}
+/* A song's row is a button, which counts its padding in its height. */
+.earlier .blank .item {
+  box-sizing: border-box;
+}
+.earlier .blank > .icon {
+  visibility: hidden;
+}
+.earlier .blank .item-text {
+  flex: 1;
+}
+.earlier-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.earlier-line:has(span)::before,
+.earlier-line:has(span)::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--surface-2);
+}
+.earlier-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.earlier-note > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.earlier-note > button.link {
+  flex: none;
+  margin: -8px 0;
+  padding-right: 0;
+}
+.in-library svg {
+  color: var(--accent);
+  vertical-align: -2px;
+}

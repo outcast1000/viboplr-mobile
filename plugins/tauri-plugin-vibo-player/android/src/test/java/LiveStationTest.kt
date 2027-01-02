@@ -7,6 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveStationTest {
+    /** [LiveNow] is one for every test, and its titles' times only go up. */
+    private fun afterTitles(): Long = (LiveNow.heard().lastOrNull()?.at ?: 0) + 1_000
+
     @Test
     fun aStationThatNeverPlayedIsGivenUpOnSoon() {
         val r = StationRetries()
@@ -48,7 +51,7 @@ class LiveStationTest {
 
     @Test
     fun titlesAreCleanedKeptOnceAndHaveTheirOwnTimes() {
-        LiveNow.begin("e1")
+        LiveNow.begin("e1", playing = false, nowMs = 0)
         assertTrue(LiveNow.setTitle("FM", "http://fm", "  A  -  B ", 1_000_000))
         assertEquals("A - B", LiveNow.title)
         assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", 2_000_000))
@@ -59,9 +62,60 @@ class LiveStationTest {
             listOf(HeardTitle(1_000_000, "FM", "http://fm", "A - B"), HeardTitle(1_000_001, "FM", "http://fm", "C - D")),
             LiveNow.heard().takeLast(2),
         )
-        LiveNow.begin("e1")
-        LiveNow.begin(null)
+        LiveNow.begin("e1", playing = false, nowMs = 0)
+        LiveNow.begin(null, playing = false, nowMs = 0)
         assertNull(LiveNow.mediaId)
+    }
+
+    @Test
+    fun tuningInIsTheUsersPlayNeverAReconnect() {
+        val start = afterTitles()
+        try {
+            // Queued paused: not tuned in until play.
+            LiveNow.begin("t1", playing = false, nowMs = start)
+            assertNull(LiveNow.tunedInAt)
+            LiveNow.tuneIn(start + 100)
+            assertEquals(start + 100, LiveNow.tunedInAt)
+            LiveNow.setTitle("FM", "http://fm", "A - B", start + 200)
+            LiveNow.setTitle("FM", "http://fm", "A - B", start + 210)
+            assertNull(LiveNow.now?.againAt)
+            // The same item again (a title put on it, a reconnect) starts nothing.
+            LiveNow.begin("t1", playing = true, nowMs = start + 300)
+            assertEquals(start + 100, LiveNow.tunedInAt)
+            // Play after a pause.
+            LiveNow.tuneIn(start + 400)
+            assertEquals(start + 400, LiveNow.tunedInAt)
+            // Its title is still on: no new one, but heard since tuning in, once.
+            val at = LiveNow.now!!.at
+            assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", start + 410))
+            assertFalse(LiveNow.setTitle("FM", "http://fm", "A - B", start + 420))
+            assertEquals(listOf(at, start + 410), listOf(LiveNow.now?.at, LiveNow.now?.againAt))
+            assertEquals(LiveNow.now, LiveNow.heard().last())
+            // Another station while playing; then a song.
+            LiveNow.begin("t2", playing = true, nowMs = start + 500)
+            assertEquals(start + 500, LiveNow.tunedInAt)
+            LiveNow.begin(null, playing = true, nowMs = start + 600)
+            LiveNow.tuneIn(start + 600)
+            assertNull(LiveNow.tunedInAt)
+        } finally {
+            LiveNow.begin(null, playing = false, nowMs = 0)
+        }
+    }
+
+    @Test
+    fun withTheClockSetBackTitlesStillFallOnTheirSideOfTuningIn() {
+        val start = afterTitles()
+        try {
+            LiveNow.begin("c1", playing = true, nowMs = start + 200)
+            LiveNow.setTitle("FM", "http://fm", "Before - Set Back", start + 300)
+            LiveNow.tuneIn(start + 100)
+            val tunedIn = LiveNow.tunedInAt!!
+            assertTrue(LiveNow.now!!.at < tunedIn)
+            LiveNow.setTitle("FM", "http://fm", "After - Set Back", start + 101)
+            assertTrue(LiveNow.now!!.at >= tunedIn)
+        } finally {
+            LiveNow.begin(null, playing = false, nowMs = 0)
+        }
     }
 
     @Test
@@ -70,7 +124,7 @@ class LiveStationTest {
         val listener: (HeardTitle) -> Unit = { told.add(it) }
         LiveNow.onVerdict(listener)
         try {
-            LiveNow.begin("v1")
+            LiveNow.begin("v1", playing = false, nowMs = 0)
             LiveNow.setTitle("FM", "http://fm", "Best Hits - All Day", 50_000)
             val slogan = LiveNow.now!!
             assertEquals(TitleVerdict.Waiting, slogan.verdict)
@@ -94,13 +148,13 @@ class LiveStationTest {
             assertEquals(listOf(slogan.at to TitleVerdict.NotSong, late.at to TitleVerdict.Song("Air", "Run")), told.map { it.at to it.verdict })
 
             // The same station plays on: nothing starts over. Another one does.
-            LiveNow.begin("v1")
+            LiveNow.begin("v1", playing = false, nowMs = 0)
             assertEquals("C - D", LiveNow.now?.title)
-            LiveNow.begin("v2")
+            LiveNow.begin("v2", playing = false, nowMs = 0)
             assertNull(LiveNow.now)
         } finally {
             LiveNow.offVerdict(listener)
-            LiveNow.begin(null)
+            LiveNow.begin(null, playing = false, nowMs = 0)
         }
     }
 

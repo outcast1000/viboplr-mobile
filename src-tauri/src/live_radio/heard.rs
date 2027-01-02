@@ -31,6 +31,9 @@ pub struct HeardTitle {
     pub title: String,
     #[serde(default)]
     pub verdict: Verdict,
+    /// When the station said it again after the user paused and tuned in anew.
+    #[serde(default, rename = "againAt")]
+    pub again_at: Option<i64>,
 }
 
 /// A title as a song to keep, or None when it names none (an ad, a jingle, a
@@ -55,11 +58,13 @@ pub struct Dealt {
     before: Option<i64>,
     /// Added to the times not past `before`.
     shift: i64,
+    /// The newest title dealt with when the user cleared the list.
+    cleared: Option<i64>,
 }
 
 impl Dealt {
     const fn new() -> Dealt {
-        Dealt { done: BTreeSet::new(), before: None, shift: 0 }
+        Dealt { done: BTreeSet::new(), before: None, shift: 0, cleared: None }
     }
 
     /// Where a title heard `at` goes in the list. That is its own time, unless
@@ -80,6 +85,26 @@ impl Dealt {
 const MAX_DEALT: usize = 1000;
 
 static DEALT: Mutex<Dealt> = Mutex::new(Dealt::new());
+
+/// Which songs heard the player's own list stands for, and which the kept one
+/// (`earlier.rs`): the kept ones up to `before` are from before this process.
+/// Titles up to `cleared` the user has cleared.
+#[derive(Debug, Clone, Copy)]
+pub struct Bounds {
+    pub before: Option<i64>,
+    pub cleared: Option<i64>,
+}
+
+pub fn bounds() -> Bounds {
+    let dealt = DEALT.lock().unwrap();
+    Bounds { before: dealt.before, cleared: dealt.cleared }
+}
+
+/// The user cleared the list: the titles that were on it, or passed over, are gone.
+pub fn cleared() {
+    let mut dealt = DEALT.lock().unwrap();
+    dealt.cleared = dealt.done.last().copied();
+}
 
 /// Keep the songs among `titles` that weren't dealt with yet. A title still
 /// waiting for its verdict is left for when it has one, and one that couldn't
@@ -188,7 +213,7 @@ mod tests {
     use serde_json::json;
 
     fn heard(at: i64, title: &str, verdict: Verdict) -> HeardTitle {
-        HeardTitle { at, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict }
+        HeardTitle { at, station: "FIP".into(), url: Some("https://fip".into()), title: title.into(), verdict, again_at: None }
     }
 
     fn song(artist: &str, title: &str) -> Verdict {

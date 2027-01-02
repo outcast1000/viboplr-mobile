@@ -48,6 +48,8 @@ export interface PlayerState {
   live?: boolean;
   streamTitle?: string | null;
   streamVerdict?: TitleVerdict | null;
+  /** When the user last started the station (unix ms); a reconnect by itself doesn't change it. */
+  tunedInAt?: number | null;
   /** Only in `player_state`: the latest titles stations sent, oldest first. */
   heard?: HeardTitle[];
   /** Wall-clock ms when the service read `positionMs`. */

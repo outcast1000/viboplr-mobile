@@ -7,7 +7,8 @@
 //! (`on_air`), whether a stream title is a song (`classify`), suggestions
 //! from the library's genres (`suggest`), the user's favorites, recent
 //! stations and songs heard (`store`), the favorites' order, names and notes
-//! (`favorites`), the one-time move
+//! (`favorites`), the last songs before the one on the air, for Now Playing
+//! (`earlier`), the one-time move
 //! from the plugin's storage (`migrate`), and the songs heard recorded from
 //! the player's own events (`heard`), so they are kept with the screen off.
 //!
@@ -20,6 +21,7 @@
 pub mod classify;
 pub mod commands;
 pub mod directory;
+pub mod earlier;
 pub mod heard;
 pub mod favorites;
 pub mod migrate;

@@ -5,13 +5,15 @@ import { EntryArt } from "./StationArt";
 import { InlineVideo } from "./InlineVideo";
 import { usePageActive } from "../ui/PageFrame";
 import { usePlayback } from "./PlayerContext";
-import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, StarIcon, TellIcon } from "../ui/icons";
+import { CheckIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, StarIcon, TellIcon } from "../ui/icons";
 import { useNav } from "../nav";
 import { useMenus } from "../library/menus";
 import { useSongMenu } from "../liveRadio/RadioPage";
 import { longPress } from "../ui/menu";
+import { EarlierOnStation } from "../liveRadio/EarlierOnStation";
 import { usePlayingStation, useStationFavorite } from "../liveRadio/hooks";
-import { setTrackLikeState, useTrackLikeState } from "../likes/api";
+import { useTrackLikeState } from "../likes/api";
+import { LikeButton } from "../likes/LikeButton";
 import { countThresholdSecs } from "../queue/rules";
 import { InfoTabs, TitleLine } from "../info/InfoTabs";
 import { NowPlayingLines } from "../info/NowPlayingLines";
@@ -74,7 +76,6 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
       song ? { title: song.title, artist_name: song.artist, album_title: song.album, duration_secs: song.durationSecs } : null,
     [song],
   );
-  const [liking, setLiking] = useState(false);
   const isVideo = p.state?.video === true && p.state.mediaId === p.current?.key;
   // The song's cue sheet (a plugin saved it, e.g. Community's import), over the art.
   const cueSheet = useCueSheet(p.current && !station ? { title: p.current.title, artist: p.current.artist } : null);
@@ -189,24 +190,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           <NowPlayingLines track={pluginTrack} />
         </div>
         {song && (
-          <button
-            className={liked === 1 ? "icon ghost heart on" : liked === -1 ? "icon ghost heart disliked" : "icon ghost heart"}
-            aria-label={liked === 1 ? "Remove from Liked songs" : liked === -1 ? "Disliked. Remove the dislike" : "Add to Liked songs"}
-            aria-pressed={liked === 1}
-            disabled={liked == null || liking}
-            onClick={() => {
-              setLiking(true);
-              // A disliked song's heart takes the dislike away; it doesn't turn it into a like.
-              setTrackLikeState(song, liked === 0 ? 1 : 0)
-                .catch((e) => {
-                  console.error(`liking "${song.title}" failed`, e);
-                  p.showNotice({ kind: "error", text: `Saving the like failed: ${String(e)}` });
-                })
-                .finally(() => setLiking(false));
-            }}
-          >
-            {liked === -1 ? <HeartOffIcon size={28} /> : <HeartIcon size={28} filled={liked === 1} />}
-          </button>
+          <LikeButton song={song} liked={liked} size={28} />
         )}
       </div>
       {station ? (
@@ -318,6 +302,7 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
           </button>
         )}
       </div>
+      {playingStation && <EarlierOnStation entryKey={p.current.key} station={playingStation} known={stationFav.known ?? playingStation} />}
       <InfoTabs entity={entity} livePositionSecs={station ? undefined : p.positionMs / 1000} />
     </section>
   );

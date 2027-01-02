@@ -6,6 +6,7 @@ use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri_plugin_vibo_player::PlayerExt;
 
 use crate::db::live_radio::HeardSong;
 use crate::db::saved_items::SyncedSavedItem;
@@ -13,6 +14,7 @@ use crate::db::Database;
 use crate::AppState;
 
 use super::directory::{self, Choice, Filters, SearchPage};
+use super::earlier::{self, Earlier, Player};
 use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
 use super::{favorites, migrate, playlist, store, trim, Station};
@@ -522,6 +524,24 @@ pub async fn live_radio_history(station: Station, before: Option<String>) -> Res
     .await
 }
 
+/// Now Playing's "Earlier on this station": the songs before the one on the
+/// air on the station at `url`, which the queue entry `key` plays. The radio
+/// service is asked once each time the user tunes in, and with `retry` again
+/// after it failed.
+#[tauri::command]
+pub async fn live_radio_earlier<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, key: String, url: String, name: String, retry: bool) -> Result<Earlier, String> {
+    let db = state.db.clone();
+    blocking("live_radio_earlier", move || {
+        let player = app.player().state().map_err(|e| format!("Couldn't ask the player what it heard: {e}"))?;
+        // The user's copy has the directory id.
+        let at = Station::at(&url, Some(&name), None);
+        let m = mine(&db)?;
+        let station = store::find(&m.favorites, &at).or_else(|| store::find(&m.recents, &at)).cloned().unwrap_or(at);
+        earlier::earlier(&db, &station, &Player::read(&player, &key), super::heard::bounds(), retry)
+    })
+    .await
+}
+
 // ---- Songs heard ----------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
@@ -547,7 +567,12 @@ pub async fn live_radio_heard(state: State<'_, AppState>, limit: i64, station_ur
 #[tauri::command]
 pub async fn live_radio_heard_clear<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<(), String> {
     let db = state.db.clone();
-    blocking("live_radio_heard_clear", move || db.live_radio_heard_clear().map_err(|e| e.to_string())).await?;
+    blocking("live_radio_heard_clear", move || {
+        db.live_radio_heard_clear().map_err(|e| e.to_string())?;
+        super::heard::cleared();
+        Ok(())
+    })
+    .await?;
     // Every list of songs heard on screen reads them again.
     if let Err(e) = app.emit(super::heard::HEARD_EVENT, ()) {
         log::error!("live radio: telling the screens the songs heard were cleared failed: {e}");
