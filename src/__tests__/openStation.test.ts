@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 
 import { isPlaylistFile, stationAtAddress, type StationFile } from "../liveRadio/api";
 import { identified, stationsIn } from "../liveRadio/OpenStation";
-import { playMark, queuePlay, queueInsert } from "../queue/api";
+import { pickMark, playMark, queuePlay, queueInsert } from "../queue/api";
 import { parseStationLink } from "../utils/appLinks";
 import { differentStations, stationHost, stationName, stationUrl } from "../utils/stationOpen";
 
@@ -110,4 +110,8 @@ it("starting something marks it, so an earlier pick still being looked up is dro
   expect(playMark()).toBe(mark);
   void queuePlay([1], 0);
   expect(playMark()).not.toBe(mark);
+  // Two picks, each looked up first: only the newer one still holds its mark.
+  const first = pickMark();
+  const second = pickMark();
+  expect([first, second].map((m) => m === playMark())).toEqual([false, true]);
 });

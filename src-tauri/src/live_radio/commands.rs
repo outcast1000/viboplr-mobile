@@ -340,6 +340,9 @@ pub async fn live_radio_identify(state: State<'_, AppState>, url: String) -> Res
             return Err("Not a station's address".into());
         }
         if let Some(mine) = store::mine_at(&db, &Station::at(&url, None, None))? {
+            // A playlist file is read again: it may name a newer stream than
+            // the one the copy was last played at.
+            let mine = if playlist::is_playlist_url(&url) { playlist::at_file(mine, url) } else { mine };
             return Ok(with_today(vec![mine]).pop());
         }
         let listed = directory::by_url(&url).map_err(|e| unreachable("looking a station up by its address failed", &e))?;

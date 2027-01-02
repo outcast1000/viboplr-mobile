@@ -3,6 +3,7 @@
 
 use std::io::Read;
 
+use super::store::MAX_FORMER_URLS;
 use super::{directory, is_http, station_file, Station};
 
 /// A .pls / .m3u is a list of addresses, not audio (.m3u8 is a stream).
@@ -43,7 +44,16 @@ pub fn host_name(url: &str) -> String {
     host.strip_prefix("www.").or_else(|| host.strip_prefix("WWW.")).unwrap_or(host).to_string()
 }
 
-/// The first stream address in the playlist file at `url`.
+/// Whether what a server sends is the audio itself: some streams' addresses
+/// end like a playlist file's.
+fn is_audio(content_type: &str) -> bool {
+    let t = content_type.trim().to_ascii_lowercase();
+    let list = ["mpegurl", "scpls", "pls", "m3u"].iter().any(|l| t.contains(l));
+    (t.starts_with("audio/") || t.starts_with("video/") || t.starts_with("application/ogg")) && !list
+}
+
+/// The first stream address in the playlist file at `url`, or `url` itself
+/// when a stream answers there.
 fn read_stream_url(url: &str) -> Result<String, String> {
     let res = directory::client()?
         .get(url)
@@ -52,7 +62,10 @@ fn read_stream_url(url: &str) -> Result<String, String> {
     if !res.status().is_success() {
         return Err(format!("the playlist file's server answered {}", res.status().as_u16()));
     }
-    // The address can name anything, also an endless stream.
+    if res.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(is_audio) {
+        return Ok(url.to_string());
+    }
+    // The address can name anything, also something endless.
     let mut bytes = Vec::new();
     res.take(station_file::MAX_STATION_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
@@ -71,13 +84,21 @@ pub fn with_stream(station: Station) -> Result<Station, String> {
         return Ok(station);
     }
     let stream = read_stream_url(&station.url)?;
-    Ok(moved_to(station, stream))
+    Ok(if stream == station.url { station } else { moved_to(station, stream) })
+}
+
+/// The user's copy of a station, at the address of a playlist file it is known
+/// by: read again when it plays, and still known at its last stream.
+pub fn at_file(mine: Station, file: String) -> Station {
+    let former_urls = mine.urls().into_iter().filter(|u| *u != file).map(String::from).collect();
+    Station { url: file, former_urls, ..mine }
 }
 
 fn moved_to(station: Station, stream: String) -> Station {
     let file = station.url.clone();
     let mut former_urls: Vec<String> = station.former_urls.iter().filter(|u| **u != stream && **u != file).cloned().collect();
     former_urls.insert(0, file);
+    former_urls.truncate(MAX_FORMER_URLS);
     // A station of the user's own goes by its address.
     let id = if station.uuid.is_none() { stream.clone() } else { station.id.clone() };
     Station { id, url: stream, former_urls, ..station }
@@ -152,6 +173,16 @@ mod tests {
         // Any other address is left as it is, and nothing is fetched.
         let stream = Station::at("https://x/live.m3u8", None, None);
         assert_eq!(with_stream(stream.clone()).unwrap(), stream);
+    }
+
+    #[test]
+    fn a_stream_is_told_from_a_list_by_what_the_server_says() {
+        for audio in ["audio/mpeg", "Audio/AAC; charset=x", "application/ogg", "video/mp4"] {
+            assert!(is_audio(audio), "{audio}");
+        }
+        for list in ["audio/x-mpegurl", "audio/x-scpls", "application/pls+xml", "audio/m3u", "text/plain", "application/octet-stream", ""] {
+            assert!(!is_audio(list), "{list}");
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
-import { playMark } from "../queue/api";
+import { pickMark, playMark } from "../queue/api";
 import { showMenu } from "../ui/menu";
 import { parseStationLink } from "../utils/appLinks";
 import { differentStations, stationAddresses, stationHost, type StationAddress } from "../utils/stationOpen";
@@ -103,7 +103,7 @@ export function OpenStationHost() {
       listed.map((s, i) => ({ id: String(i), label: s.name ?? stationHost(s.url) })),
     );
     if (choice == null) return;
-    const mark = playMark();
+    const mark = pickMark();
     const station = await identify(listed[Number(choice)]);
     if (!superseded() && playMark() === mark) await play(station);
   };

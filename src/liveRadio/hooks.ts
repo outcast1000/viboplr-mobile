@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
-import { playMark } from "../queue/api";
+import { pickMark, playMark } from "../queue/api";
 import { onSavedApplied } from "../plugins/api";
 import { MENU_WAIT_MS, showMenu, waitOn } from "../ui/menu";
 import { usePageActive } from "../ui/PageFrame";
@@ -125,7 +125,7 @@ export function usePlayStation() {
   return useCallback(
     async (picked: Station) => {
       let s: Station;
-      const mark = playMark();
+      const mark = pickMark();
       try {
         s = await withStream(picked);
         if (playMark() !== mark) return;
@@ -159,7 +159,15 @@ export function useSetFavorite() {
   return useCallback(
     async (s: Station, on: boolean): Promise<boolean> => {
       try {
-        await radio.setFavorite(on ? await withStream(s) : s, on);
+        // Its playlist file can't be read now: kept with the file's address,
+        // which is read again each time it plays.
+        const kept = on
+          ? await withStream(s).catch((e) => {
+              console.error(`reading the stream address of "${s.name}" failed`, e);
+              return s;
+            })
+          : s;
+        await radio.setFavorite(kept, on);
         radioChanged();
         return true;
       } catch (e) {

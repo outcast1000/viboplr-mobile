@@ -4,9 +4,12 @@ import type { QueueMode, QueueView } from "./types";
 export const queueGet = () => invoke<QueueView>("queue_get");
 
 let plays = 0;
-/** Changes each time the user starts something: what was picked earlier and is
- *  still being looked up is then dropped, never played over it. */
+/** Changes each time the user starts something or picks what to start: what was
+ *  picked earlier and is still being looked up is then dropped, never played
+ *  over it. */
 export const playMark = () => plays;
+/** The user picked something that is looked up before it plays: its mark. */
+export const pickMark = () => ++plays;
 const played = <T,>(asked: Promise<T>): Promise<T> => {
   plays++;
   return asked;
