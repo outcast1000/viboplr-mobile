@@ -20,9 +20,10 @@ export type Page =
   | { kind: "pluginSettings"; pluginId: string }
   /** One plugin's account (Settings > Accounts, #12). */
   | { kind: "account"; pluginId: string }
-  /** Live radio (src/liveRadio/): its Home, On air, Discover (a genre, or
-   *  stations like one, when given) and the songs heard. */
-  | { kind: "radio"; tab?: RadioTab; genre?: string; similarTo?: Station }
+  /** Live radio (src/liveRadio/): its Home, On air (searching `query`, when
+   *  given), Discover (a genre, or stations like one, when given) and the
+   *  songs heard. */
+  | { kind: "radio"; tab?: RadioTab; query?: string; genre?: string; similarTo?: Station }
   /** One station's details and the songs it played (`played`: scrolled to them). */
   | { kind: "station"; station: Station; played?: boolean }
   | { kind: "nowPlaying" }

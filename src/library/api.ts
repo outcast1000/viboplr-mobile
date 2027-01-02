@@ -90,6 +90,9 @@ export const searchKind = (q: KindQuery) =>
     limit: q.limit ?? 100,
   });
 export const tagTracks = (tagId: number) => invoke<Track[]>("tag_tracks", { tagId });
+/** Tracks by their names, through the core's folded match. */
+export const findTracks = (title: string, artistName?: string | null, albumName?: string | null) =>
+  invoke<Track[]>("find_tracks_by_metadata", { title, artistName: artistName ?? null, albumName: albumName ?? null });
 export const albumById = (albumId: number) => invoke<Album | null>("album_by_id", { albumId });
 export const artistById = (artistId: number) => invoke<Artist | null>("artist_by_id", { artistId });
 

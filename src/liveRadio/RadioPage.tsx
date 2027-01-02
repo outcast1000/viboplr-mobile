@@ -18,9 +18,12 @@ import { SkeletonRows, SkeletonText } from "../ui/Skeleton";
 import {
   AIR_SORTS,
   airGenres,
+  airMenuItems,
+  airPage,
   airSearchList,
   airStation,
   capitalized,
+  creditedArtist,
   filterAir,
   filterWords,
   formatWhen,
@@ -54,12 +57,23 @@ const TABS: { id: RadioTab; label: string }[] = [
   { id: "heard", label: "Heard" },
 ];
 
-export function RadioPage({ tab: initialTab, genre, similarTo }: { tab?: RadioTab; genre?: string; similarTo?: Station }) {
+export function RadioPage({
+  tab: initialTab,
+  query,
+  genre,
+  similarTo,
+}: {
+  tab?: RadioTab;
+  query?: string;
+  genre?: string;
+  similarTo?: Station;
+}) {
   const [tab, setTab] = useState<RadioTab>(initialTab ?? "home");
   // Discover opens on a genre or "More like this" from elsewhere, or from Home's "More".
   const [discoverFrom, setDiscoverFrom] = useState<{ genre?: string; similarTo?: Station; n: number }>({ genre, similarTo, n: 0 });
-  // On air opens filtered from Discover's "Find stations playing …".
-  const [airFrom, setAirFrom] = useState<{ query?: string; n: number }>({ n: 0 });
+  // On air opens searching from a sheet's "Radios playing this artist", or
+  // from Discover's "Find stations playing …".
+  const [airFrom, setAirFrom] = useState<{ query?: string; n: number }>({ query, n: 0 });
   const [shown, setShown] = useState<Set<RadioTab>>(() => new Set([initialTab ?? "home"]));
   // Each tab is a screen of its own in the usage data.
   // The shell leaves the Radio page's screen to it: it reports its tab when
@@ -442,7 +456,7 @@ function OnAirTab({ query: startQuery, visible }: { query?: string; visible: boo
     return () => clearInterval(t);
   }, [active, visible, load]);
 
-  // The song search: the first one (opened from Discover) and a repeat
+  // The song search: the first one (the page opened on it) and a repeat
   // (every minute, Refresh, Try again) at once, others once typing pauses. A repeat keeps
   // the stations on screen until its answer.
   const lastAsked = useRef<string | null>(null);
@@ -1023,20 +1037,24 @@ export function usePlaySong() {
   );
 }
 
-/** A song's long-press sheet (songs heard, what a station played). */
+/** The long-press sheet of a song a station played or plays (songs heard,
+ *  what a station played, the queue, Now Playing). */
 export function useSongMenu() {
   const playSong = usePlaySong();
   const nav = useNav();
   const fail = useFail();
   return useCallback(
     async (h: { title: string; artist: string }) => {
+      const artist = creditedArtist(h.artist);
       try {
         const choice = await showMenu(h.title, h.artist, [
           { id: "play", label: "Play this song" },
           { id: "search", label: "Search for it" },
+          ...airMenuItems(artist),
         ]);
         if (choice === "play") await playSong(h);
         else if (choice === "search") nav.push({ kind: "search", query: `${h.artist} ${h.title}` });
+        else if (choice === "on-air") nav.push(airPage(artist!));
       } catch (e) {
         fail(`Opening the menu of "${h.title}"`, e);
       }

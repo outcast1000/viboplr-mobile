@@ -7,6 +7,9 @@ import { usePageActive } from "../ui/PageFrame";
 import { usePlayback } from "./PlayerContext";
 import { CheckIcon, HeartIcon, HeartOffIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, StarIcon, TellIcon } from "../ui/icons";
 import { useNav } from "../nav";
+import { useMenus } from "../library/menus";
+import { useSongMenu } from "../liveRadio/RadioPage";
+import { longPress } from "../ui/menu";
 import { usePlayingStation, useStationFavorite } from "../liveRadio/hooks";
 import { setTrackLikeState, useTrackLikeState } from "../likes/api";
 import { countThresholdSecs } from "../queue/rules";
@@ -46,6 +49,8 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
   const station = p.current?.live === true;
   // A station's own controls: its star, and its page.
   const nav = useNav();
+  const menus = useMenus();
+  const songMenu = useSongMenu();
   const playingStation = usePlayingStation();
   const stationFav = useStationFavorite(playingStation);
   const song = p.onAir?.song ?? null;
@@ -117,6 +122,12 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
       console.error("player_show_video failed", e);
       p.showNotice({ kind: "error", text: `Showing the video failed: ${String(e)}` });
     });
+  // The title's long press: the song's sheet, or the smaller one of a song on a station.
+  const openMenu = (el: Element) => {
+    if (!song || !p.current) return;
+    if (station) void songMenu({ title: song.title, artist: song.artist ?? "" });
+    else void menus.track({ ...song, trackId: p.current.trackId }, el, { locate: true });
+  };
   const commit = () => {
     if (dragMs == null) return;
     void p.control("seek", dragMs);
@@ -165,8 +176,10 @@ export function NowPlaying({ onOpenQueue, onClose }: { onOpenQueue: () => void; 
       )}
       <div className="now-title-row">
         <div className="now-text">
-          <h2>{p.onAir.title}</h2>
-          <p className="hint">{p.onAir.subtitle}</p>
+          <div {...(song ? longPress(openMenu) : {})}>
+            <h2>{p.onAir.title}</h2>
+            <p className="hint">{p.onAir.subtitle}</p>
+          </div>
           {/* Holds its line while the plugins answer, so the controls don't jump. */}
           {song && (
             <div className="now-title-line">
