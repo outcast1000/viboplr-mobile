@@ -39,20 +39,33 @@ export function topListened(stations: ListenedStation[], monthOnly: boolean): Li
     .sort((a, b) => secsIn(b, monthOnly) - secsIn(a, monthOnly) || (a.station.id < b.station.id ? -1 : 1));
 }
 
-const indexes = new WeakMap<ListenedStation[], Map<string, ListenedStation>>();
+/** By id, by the address a station has now, and by any it had or has. */
+interface Index {
+  id: Map<string, ListenedStation>;
+  url: Map<string, ListenedStation>;
+  any: Map<string, ListenedStation>;
+}
+const indexes = new WeakMap<ListenedStation[], Index>();
 
-/** The time listened to a station, found by its id, else by an address. */
+/** The time listened to a station, found as the core does (`listening.rs`):
+ *  by its id, by its address, and by one either had before unless the
+ *  directory lists them as two. */
 export function listenedTo(stations: ListenedStation[], s: Station): ListenedStation | undefined {
   let index = indexes.get(stations);
   if (!index) {
-    index = new Map();
-    for (const l of stations) for (const url of stationUrls(l.station)) if (!index.has(url)) index.set(url, l);
-    for (const l of stations) index.set(l.station.id, l);
+    index = { id: new Map(), url: new Map(), any: new Map() };
+    for (const l of stations) {
+      index.id.set(l.station.id, l);
+      if (!index.url.has(l.station.url)) index.url.set(l.station.url, l);
+      for (const url of stationUrls(l.station)) if (!index.any.has(url)) index.any.set(url, l);
+    }
     indexes.set(stations, index);
   }
-  for (const key of [s.id, ...stationUrls(s)]) {
-    const l = index.get(key);
-    if (l) return l;
+  const now = index.id.get(s.id) ?? index.url.get(s.url);
+  if (now) return now;
+  for (const url of stationUrls(s)) {
+    const l = index.any.get(url);
+    if (l && (!l.station.uuid || !s.uuid || l.station.uuid === s.uuid)) return l;
   }
   return undefined;
 }

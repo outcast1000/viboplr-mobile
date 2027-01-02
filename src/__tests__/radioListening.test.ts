@@ -48,7 +48,9 @@ describe("listening time (#29)", () => {
   it("finds a station by its id, else by an address it had", () => {
     const list = [li("a", 100, 0, { url: "https://same" }), li("b", 200, 0, { url: "https://same", formerUrls: ["https://old"] })];
     expect(listenedTo(list, st("b", { url: "https://same" }))?.secs).toBe(200);
-    expect(listenedTo(list, st("x", { url: "https://old" }))?.secs).toBe(200);
+    expect(listenedTo(list, st("x", { url: "https://old", uuid: null }))?.secs).toBe(200);
+    // The directory's other station, at an address this one had.
+    expect(listenedTo(list, st("x", { url: "https://old" }))).toBeUndefined();
     expect(listenedTo(list, st("x", { url: "https://same" }))?.secs).toBe(100);
     expect(listenedTo(list, st("x"))).toBeUndefined();
   });

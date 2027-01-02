@@ -71,13 +71,42 @@ fn remembered(mine: &Station, before: &Station) -> Station {
     s
 }
 
-/// The totals with each under the station's id in `mine` (the user's
-/// stations), when it is one: time kept under an address before the id was
-/// known, or under an older address, goes to the station.
-fn settled(all: Vec<Listened>, mine: &[Station]) -> Vec<Listened> {
+/// The user's stations: what says which station time belongs to.
+struct Mine {
+    favorites: Vec<Station>,
+    recents: Vec<Station>,
+}
+
+impl Mine {
+    fn read(db: &Database) -> Result<Mine, String> {
+        Ok(Mine { favorites: store::favorites(db)?, recents: store::recents(db)? })
+    }
+
+    /// The one that `s` is. Its id or the address it has now goes before one
+    /// it had: the directory may list another station there since. A recent
+    /// copy of a favorite's stream is the favorite, as everywhere.
+    fn find(&self, s: &Station) -> Option<&Station> {
+        let now = |list: &'_ [Station]| list.iter().position(|m| m.id == s.id).or_else(|| list.iter().position(|m| m.url == s.url));
+        now(&self.favorites)
+            .map(|i| &self.favorites[i])
+            .or_else(|| now(&self.recents).map(|i| &self.recents[i]))
+            .or_else(|| self.favorites.iter().chain(&self.recents).find(|m| moved(m, s)))
+    }
+}
+
+/// One station by an address either had before, unless the directory lists
+/// them as two.
+fn moved(a: &Station, b: &Station) -> bool {
+    a.same(b) && (a.uuid.is_none() || b.uuid.is_none() || a.uuid == b.uuid)
+}
+
+/// The totals with each under the station's id among the user's stations,
+/// when it is one: time kept under an address before the id was known, or
+/// under an older address, goes to the station.
+fn settled(all: Vec<Listened>, mine: &Mine) -> Vec<Listened> {
     let mut out: Vec<Listened> = Vec::new();
     for mut l in all {
-        if let Some(known) = store::find(mine, &l.station) {
+        if let Some(known) = mine.find(&l.station) {
             l.station = remembered(known, &l.station);
         }
         match out.iter_mut().find(|o| o.station.id == l.station.id) {
@@ -99,17 +128,15 @@ pub fn record(db: &Database, pieces: &[ListeningPiece]) -> Result<Vec<Listened>,
         .filter_map(|json| serde_json::from_str(json).inspect_err(|e| log::error!("live radio: unreadable listening time: {e}")).ok())
         .collect();
     let recorded: HashSet<String> = recorded.into_iter().collect();
-    let mut mine = store::favorites(db)?;
-    mine.extend(store::recents(db)?);
-
+    let mine = Mine::read(db)?;
     let mut all = settled(kept.clone(), &mine);
     for p in pieces.iter().filter(|p| !recorded.contains(&p.id)) {
         let at = Station::at(&p.url, Some(&p.station), None);
-        let station = store::find(&mine, &at).map(|known| remembered(known, &at));
+        let station = mine.find(&at).map(|known| remembered(known, &at));
         let i = match &station {
             Some(s) => all.iter().position(|l| l.station.id == s.id),
-            // By any address: one not among the user's stations any more.
-            None => all.iter().position(|l| l.station.same(&at)),
+            // One not among the user's stations any more.
+            None => all.iter().position(|l| l.station.url == at.url).or_else(|| all.iter().position(|l| l.station.same(&at))),
         };
         let i = i.unwrap_or_else(|| {
             all.push(Listened::new(station.unwrap_or(at)));
@@ -176,7 +203,8 @@ pub struct ListenedStation {
 }
 
 /// The stations listened to for a minute or more, `month` ("2027-01") beside
-/// the total. `mine`: the user's stations, as shown elsewhere.
+/// the total. `mine`: the user's stations, as shown elsewhere (each total is
+/// under its station's id).
 pub fn listed(all: Vec<Listened>, mine: &[Station], month: &str) -> Vec<ListenedStation> {
     all.into_iter()
         .filter(|l| l.ms >= LISTED_MS)
@@ -184,7 +212,7 @@ pub fn listed(all: Vec<Listened>, mine: &[Station], month: &str) -> Vec<Listened
             secs: l.ms / 1000,
             month_secs: l.months.get(month).copied().unwrap_or(0) / 1000,
             listens: l.listens,
-            station: store::find(mine, &l.station).cloned().unwrap_or(l.station),
+            station: mine.iter().find(|s| s.id == l.station.id).cloned().unwrap_or(l.station),
         })
         .collect()
 }
@@ -192,7 +220,7 @@ pub fn listed(all: Vec<Listened>, mine: &[Station], month: &str) -> Vec<Listened
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live_radio::{FAVORITES, OWNER};
+    use crate::live_radio::{now_ms, FAVORITES, OWNER};
 
     fn station(id: &str, url: &str) -> Station {
         Station { id: id.into(), uuid: Some(id.into()), name: id.to_uppercase(), url: url.into(), ..Station::default() }
@@ -278,6 +306,32 @@ mod tests {
         db.saved_write(OWNER, FAVORITES, "a", None, 2).unwrap();
         record(&db, &[piece("4", "https://old", "2027-01", 60)]).unwrap();
         assert_eq!(totals(&db), [total("a", 240, 4)]);
+    }
+
+    #[test]
+    fn a_copy_of_a_favorites_stream_is_one_station_with_it() {
+        let db = Database::new_in_memory().unwrap();
+        store::played(&db, &station("b", "https://same")).unwrap();
+        record(&db, &[piece("1", "https://same", "2027-01", 600)]).unwrap();
+        assert_eq!(totals(&db), [total("b", 600, 1)]);
+        // Another directory entry of the same stream is starred.
+        favorite(&db, &station("a", "https://same"));
+        record(&db, &[piece("2", "https://same", "2027-01", 60)]).unwrap();
+        assert_eq!(totals(&db), [total("a", 660, 2)]);
+    }
+
+    #[test]
+    fn a_station_at_an_address_another_had_keeps_its_own_time() {
+        let db = Database::new_in_memory().unwrap();
+        favorite(&db, &Station { former_urls: vec!["https://x".into()], ..station("a", "https://y") });
+        record(&db, &[piece("1", "https://y", "2027-01", 60)]).unwrap();
+        store::played(&db, &station("b", "https://x")).unwrap();
+        record(&db, &[piece("2", "https://x", "2027-01", 300)]).unwrap();
+        let both = [total("a", 60, 1), total("b", 300, 1)];
+        assert_eq!(totals(&db), both);
+        // Also once it is no recent station any more.
+        db.live_radio_recent_put("c", "https://c", "{}", &["b".into()], now_ms()).unwrap();
+        assert_eq!(totals(&db), both);
     }
 
     #[test]
