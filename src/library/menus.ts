@@ -9,13 +9,14 @@ import {
   type LikeState,
   type SongRef,
 } from "../likes/api";
+import { airMenuItems, airPage, creditedArtist, wholeArtist } from "../liveRadio/api";
 import { useNav } from "../nav";
 import { usePlayback } from "../player/PlayerContext";
 import { showMenu, waitOn } from "../ui/menu";
 import { events } from "../plugins/events";
 import { pluginMenuItems, type PluginMenuEntry } from "../plugins/host";
 import { useRadio } from "../radio/radio";
-import { albumById, albumTracks, artistById, type Album, type Artist } from "./api";
+import { albumById, albumTracks, artistById, findTracks, type Album, type Artist, type Track } from "./api";
 import { addDownloads, albumDownloadState, downloadStates, removeDownloads, unfinishedIds, type TrackDownload } from "../downloads/api";
 
 /** A plugin item's id in the sheet: never one of the app's own. */
@@ -51,9 +52,12 @@ export function useMenus() {
   };
 
   /** `anchor`: the pressed element, which shows a spinner if the reads
-   *  before the sheet take a while (`waitOn`). */
-  async function track(t: MenuTrack, anchor?: Element | null) {
-    const [liked, download] = await waitOn(anchor, () =>
+   *  before the sheet take a while (`waitOn`). `locate`: the caller has
+   *  only an id it kept and the names (the queue), so the library's row is
+   *  looked up; without one the sheet is that of a song not in the library. */
+  async function track(given: MenuTrack, anchor?: Element | null, { locate = false } = {}) {
+    let t = given;
+    const [liked, kept, row] = await waitOn(anchor, () =>
       Promise.all([
         trackLikeState(t).catch((e): LikeState => {
           console.error(`reading the like of "${t.title}" for its menu failed`, e);
@@ -67,9 +71,13 @@ export function useMenus() {
                 console.error(`reading the download state of "${t.title}" for its menu failed`, e);
                 return undefined;
               }),
+        locate ? trackRow(t) : undefined,
       ]),
     );
+    if (locate) t = { ...t, trackId: row?.id ?? null, albumId: row?.album_id, artistId: row?.artist_id };
+    const download = t.trackId == null ? undefined : kept;
     const plugins = pluginMenuItems("track");
+    const onAir = creditedArtist(t.artist);
     let choice: string | null;
     try {
       choice = await showMenu(t.title, [t.artist, t.album].filter(Boolean).join(" · ") || null, [
@@ -80,6 +88,7 @@ export function useMenus() {
         downloadItem(download, t.trackId == null),
         { id: "album", label: "Go to album", disabled: t.albumId == null },
         { id: "artist", label: "Go to artist", disabled: t.artistId == null },
+        ...airMenuItems(onAir),
         ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
       ]);
     } catch (e) {
@@ -113,6 +122,8 @@ export function useMenus() {
         case "undownload":
           await removeDownloads([t.trackId!]);
           return playback.showNotice({ kind: "info", text: download?.state === "done" ? "Download removed" : "Download cancelled" });
+        case "on-air":
+          return nav.push(airPage(onAir!));
         case "album": {
           const a = await albumById(t.albumId!);
           if (a) nav.push({ kind: "album", album: a });
@@ -128,6 +139,17 @@ export function useMenus() {
       }
     } catch (e) {
       fail(`"${choice}" on "${t.title}"`, e);
+    }
+  }
+
+  /** The library's row of a track known by its id and names. By both: an id
+   *  the queue kept may be gone, or another song's since. */
+  async function trackRow(t: MenuTrack): Promise<Track | undefined> {
+    try {
+      return (await findTracks(t.title, t.artist, t.album)).find((r) => r.id === t.trackId);
+    } catch (e) {
+      console.error(`finding "${t.title}" in the library for its menu failed`, e);
+      return undefined;
     }
   }
 
@@ -212,17 +234,20 @@ export function useMenus() {
   async function artist(a: Artist, anchor?: Element | null) {
     const plugins = pluginMenuItems("artist");
     const ref: EntityRef = { kind: "artist", name: a.name };
+    const onAir = wholeArtist(a.name);
     const liked = await waitOn(anchor, () => readEntityLike(ref));
     let choice: string | null;
     try {
       choice = await showMenu(a.name, null, [
         ...likeMenuItems(liked, "Liked artists"),
+        ...airMenuItems(onAir),
         ...plugins.map((e) => ({ id: menuId(e), label: e.label })),
       ]);
     } catch (e) {
       return fail("Opening the menu", e);
     }
     if (!choice) return;
+    if (choice === "on-air") return nav.push(airPage(onAir!));
     if (pluginItem(plugins, choice, { kind: "artist", artistId: a.id, artistName: a.name })) return;
     try {
       const c = likeChoice(liked, choice, "Liked artists");

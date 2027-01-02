@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { airGenres, airSearchList, airStation, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type SongMatch, type Station } from "../liveRadio/api";
+import { airGenres, airMenuItems, airPage, airSearchList, airStation, creditedArtist, describe as describeStation, describeMatch, filterAir, filterWords, tagKey, type AirEntry, formatAgo, formatListeners, formatOffline, formatWhen, nothingFound, noteLine, sameStation, songQueryOk, stationOfEntry, subtitle, type SongMatch, type Station, wholeArtist } from "../liveRadio/api";
 import { cleanStreamTitle, onAir, parseStreamSong, readStreamTitle } from "../utils/liveStream";
 import type { QueueEntry } from "../queue/types";
 import streamSongs from "../../src-tauri/tests/fixtures/stream-songs.json";
@@ -137,6 +137,42 @@ describe("what a station's row says", () => {
     expect(songQueryOk("ab")).toBe(true);
     expect(songQueryOk("Μά")).toBe(true);
     expect(songQueryOk(" a - ")).toBe(false);
+  });
+});
+
+// The plugin's cases (test/plugin.test.js, firstCreditedArtist and artistOfTarget).
+describe("the artist of Radios playing this artist (#28)", () => {
+  it.each([
+    ["Radiohead", "Radiohead"],
+    ["  Goat, MC Yallah ", "Goat"],
+    ["Daft Punk feat. Pharrell Williams", "Daft Punk"],
+    ["Jay-Z ft Kanye West", "Jay-Z"],
+    ["Calvin Harris & Dua Lipa", "Calvin Harris"],
+    ["Skrillex x Diplo", "Skrillex"],
+    ["Pet Shop Boys with Dusty Springfield", "Pet Shop Boys"],
+    ["Ana / Bo; Cy", "Ana"],
+    ["Simon and Garfunkel", "Simon and Garfunkel"],
+    ["Hall + Oates", "Hall + Oates"],
+    ["Xxyxx", "Xxyxx"],
+    ["X, Clean Bandit", "Clean Bandit"],
+    ["X & Y", "X & Y"],
+    ["Beyonc\u00e9 feat. Jay-Z", "Beyonc\u00e9"],
+  ])("takes the first artist long enough to search: %s", (credit, artist) => {
+    expect(creditedArtist(credit)).toBe(artist);
+  });
+
+  it("is none when no artist is worth searching", () => {
+    for (const credit of [null, undefined, "", "!", "X & !"]) expect(creditedArtist(credit)).toBeNull();
+    expect(wholeArtist(" ! ")).toBeNull();
+    expect(airMenuItems(null)).toEqual([]);
+  });
+
+  it("keeps an artist's own name whole", () => {
+    for (const name of ["Miles Davis", "AC/DC", "Earth, Wind & Fire"]) expect(wholeArtist(name)).toBe(name);
+  });
+
+  it("opens On air searching the artist", () => {
+    expect(airPage("Goat")).toEqual({ kind: "radio", tab: "onair", query: "Goat" });
   });
 });
 

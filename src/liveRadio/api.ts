@@ -324,6 +324,28 @@ export const sameStation = (a: Station, b: Station) => a.id === b.id || stationU
 /** At least two letters or digits: what a search by song needs. */
 export const songQueryOk = (q: string) => q.replace(/[\s!-/:-@[-`{-~]/g, "").length >= 2;
 
+/** What splits a credit into artists (the plugin's rule, the desktop's
+ *  `splitArtistCredit`): never "and" or "+", which sit inside band names. */
+const CREDIT_SEPARATORS = /\s*(?:,|;|\/|&|\s(?:feat\.?|ft\.?|featuring|with|vs\.?|x)\s)\s*/i;
+
+/** The artist "Radios playing this artist" searches for a song's credit: the
+ *  first one long enough to search ("X, Clean Bandit" is "Clean Bandit"), or
+ *  the whole credit when only that is ("X & Y"). null: nothing is, so the
+ *  entry is left out. */
+export function creditedArtist(credit: string | null | undefined): string | null {
+  const whole = (credit ?? "").trim();
+  return whole.split(CREDIT_SEPARATORS).find(songQueryOk) ?? wholeArtist(whole);
+}
+
+/** The same for an artist's own sheet: the name whole ("AC/DC" is one artist). */
+export function wholeArtist(name: string): string | null {
+  return songQueryOk(name) ? name.trim() : null;
+}
+
+/** The sheets' entry for `artist`, and the page it opens (`airPage`). */
+export const airMenuItems = (artist: string | null) => (artist ? [{ id: "on-air", label: "Radios playing this artist" }] : []);
+export const airPage = (artist: string) => ({ kind: "radio", tab: "onair", query: artist }) as const;
+
 /** A station the queue plays, known only by what the queue holds. */
 export function stationOfEntry(e: { title: string; imageUrl: string | null; stationUrl?: string }): Station | null {
   if (!e.stationUrl) return null;

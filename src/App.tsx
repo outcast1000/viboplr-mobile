@@ -170,7 +170,7 @@ function PageView({ page }: { page: Page }) {
     case "account":
       return <AccountPage pluginId={page.pluginId} />;
     case "radio":
-      return <RadioPage tab={page.tab} genre={page.genre} similarTo={page.similarTo} />;
+      return <RadioPage tab={page.tab} query={page.query} genre={page.genre} similarTo={page.similarTo} />;
     case "station":
       return <StationPage station={page.station} played={page.played} />;
     case "nowPlaying":

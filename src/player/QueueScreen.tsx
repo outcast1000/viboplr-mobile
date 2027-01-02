@@ -2,14 +2,29 @@ import { useRef, useState } from "react";
 import { formatDuration } from "../library/api";
 import type { QueueEntry } from "../queue/types";
 import { EntryArt } from "./StationArt";
+import { useMenus } from "../library/menus";
+import { useSongMenu } from "../liveRadio/RadioPage";
+import { longPress } from "../ui/menu";
 import { usePlayback } from "./PlayerContext";
 import { DragHandle, useRowDrag, type RowDrag } from "../ui/rowDrag";
 
-/** The queue: tap plays an entry, the handle drags it, a swipe sideways removes it. */
+/** The queue: tap plays an entry, the handle drags it, a swipe sideways removes it, a long press opens
+ *  the song's sheet (a station's: the song it is playing, when it names one). */
 export function QueueScreen() {
   const p = usePlayback();
+  const menus = useMenus();
+  const songMenu = useSongMenu();
   const entries = p.queue.entries;
   const drag = useRowDrag(entries.length, (from, to) => void p.move(from, to), { dropOnCancel: true });
+
+  const menuOf = (e: QueueEntry, current: boolean): ((el: Element) => void) | undefined => {
+    if (!e.live) {
+      const { trackId, title, artist, album, durationSecs } = e;
+      return (el) => void menus.track({ trackId, title, artist, album, durationSecs }, el, { locate: true });
+    }
+    const song = current ? p.onAir?.song : null;
+    return song ? () => void songMenu({ title: song.title, artist: song.artist ?? "" }) : undefined;
+  };
 
   if (entries.length === 0) {
     return (
@@ -36,6 +51,7 @@ export function QueueScreen() {
             drag={drag}
             onPlay={() => void p.playAt(e.key)}
             onRemove={() => void p.remove([e.key])}
+            onMenu={menuOf(e, i === p.currentIndex)}
           />
         ))}
       </ul>
@@ -50,6 +66,8 @@ function QueueRow(props: {
   drag: RowDrag;
   onPlay: () => void;
   onRemove: () => void;
+  /** Opens the row's sheet; absent when it has none. */
+  onMenu?: (pressed: Element) => void;
 }) {
   const { entry, index, current, drag } = props;
   const offset = drag.offsetOf(index);
@@ -101,6 +119,12 @@ function QueueRow(props: {
           if (swiped.current) swiped.current = false;
           else props.onPlay();
         }}
+        {...longPress((el) => {
+          if (swipe.current?.horizontal) return;
+          // The finger is still down under the sheet: moving it now is no swipe.
+          swipe.current = null;
+          props.onMenu?.(el);
+        })}
       >
         <EntryArt entry={entry} px={128} className="row-art" />
         <span className="queue-text">
