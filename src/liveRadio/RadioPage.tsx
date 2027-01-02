@@ -391,8 +391,9 @@ function MostListened({
         onAir={noOnAir}
         playing={playing}
         says={(s) => {
-          const l = rows.find((r) => r.station.id === s.id);
-          return `${l ? `${listenedText(l, monthOnly)} \u00b7 ` : ""}${describe(s, now)}`;
+          const about = describe(s, now);
+          const time = listenedText(rows.find((r) => r.station.id === s.id)!, monthOnly);
+          return about === "Your station" ? time : `${time} \u00b7 ${about}`;
         }}
       />
     </>
