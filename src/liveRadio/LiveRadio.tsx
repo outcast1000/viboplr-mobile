@@ -41,7 +41,8 @@ export function preloadLiveRadioShelves(): Promise<void> {
 
 /** Home's live radio shelves (`shelves.ts` has the rules): settled each time
  *  Home opens, is returned to or comes back from the background, then asked
- *  for afresh. Each shelf is asked for, and fails, on its own. */
+ *  for afresh (the core asks the directory at most every 10 minutes). Each
+ *  shelf is asked for, and fails, on its own. */
 function useShelves() {
   const active = usePageActive();
   const [view, setView] = useState<ShelvesView>(() => (kept ? opened(UNREAD, kept) : UNREAD));
@@ -101,13 +102,24 @@ function useShelves() {
       if (onScreen()) setView(changed);
       void read(onScreen() ? edited : opened);
     });
-    const onVisibility = () => active && void read(opened);
+    const onVisibility = () => {
+      if (!active) return;
+      const settled = read(opened);
+      if (document.visibilityState !== "visible") return;
+      // The one shelf without favorites isn't asked for here: a failure adds
+      // a line to it, which would push down what the user came back to.
+      void settled.then((s) => {
+        if (!(s ?? kept)?.favorites.length) return;
+        askFavorites();
+        askSuggested();
+      });
+    };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       offChanges();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, read]);
+  }, [active, read, askFavorites, askSuggested]);
 
   return { view, askFavorites, askSuggested };
 }
