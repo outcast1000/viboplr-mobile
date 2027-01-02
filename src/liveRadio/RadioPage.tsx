@@ -730,7 +730,7 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
 
   function pickCountry(v: string) {
     if (v === country) return;
-    setKept({ country: v, language });
+    setKept((k) => ({ language: k?.language ?? "", country: v }));
     setRegion(""); // one of the other country's
     radio
       .setCountry(v)
@@ -739,10 +739,11 @@ function DiscoverTab({ genre: startGenre, similarTo, onSongs }: { genre?: string
   }
   function pickLanguage(v: string) {
     if (v === language) return;
-    setKept({ country, language: v });
+    setKept((k) => ({ country: k?.country ?? "", language: v }));
     radio.setLanguage(v).catch((e) => fail("Keeping the language", e));
   }
   function clearFilters() {
+    tap.current++; // a sheet still waiting on its list doesn't open over this
     setGenre("");
     setRegion("");
     setMinBitrate(0);
