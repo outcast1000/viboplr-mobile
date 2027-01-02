@@ -220,15 +220,17 @@ export function onHeard(fn: () => void): () => void {
 
 /** A station's long-press sheet: play, star or unstar, a favorite's name and
  *  note, what it played, more like this, its website and its details. Whether
- *  it is a favorite is read from the core first; `anchor` (the pressed element) shows a spinner if that is slow. */
+ *  it is a favorite is read from the core first; `anchor` (the pressed element) shows a spinner if that is slow.
+ *  `sayStar`: a star or unstar is confirmed in a notice, where the screen doesn't show it at once (Home). */
 export function useStationMenu() {
   const nav = useNav();
   const play = usePlayStation();
   const setFavorite = useSetFavorite();
   const visit = useVisitWebsite();
   const fail = useFail();
+  const { showNotice } = usePlayback();
   return useCallback(
-    async (s: Station, opts: { playing?: boolean } = {}, anchor?: Element | null) => {
+    async (s: Station, opts: { playing?: boolean; sayStar?: boolean } = {}, anchor?: Element | null) => {
       const { favorite, station } = await waitOn(anchor, async () => {
         try {
           const known = await radio.stationAt(s);
@@ -261,14 +263,18 @@ export function useStationMenu() {
         return;
       }
       if (choice === "play") await play(station);
-      else if (choice === "favorite") await setFavorite(station, !favorite);
+      else if (choice === "favorite") {
+        if ((await setFavorite(station, !favorite)) && opts.sayStar) {
+          showNotice({ kind: "info", text: favorite ? `${station.name} is no longer in your favorites.` : `${station.name} is in your favorites.` });
+        }
+      }
       else if (choice === "edit") editFavorite(station);
       else if (choice === "website") await visit(station);
       else if (choice === "similar") nav.push({ kind: "radio", tab: "discover", similarTo: station });
       else if (choice === "played") nav.push({ kind: "station", station, played: true });
       else if (choice === "info") nav.push({ kind: "station", station });
     },
-    [nav, play, setFavorite, visit, fail],
+    [nav, play, setFavorite, visit, fail, showNotice],
   );
 }
 
