@@ -189,9 +189,25 @@ class PlaybackService : MediaSessionService() {
         checkCount()
     }
 
+    private val listeningTick = Runnable { countListening() }
+
+    /** A station's listening time (#29): it runs only while the station
+     *  really sounds, and is saved every minute meanwhile. */
+    private fun countListening() {
+        main.removeCallbacks(listeningTick)
+        val player = session?.player ?: return
+        val station = player.currentMediaItem?.takeIf { player.isPlaying && LiveStations.isLive(it) }
+        // The address the player plays: a queue about to be replaced is no
+        // longer among `LiveStations`.
+        val url = station?.let { it.localConfiguration?.uri?.toString() ?: LiveStations.urlOf(it.mediaId) }
+        StationListening.update(url, station?.let(::stationName).orEmpty())
+        if (url != null) main.postDelayed(listeningTick, StationListening.SAVE_EVERY_MS)
+    }
+
     override fun onCreate() {
         super.onCreate()
         PlayJournal.init(this)
+        StationListening.init(this)
         PlayReporter.init(this)
         PlayReporter.start()
         Narration.init(this)
@@ -229,6 +245,7 @@ class PlaybackService : MediaSessionService() {
                 player.currentMediaItem?.let { LiveStations.retriesOf(it.mediaId)?.playing(isPlaying, SystemClock.elapsedRealtime()) }
                 counter.playing(isPlaying, SystemClock.elapsedRealtime(), System.currentTimeMillis())
                 checkCount()
+                countListening()
             }
 
             /** Each new item, and each repeat of one, is a new play. A queue
@@ -256,6 +273,7 @@ class PlaybackService : MediaSessionService() {
                     countedId = id
                     beginCount(mediaItem)
                 }
+                countListening()
                 host.check()
             }
 
@@ -373,6 +391,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         main.removeCallbacks(countCheck)
+        main.removeCallbacks(listeningTick)
+        // Released, the player doesn't say that it stopped.
+        StationListening.update(null)
         PlayReporter.stop()
         Narration.removeListener(narrationListener)
         host.release()

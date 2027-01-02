@@ -60,6 +60,23 @@ export interface Mine {
   recents: Station[];
 }
 
+/** A station listened to for a minute or more (`live_radio::listening`). */
+export interface ListenedStation {
+  /** The user's own copy when there is one. */
+  station: Station;
+  secs: number;
+  /** In the month asked for. */
+  monthSecs: number;
+  /** Listens of two minutes or more. */
+  listens: number;
+}
+
+export interface Listening {
+  stations: ListenedStation[];
+  /** The Radio page lists the favorites most listened first. */
+  favoritesByListening: boolean;
+}
+
 export interface SearchPage {
   stations: Station[];
   more: boolean;
@@ -177,6 +194,10 @@ export const radio = {
   stationAt: (s: Station) =>
     invoke<{ station: Station; favorite: boolean }>("live_radio_station_at", { id: s.id, url: s.url, name: s.name, image: s.image }),
   played: (station: Station) => invoke<void>("live_radio_played", { station }),
+  /** How long each station was listened to, in all and in `month` ("2027-01"). */
+  listening: (month: string) => invoke<Listening>("live_radio_listening", { month }),
+  clearListening: () => invoke<void>("live_radio_listening_clear"),
+  setFavoritesOrder: (byListening: boolean) => invoke<void>("live_radio_set_favorites_order", { byListening }),
   add: (url: string, name: string | null) => invoke<Station>("live_radio_add", { url, name }),
   search: (filters: Filters, offset: number, similarId: string | null) =>
     invoke<SearchPage>("live_radio_search", { filters, offset, similarId }),
@@ -322,12 +343,13 @@ export function describeMatch(m: SongMatch, now: number): string {
 export const noteLine = (note: string | null | undefined) => (note ?? "").replace(/\s*\n+\s*/g, " \u2014 ");
 
 /** A row's subtitle: what it plays first (the song a search found, else
- *  what is on air), then the user's note on it, then what `describe` says. */
-export function subtitle(s: Station, onAir: OnAirSong | null, now: number, note?: string | null): string {
+ *  what is on air), then the user's note on it, then what `describe` says,
+ *  then how long it was listened to ("12 h listened"). */
+export function subtitle(s: Station, onAir: OnAirSong | null, now: number, note?: string | null, listened?: string | null): string {
   const lead = s.match ? describeMatch(s.match, now) : onAir ? `On air: ${formatSong(onAir)}` : null;
   const own = [lead, noteLine(note)].filter(Boolean);
   const rest = describe(s, now);
-  return (own.length && rest === "Your station" ? own : [...own, rest]).join(" \u00b7 ");
+  return [...own, (own.length || listened) && rest === "Your station" ? null : rest, listened].filter(Boolean).join(" \u00b7 ");
 }
 
 /** Whether any of Discover's filters is set (the name and the order aren't filters). */

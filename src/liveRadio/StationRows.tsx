@@ -5,10 +5,12 @@ import { StarIcon } from "../ui/icons";
 import { longPress } from "../ui/menu";
 import { DragHandle, type RowDrag } from "../ui/rowDrag";
 import { sameStation, subtitle, type OnAirSong, type Station } from "./api";
+import { listenedText, listenedTo, useListening } from "./listening";
 import { usePlayStation, useSetFavorite, useStationMenu } from "./hooks";
 
 /** Stations as rows: tap plays, the star adds or removes a favorite, a long
- *  press opens the station's sheet. A favorite's note shows under it. With
+ *  press opens the station's sheet. A favorite's note shows under it, and how
+ *  long the station was listened to; `says` is another line in their place. With
  *  `drag` (arranging the favorites) each star is a handle that moves the row. */
 export function StationRows({
   stations,
@@ -16,6 +18,7 @@ export function StationRows({
   onAir,
   playing,
   drag,
+  says,
 }: {
   stations: Station[];
   /** The user's favorites, for each row's star; null while unknown (stars disabled). */
@@ -24,11 +27,13 @@ export function StationRows({
   /** The station playing now, marked. */
   playing?: Station | null;
   drag?: RowDrag;
+  says?: (s: Station) => string;
 }) {
   const play = usePlayStation();
   const { playingIntent } = usePlayback();
   const setFavorite = useSetFavorite();
   const menu = useStationMenu();
+  const listening = useListening().latest;
   const rows = useRef<HTMLUListElement>(null);
   const now = Date.now();
   return (
@@ -36,6 +41,7 @@ export function StationRows({
       {stations.map((s, i) => {
         const mine = favorites?.find((f) => sameStation(f, s));
         const starred = mine != null;
+        const time = listening && listenedTo(listening.stations, s);
         const isPlaying = !!playing && sameStation(playing, s);
         return (
           <li
@@ -51,7 +57,7 @@ export function StationRows({
               <StationArt src={s.image} className="item-art" />
               <span className="item-text">
                 <span className="item-title">{s.name}</span>
-                <span className="hint">{subtitle(s, onAir(s), now, mine?.note)}</span>
+                <span className="hint">{says ? says(s) : subtitle(s, onAir(s), now, mine?.note, time && listenedText(time, false))}</span>
               </span>
             </button>
             {drag ? (

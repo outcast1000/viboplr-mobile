@@ -8,6 +8,7 @@ import { SkeletonRows } from "../ui/Skeleton";
 import { capitalized, describe, formatSong, formatWhen, radio, sameStation, websiteOf, type History, type OnAirSong, type Station } from "./api";
 import { editFavorite } from "./EditFavorite";
 import { onRadioChanges, useOnAir, usePlayingStation, usePlayStation, useSetFavorite, useVisitWebsite } from "./hooks";
+import { listenedText, listenedTo, useListening } from "./listening";
 import { HeardTab, usePlaySong, useSongMenu } from "./RadioPage";
 
 /** One station: what it is, what it plays now, what it played this week,
@@ -50,6 +51,8 @@ export function StationPage({ station: given, played }: { station: Station; play
   }, [given]);
 
   const onAir = useOnAir([station])(station);
+  const listening = useListening().latest;
+  const listened = listening && listenedTo(listening.stations, station);
   // Paused, or not started yet: Play is there to start it.
   const isPlaying = !!playing && sameStation(playing, station) && playback.playingIntent;
   const now = Date.now();
@@ -65,6 +68,10 @@ export function StationPage({ station: given, played }: { station: Station; play
         <p className="hint">{describe(station, now)}</p>
         {favorite !== false && station.note && <p className="station-note">{station.note}</p>}
         <p className="hint on-air-line">{onAir ? `On air: ${formatSong(onAir)}` : "\u00a0"}</p>
+        {/* As the line above: its place is kept until there is something to say. */}
+        <p className="hint on-air-line">
+          {listened ? `${listenedText(listened, false)}${listened.listens > 1 ? `, ${listened.listens} times` : ""}` : "\u00a0"}
+        </p>
         <div className="actions start">
           <button onClick={() => void play(station)} disabled={isPlaying}>
             {isPlaying ? "Playing" : "Play"}

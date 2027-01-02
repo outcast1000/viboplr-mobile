@@ -1,5 +1,5 @@
 // Live radio's own page: Home (the station playing, favorites, recently
-// played, stations for you, popular ones), On air (what the stations the
+// played, most listened, stations for you, popular ones), On air (what the stations the
 // radio service watches play now; for a song, one list with the ones that
 // played it this week),
 // Discover (the directory by name, genre, language, country, region and
@@ -24,6 +24,7 @@ import {
   airStation,
   capitalized,
   creditedArtist,
+  describe,
   filterAir,
   filterWords,
   formatWhen,
@@ -42,12 +43,14 @@ import {
   type Choice,
   type Filters,
   type HeardSong,
+  type Listening,
   type OnAirSong,
   type RadioTab,
   type Station,
   type Suggestions,
 } from "./api";
 import { countryChanged, onCountryChange, onHeard, radioChanged, TabVisible, useFail, useMine, useOnAir, usePlayingStation } from "./hooks";
+import { byListening, clearListening, listenedText, listenedTotal, mostListened, setFavoritesByListening, useSettledListening } from "./listening";
 import { StationRows } from "./StationRows";
 
 const TABS: { id: RadioTab; label: string }[] = [
@@ -142,8 +145,18 @@ export function RadioPage({
 
 // ---- Home -------------------------------------------------------------------
 
+const FAVORITES_ORDERS: Choice[] = [
+  { value: "yours", label: "Your order" },
+  { value: "listened", label: "Most listened" },
+];
+
 function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDiscover: () => void }) {
-  const { mine, error } = useMine();
+  const fail = useFail();
+  const { mine: stations, error } = useMine();
+  const { latest, settled, settle, error: listeningError } = useSettledListening();
+  // Drawn together: the favorites come in their order, and Most listened
+  // doesn't land above what is already shown.
+  const mine = latest || listeningError ? stations : null;
   const queued = usePlayingStation();
   // The queue knows only its name, address and logo: the user's copy has
   // its directory id and tags, which starring and playing it keep.
@@ -153,7 +166,9 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
   );
   const [adding, setAdding] = useState(false);
   const [arranging, setArranging] = useState(false);
-  const canArrange = (mine?.favorites.length ?? 0) > 1;
+  const many = (mine?.favorites.length ?? 0) > 1;
+  const mostFirst = many && !!latest?.favoritesByListening;
+  const canArrange = many && !mostFirst;
   useEffect(() => {
     if (mine && !canArrange) setArranging(false);
   }, [mine, canArrange]);
@@ -198,6 +213,22 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
   );
   const onAir = useOnAir(all);
   const favorites = mine?.favorites ?? null;
+  const favoriteRows = useMemo(
+    () => (mostFirst ? byListening(mine?.favorites ?? [], settled?.stations ?? []) : (mine?.favorites ?? [])),
+    [mostFirst, mine, settled],
+  );
+
+  async function pickOrder() {
+    const current = mostFirst ? "listened" : "yours";
+    try {
+      const choice = await showMenu("Order of your favorites", null, FAVORITES_ORDERS.map((o) => ({ id: o.value, label: o.value === current ? `✓ ${o.label}` : o.label })));
+      if (!choice || choice === current) return;
+      if (latest) settle(latest);
+      await setFavoritesByListening(choice === "listened");
+    } catch (e) {
+      fail("Changing the order of your favorites", e);
+    }
+  }
 
   return (
     <>
@@ -230,12 +261,19 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
           <button onClick={onDiscover}>Discover stations</button>
         </div>
       )}
+      {many && (
+        <div className="chips">
+          <button className="chip" disabled={arranging || !latest} onClick={() => void pickOrder()}>
+            {FAVORITES_ORDERS[mostFirst ? 1 : 0].label}
+          </button>
+        </div>
+      )}
       {mine &&
         mine.favorites.length > 0 &&
         (arranging && canArrange ? (
           <ArrangeFavorites favorites={mine.favorites} onAir={onAir} playing={playing} />
         ) : (
-          <StationRows stations={mine.favorites} favorites={favorites} onAir={onAir} playing={playing} />
+          <StationRows stations={favoriteRows} favorites={favorites} onAir={onAir} playing={playing} />
         ))}
       {mine && mine.recents.length > 0 && (
         <>
@@ -245,6 +283,10 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
           <StationRows stations={mine.recents} favorites={favorites} onAir={onAir} playing={playing} />
         </>
       )}
+      {mine && latest && settled && settled.stations.length > 0 && (
+        <MostListened settled={settled} latest={latest} settle={settle} favorites={favorites} playing={playing} />
+      )}
+      {mine && !latest && <p className="error pad">How long you listened couldn't be read: {listeningError}</p>}
       {forYou.length > 0 && (
         <div className="section-head">
           <h2 className="section-title">For you</h2>
@@ -289,6 +331,71 @@ function HomeTab({ onGenre, onDiscover }: { onGenre: (tag: string) => void; onDi
         </p>
       )}
       {adding && <AddStation onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+/** The stations listened to longest, this month or ever (#29). On screen the
+ *  rows stay where they are (`settled`); only their times grow. */
+function MostListened({
+  settled,
+  latest,
+  settle,
+  favorites,
+  playing,
+}: {
+  settled: Listening;
+  latest: Listening;
+  settle: (l: Listening) => void;
+  favorites: Station[] | null;
+  playing?: Station | null;
+}) {
+  const fail = useFail();
+  const [monthOnly, setMonthOnly] = useState(true);
+  const rows = mostListened(settled.stations, latest.stations, monthOnly);
+  const now = Date.now();
+  const show = (month: boolean) => {
+    settle(latest);
+    setMonthOnly(month);
+  };
+
+  async function clear() {
+    try {
+      const choice = await showMenu("Clear how long you listened to each station?", "This can't be undone.", [{ id: "clear", label: "Clear listening time" }]);
+      if (choice === "clear") settle(await clearListening());
+    } catch (e) {
+      fail("Clearing how long you listened", e);
+    }
+  }
+
+  return (
+    <>
+      <div className="section-head">
+        <h2 className="section-title">Most listened</h2>
+        <button className="link" onClick={() => void clear()}>
+          Clear
+        </button>
+      </div>
+      <div className="chips">
+        <button className={monthOnly ? "chip on" : "chip"} aria-pressed={monthOnly} onClick={() => show(true)}>
+          This month
+        </button>
+        <button className={monthOnly ? "chip" : "chip on"} aria-pressed={!monthOnly} onClick={() => show(false)}>
+          All time
+        </button>
+      </div>
+      <p className="hint pad">{listenedTotal(latest.stations, monthOnly)}</p>
+      <StationRows
+        stations={rows.map((l) => l.station)}
+        favorites={favorites}
+        onAir={noOnAir}
+        playing={playing}
+        says={(s) => {
+          const about = describe(s, now);
+          const time = listenedText(rows.find((r) => r.station.id === s.id)!, monthOnly);
+          return about === "Your station" ? time : `${time} \u00b7 ${about}`;
+        }}
+      />
     </>
   );
 }

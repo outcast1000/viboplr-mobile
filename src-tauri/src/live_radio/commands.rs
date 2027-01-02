@@ -15,6 +15,7 @@ use crate::AppState;
 
 use super::directory::{self, Choice, Filters, SearchPage};
 use super::earlier::{self, Earlier, Player};
+use super::listening::{self, ListenedStation};
 use super::on_air::{self, AirList, History, OnAirSong};
 use super::suggest::{self, Suggestions};
 use super::{favorites, migrate, playlist, store, trim, Station};
@@ -243,7 +244,7 @@ pub async fn live_radio_station_at(state: State<'_, AppState>, id: Option<String
 /// goes first among the recent ones, and the play is counted at the
 /// directory, which ranks stations by it.
 #[tauri::command]
-pub async fn live_radio_played(state: State<'_, AppState>, station: Station) -> Result<(), String> {
+pub async fn live_radio_played<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, station: Station) -> Result<(), String> {
     let db = state.db.clone();
     if let Some(uuid) = station.uuid.clone() {
         std::thread::spawn(move || {
@@ -252,7 +253,56 @@ pub async fn live_radio_played(state: State<'_, AppState>, station: Station) -> 
             }
         });
     }
-    blocking("live_radio_played", move || store::played(&db, &station)).await
+    blocking("live_radio_played", move || {
+        // First: the recent station that goes may be one just listened to.
+        listening::catch_up(&app, &db);
+        store::played(&db, &station)
+    })
+    .await
+}
+
+// ---- Listening time --------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listening {
+    pub stations: Vec<ListenedStation>,
+    /// The Radio page lists the favorites most listened first.
+    pub favorites_by_listening: bool,
+}
+
+/// How long each station was listened to, until now: in all, and in `month`
+/// ("2027-01", the webview's: it knows the phone's clock).
+#[tauri::command]
+pub async fn live_radio_listening<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, month: String) -> Result<Listening, String> {
+    let db = state.db.clone();
+    blocking("live_radio_listening", move || {
+        let all = listening::take(&app, &db)?;
+        let m = mine(&db)?;
+        let stations: Vec<Station> = m.favorites.into_iter().chain(m.recents).collect();
+        Ok(Listening {
+            stations: listening::listed(all, &stations, &month),
+            favorites_by_listening: store::setting(&db, store::FAVORITES_ORDER)?.as_deref() == Some(store::BY_LISTENING),
+        })
+    })
+    .await
+}
+
+/// Forget how long each station was listened to. What plays on counts from here.
+#[tauri::command]
+pub async fn live_radio_listening_clear<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_listening_clear", move || listening::clear(&app, &db)).await
+}
+
+/// How the Radio page lists the favorites; Home keeps the user's order.
+#[tauri::command]
+pub async fn live_radio_set_favorites_order(state: State<'_, AppState>, by_listening: bool) -> Result<(), String> {
+    let db = state.db.clone();
+    blocking("live_radio_set_favorites_order", move || {
+        store::set_setting(&db, store::FAVORITES_ORDER, if by_listening { store::BY_LISTENING } else { "yours" })
+    })
+    .await
 }
 
 /// A station of the user's own, by its stream address or a .pls / .m3u

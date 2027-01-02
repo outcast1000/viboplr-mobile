@@ -8,7 +8,7 @@
 //! from the library's genres (`suggest`), the user's favorites, recent
 //! stations and songs heard (`store`), the favorites' order, names and notes
 //! (`favorites`), the last songs before the one on the air, for Now Playing
-//! (`earlier`), the one-time move
+//! (`earlier`), how long each station was listened to (`listening`), the one-time move
 //! from the plugin's storage (`migrate`), and the songs heard recorded from
 //! the player's own events (`heard`), so they are kept with the screen off.
 //!
@@ -24,6 +24,7 @@ pub mod directory;
 pub mod earlier;
 pub mod heard;
 pub mod favorites;
+pub mod listening;
 pub mod migrate;
 pub mod on_air;
 pub mod playlist;
