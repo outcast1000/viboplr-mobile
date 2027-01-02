@@ -52,11 +52,12 @@ export function useMenus() {
   };
 
   /** `anchor`: the pressed element, which shows a spinner if the reads
-   *  before the sheet take a while (`waitOn`). `locate`: the caller doesn't
-   *  know the track's album and artist (the queue), so they are looked up. */
+   *  before the sheet take a while (`waitOn`). `locate`: the caller has
+   *  only an id it kept and the names (the queue), so the library's row is
+   *  looked up; without one the sheet is that of a song not in the library. */
   async function track(given: MenuTrack, anchor?: Element | null, { locate = false } = {}) {
     let t = given;
-    const [liked, download, row] = await waitOn(anchor, () =>
+    const [liked, kept, row] = await waitOn(anchor, () =>
       Promise.all([
         trackLikeState(t).catch((e): LikeState => {
           console.error(`reading the like of "${t.title}" for its menu failed`, e);
@@ -73,7 +74,8 @@ export function useMenus() {
         locate ? trackRow(t) : undefined,
       ]),
     );
-    if (row) t = { ...t, albumId: row.album_id, artistId: row.artist_id };
+    if (locate) t = { ...t, trackId: row?.id ?? null, albumId: row?.album_id, artistId: row?.artist_id };
+    const download = t.trackId == null ? undefined : kept;
     const plugins = pluginMenuItems("track");
     const onAir = creditedArtist(t.artist);
     let choice: string | null;
@@ -141,8 +143,7 @@ export function useMenus() {
   }
 
   /** The library's row of a track known by its id and names. By both: an id
-   *  the queue kept may be gone, or another song's since. Without a row
-   *  "Go to album" and "Go to artist" are disabled. */
+   *  the queue kept may be gone, or another song's since. */
   async function trackRow(t: MenuTrack): Promise<Track | undefined> {
     try {
       return (await findTracks(t.title, t.artist, t.album)).find((r) => r.id === t.trackId);
