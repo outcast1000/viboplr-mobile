@@ -17,9 +17,20 @@ data class Playing(
     /** Really sounding: not paused, not loading. */
     val sounding: Boolean,
     val durationMs: Long?,
+    /** What a station's [title] is. */
+    val verdict: TitleVerdict = TitleVerdict.Local,
 ) {
-    /** The song, for "was it introduced lately". */
+    /** The song, for "was it introduced lately". The title as the station
+     *  sent it: its verdict coming in makes no other song of it. */
     val key: String get() = "${artist.trim()}\n${title.trim()}".lowercase()
+
+    /** As the story is looked up: the song the radio service named, or a
+     *  station that names none; else the title goes by its looks. */
+    fun known(): Playing = when (verdict) {
+        is TitleVerdict.Song -> copy(title = verdict.title, artist = verdict.artist, station = "")
+        TitleVerdict.NotSong -> copy(title = "")
+        else -> this
+    }
 }
 
 /** Which songs were introduced lately: song key to wall-clock ms. */
@@ -97,11 +108,13 @@ class RadioHost(private val context: Context, private val narrator: Narrator, pr
         val song = playing() ?: return
         // Paused or loading: check() runs again when it sounds.
         if (!song.sounding || song.title.isBlank() || song.key == handled) return
-        if (narrator.active) {
+        // Not known yet whether it is a song at all: it may be an ad.
+        if (narrator.active || song.verdict == TitleVerdict.Waiting) {
             main.postDelayed(due, BUSY_MS)
             return
         }
         handled = song.key
+        if (song.verdict == TitleVerdict.NotSong) return
         val duration = song.durationMs
         if (duration != null && duration < MIN_DURATION_MS) return
         if (told.recently(song.key, System.currentTimeMillis())) return

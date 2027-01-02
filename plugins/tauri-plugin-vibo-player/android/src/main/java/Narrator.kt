@@ -145,9 +145,10 @@ class Narrator(private val context: Context) {
         Narration.set(Narration.State.LOOKING_UP)
         // The engine takes a moment to start: meanwhile the song is looked up.
         if (tts == null) startEngine()
+        val known = song.known()
         Thread {
             val told = try {
-                JSONObject(StoryCore.story(context, context.dataDirPath(), song.title, song.artist, song.album, song.station))
+                JSONObject(StoryCore.story(context, context.dataDirPath(), known.title, known.artist, known.album, known.station))
             } catch (ex: Throwable) {
                 Log.e(TAG, "looking the song up failed", ex)
                 null

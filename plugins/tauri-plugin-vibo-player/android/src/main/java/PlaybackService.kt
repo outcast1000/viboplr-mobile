@@ -93,7 +93,16 @@ class PlaybackService : MediaSessionService() {
         if (VideoActivity.isVideo(item)) return null
         val meta = item.mediaMetadata
         if (LiveStations.isLive(item)) {
-            return Playing(LiveNow.title.orEmpty(), "", "", stationName(item).ifEmpty { "Live radio" }, player.isPlaying, null)
+            val air = LiveNow.now
+            return Playing(
+                air?.title.orEmpty(),
+                "",
+                "",
+                stationName(item).ifEmpty { "Live radio" },
+                player.isPlaying,
+                null,
+                air?.verdict ?: TitleVerdict.Local,
+            )
         }
         return Playing(
             meta.title?.toString().orEmpty(),
@@ -334,7 +343,8 @@ class PlaybackService : MediaSessionService() {
     /** Put what is on the air on the notification and lock screen, the station
      *  under it. Same address, so the stream plays on. */
     private fun onStationTitle(player: Player, item: MediaItem, raw: String) {
-        if (!LiveNow.setTitle(stationName(item), LiveNow.repaired(raw), System.currentTimeMillis())) return
+        if (!LiveNow.setTitle(stationName(item), LiveStations.urlOf(item.mediaId), LiveNow.repaired(raw), System.currentTimeMillis())) return
+        LiveNow.now?.let { TitleVerdicts.ask(this, it) }
         showStation(player, item, LiveNow.title)
         host.check()
     }

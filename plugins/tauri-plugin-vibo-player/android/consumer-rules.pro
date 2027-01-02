@@ -4,6 +4,7 @@
 # The Rust core exports its functions under these names.
 -keep class com.alex.viboplr.player.StoryCore { *; }
 -keep class com.alex.viboplr.player.StreamTitleCore { *; }
+-keep class com.alex.viboplr.player.TitleVerdictCore { *; }
 # Argument classes are filled in by Jackson through reflection.
 -keep class com.alex.viboplr.player.QueueItem { *; }
 -keep class com.alex.viboplr.player.SetQueueArgs { *; }

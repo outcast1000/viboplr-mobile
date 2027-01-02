@@ -17,8 +17,12 @@ use tauri::{plugin::TauriPlugin, Manager, Runtime};
 /// video, shown full screen by the service's `VideoActivity`; `narration`: "Tell
 /// me about this song" is `off`, `looking-up` or `speaking`; `radioHost`: it
 /// does so by itself for each song; a station adds
-/// `live: true` and `streamTitle`, and [`Player::state`] adds `heard`, the
-/// latest stream titles as `{at, station, title}`),
+/// `live: true`, `streamTitle` and `streamVerdict`, what that title is:
+/// `{kind: "waiting" | "local" | "song" | "not-song", artist, title}`, the last
+/// two for a song; and [`Player::state`] adds `heard`, the latest stream titles
+/// as `{at, station, url, title, verdict}`),
+/// `{"type":"heard", at, station, url, title, verdict}` once a stream title's
+/// verdict is in (never `waiting`; it may be off the air by then),
 /// `{"type":"error", code, message, index, mediaId}`,
 /// `{"type":"error", live: true, code, message, mediaId}` when a station was
 /// given up on (`message` is its name),

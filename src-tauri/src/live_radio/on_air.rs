@@ -41,6 +41,8 @@ pub struct OnAirSong {
 pub struct Failure {
     /// It said it is busy (429).
     pub busy: bool,
+    /// It doesn't know the question (404).
+    pub missing: bool,
     pub message: String,
 }
 
@@ -55,8 +57,8 @@ impl Failure {
     }
 }
 
-fn get(path: &str) -> Result<Value, Failure> {
-    let failed = |message: String| Failure { busy: false, message };
+pub(super) fn get(path: &str) -> Result<Value, Failure> {
+    let failed = |message: String| Failure { busy: false, missing: false, message };
     let res = directory::client()
         .map_err(failed)?
         .get(format!("{RADIO_API}{path}"))
@@ -65,7 +67,11 @@ fn get(path: &str) -> Result<Value, Failure> {
         .map_err(|e| failed(format!("couldn't reach the radio service: {e}")))?;
     let status = res.status();
     if !status.is_success() {
-        return Err(Failure { busy: status.as_u16() == 429, message: format!("the radio service answered {}", status.as_u16()) });
+        return Err(Failure {
+            busy: status.as_u16() == 429,
+            missing: status.as_u16() == 404,
+            message: format!("the radio service answered {}", status.as_u16()),
+        });
     }
     res.json().map_err(|e| failed(format!("the radio service's answer was unreadable: {e}")))
 }
@@ -217,7 +223,7 @@ pub fn stations_playing(kind: &str, query: &str) -> Result<Vec<Station>, Failure
         let now = (kind != "plays").then(|| s.spawn(|| ask("now")));
         let plays = (kind != "now").then(|| s.spawn(|| ask("plays")));
         let join = |h: Option<std::thread::ScopedJoinHandle<'_, Result<Value, Failure>>>| {
-            h.map(|h| h.join().unwrap_or_else(|_| Err(Failure { busy: false, message: "the song search stopped".into() })))
+            h.map(|h| h.join().unwrap_or_else(|_| Err(Failure { busy: false, missing: false, message: "the song search stopped".into() })))
         };
         (join(now), join(plays))
     });
@@ -241,7 +247,7 @@ pub fn stations_playing(kind: &str, query: &str) -> Result<Vec<Station>, Failure
     let uuids: Vec<String> = found.iter().map(|f| f.uuid.clone()).collect();
     let listed: HashMap<String, Station> = directory::by_uuids(&uuids)
         .map(super::dedupe)
-        .map_err(|message| Failure { busy: false, message })?
+        .map_err(|message| Failure { busy: false, missing: false, message })?
         .into_iter()
         .filter_map(|s| Some((s.uuid.clone()?, s)))
         .collect();

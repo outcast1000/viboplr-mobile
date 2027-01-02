@@ -63,6 +63,14 @@ pub fn known(db: &Database, station: &Station) -> Result<Station, String> {
     })
 }
 
+/// The user's own copy of a station, a favorite before a recent one.
+pub fn mine_at(db: &Database, station: &Station) -> Result<Option<Station>, String> {
+    if let Some(mine) = find(&favorites(db)?, station) {
+        return Ok(Some(mine.clone()));
+    }
+    Ok(find(&recents(db)?, station).cloned())
+}
+
 /// Star or unstar a station. Starring one that is a favorite already (found
 /// in Discover, added by its address) keeps what the user's copy has: its
 /// place, name, note and any field a newer plugin wrote. A new one goes last,

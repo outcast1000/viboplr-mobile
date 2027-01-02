@@ -2,6 +2,8 @@ package com.alex.viboplr.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
@@ -15,6 +17,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -39,6 +42,8 @@ object LiveStations {
         urls.keys.retainAll(keep)
         retries.keys.retainAll(urls.values.toSet())
     }
+
+    fun urlOf(mediaId: String): String? = urls[mediaId]
 
     fun isStation(uri: Uri): Boolean = retries.containsKey(uri.toString())
 
@@ -259,8 +264,75 @@ object StreamTitleCore {
     @JvmStatic external fun repair(raw: String): String
 }
 
-/** A title a station sent. */
-data class HeardTitle(val at: Long, val station: String, val title: String)
+/** The Rust core's `live_radio/classify.rs`: is a stream title a song? */
+object TitleVerdictCore {
+    init {
+        System.loadLibrary("viboplr_mobile_lib")
+    }
+
+    /** The verdict as JSON. Asks the radio service: never on the main thread. */
+    @JvmStatic external fun classify(context: Context, dataDir: String, title: String, stationUrl: String): String
+}
+
+/** What a stream title is (`Verdict` in the core's `live_radio/classify.rs`). */
+sealed class TitleVerdict(val kind: String) {
+    /** The radio service is being asked. */
+    object Waiting : TitleVerdict("waiting")
+
+    /** Not asked, or no answer: what the title looks like decides. */
+    object Local : TitleVerdict("local")
+
+    data class Song(val artist: String, val title: String) : TitleVerdict("song")
+
+    /** An ad, a jingle, a show's name. */
+    object NotSong : TitleVerdict("not-song")
+
+    companion object {
+        /** An answer that can't be read leaves it to the title's looks. */
+        fun of(kind: String, artist: String, title: String): TitleVerdict = when {
+            kind == NotSong.kind -> NotSong
+            kind == "song" && artist.isNotBlank() && title.isNotBlank() -> Song(artist, title)
+            else -> Local
+        }
+    }
+}
+
+/** A title a station sent: when it started, and what it is. [url] is the station's address. */
+data class HeardTitle(
+    val at: Long,
+    val station: String,
+    val url: String?,
+    val title: String,
+    val verdict: TitleVerdict = TitleVerdict.Waiting,
+)
+
+/**
+ * Asks the core what each new title is, off the main thread, and tells
+ * [LiveNow]. With no answer in time the title's looks decide. Not the
+ * service's own: an answer still counts after it has gone.
+ */
+object TitleVerdicts {
+    private const val TAG = "ViboPlayer"
+    /** A little more than the core waits for the radio service. */
+    private const val GIVE_UP_MS = 10_000L
+    private val main = Handler(Looper.getMainLooper())
+
+    fun ask(context: Context, heard: HeardTitle) {
+        val app = context.applicationContext
+        main.postDelayed({ LiveNow.settle(heard.at, TitleVerdict.Local) }, GIVE_UP_MS)
+        Thread {
+            val verdict = try {
+                val o = JSONObject(TitleVerdictCore.classify(app, app.applicationInfo.dataDir, heard.title, heard.url.orEmpty()))
+                TitleVerdict.of(o.getString("kind"), o.optString("artist"), o.optString("title"))
+            } catch (e: Throwable) {
+                // A missing library is an Error, not an Exception.
+                Log.e(TAG, "asking whether a station's title is a song failed, going by its looks", e)
+                TitleVerdict.Local
+            }
+            main.post { LiveNow.settle(heard.at, verdict) }
+        }.start()
+    }
+}
 
 /**
  * What the playing station says is on the air (the ICY stream title), written
@@ -273,9 +345,12 @@ object LiveNow {
 
     @Volatile var mediaId: String? = null
         private set
-    @Volatile var title: String? = null
+    /** The title on the air, with its verdict. */
+    @Volatile var now: HeardTitle? = null
         private set
+    val title: String? get() = now?.title
     private val heard = ArrayDeque<HeardTitle>()
+    private val verdictListeners = CopyOnWriteArraySet<(HeardTitle) -> Unit>()
     private val failureListeners = CopyOnWriteArraySet<(String, String, String) -> Unit>()
 
     /** The item playing changed: [mediaId] is null when it is no station. The
@@ -283,24 +358,46 @@ object LiveNow {
     fun begin(mediaId: String?): Boolean {
         if (mediaId == this.mediaId) return false
         this.mediaId = mediaId
-        title = null
+        now = null
         return true
     }
 
-    /** Returns whether it is news. */
-    fun setTitle(station: String, raw: String, nowMs: Long): Boolean {
+    /** Returns whether it is news. A title (not null) waits for its verdict ([settle]). */
+    fun setTitle(station: String, url: String?, raw: String, nowMs: Long): Boolean {
         val clean = cleanTitle(raw)
         if (clean == title) return false
-        title = clean
-        if (clean != null) {
+        now = clean?.let {
             synchronized(heard) {
-                // Each has its own time: the webview asks for what is newer.
+                // Each has its own time: it is known by it, here and in the core.
                 val at = maxOf(nowMs, (heard.lastOrNull()?.at ?: 0) + 1)
-                heard.addLast(HeardTitle(at, station, clean))
-                while (heard.size > KEEP) heard.removeFirst()
+                HeardTitle(at, station, url, it).also { h ->
+                    heard.addLast(h)
+                    while (heard.size > KEEP) heard.removeFirst()
+                }
             }
         }
         return true
+    }
+
+    /** What the title heard [at] is, once: a later word doesn't change it. It
+     *  may be off the air by now, and then nothing on the air changes. */
+    fun settle(at: Long, verdict: TitleVerdict) {
+        val settled = synchronized(heard) {
+            val i = heard.indexOfLast { it.at == at }
+            if (i < 0 || heard[i].verdict != TitleVerdict.Waiting) return
+            heard[i].copy(verdict = verdict).also { heard[i] = it }
+        }
+        if (now?.at == at) now = settled
+        verdictListeners.forEach { it(settled) }
+    }
+
+    /** A title's verdict is in; called once for each title. */
+    fun onVerdict(fn: (HeardTitle) -> Unit) {
+        verdictListeners.add(fn)
+    }
+
+    fun offVerdict(fn: (HeardTitle) -> Unit) {
+        verdictListeners.remove(fn)
     }
 
     fun heard(): List<HeardTitle> = synchronized(heard) { heard.toList() }

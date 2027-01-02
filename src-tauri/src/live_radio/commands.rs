@@ -55,6 +55,16 @@ fn with_today(list: Vec<Station>) -> Vec<Station> {
         .collect()
 }
 
+/// The directory's own name for a station it listed lately, by uuid. Not the
+/// name on the user's copy: that may be one they typed, also when it isn't
+/// marked `own_name` (`favorites::edited` leaves a cleared name in place until
+/// a refresh), and this one may leave the phone (`classify.rs`).
+pub(super) fn listed_name(uuid: &str) -> Option<String> {
+    TODAY.lock().unwrap().get(uuid).map(|s| s.name.clone())
+}
+
+/// Only stations as the directory answered them, never the user's copies:
+/// `listed_name` goes by it.
 fn remember_today(stations: &[Station]) {
     let mut today = TODAY.lock().unwrap();
     for s in stations {
@@ -523,4 +533,19 @@ pub async fn live_radio_heard_clear<R: Runtime>(app: AppHandle<R>, state: State<
         log::error!("live radio: telling the screens the songs heard were cleared failed: {e}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listed_name_is_the_directorys_not_the_one_on_the_users_copy() {
+        let listed = Station { uuid: Some("listed-name-test".into()), name: "Jazz FM".into(), ..Station::default() };
+        assert_eq!(listed_name("listed-name-test"), None);
+        remember_today(std::slice::from_ref(&listed));
+        // Showing the user's copy with today's numbers changes nothing here.
+        with_today(vec![Station { name: "My secret jazz".into(), ..listed }]);
+        assert_eq!(listed_name("listed-name-test").as_deref(), Some("Jazz FM"));
+    }
 }
